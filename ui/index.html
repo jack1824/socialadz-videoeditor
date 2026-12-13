@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StyleForge</title>
+  <link rel="stylesheet" href="app.css" />
+  <link rel="stylesheet" href="studio.css" />
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>StyleForge</span>
+    </div>
+    <button class="btn primary wide" id="newBtn">New edit</button>
+    <nav id="jobList" class="job-list" aria-label="Edits"></nav>
+    <button class="btn ghost wide" id="doctorBtn">Check setup</button>
+  </aside>
+
+  <main id="main" tabindex="-1"></main>
+
+  <template id="tpl-new">
+    <section class="page new">
+      <h1>New edit</h1>
+      <p class="lead">Give it your footage and a reference. Claude measures the reference's cuts, beat sync, colour and captions, plans an edit for your clips, and waits for your approval before rendering.</p>
+      <form id="newForm" class="form">
+        <fieldset class="seg" role="radiogroup" aria-label="Edit type">
+          <label><input type="radio" name="type" value="video" checked /> <span>Video</span></label>
+          <label><input type="radio" name="type" value="photo" /> <span>Photos</span></label>
+        </fieldset>
+
+        <label class="field">
+          <span>Name</span>
+          <input name="title" placeholder="Cafe reel, Diwali promo…" maxlength="80" />
+        </label>
+
+        <label class="field">
+          <span>Your clips and photos</span>
+          <input type="file" name="media" multiple required accept="video/*,image/*" />
+          <small>Everything here can be used in the edit. Nothing leaves this computer except what Claude reads to plan it.</small>
+        </label>
+
+        <div class="field">
+          <span>Reference style</span>
+          <div class="ref-grid">
+            <input name="referenceUrl" type="url" placeholder="Paste a Reel, Short, TikTok or YouTube link" />
+            <label class="filebox"><input type="file" name="reference" multiple accept="video/*,image/*" /> <span>or upload reference file(s)</span></label>
+            <select name="style_preset" id="presetSelect"><option value="">or reuse a saved style…</option></select>
+          </div>
+          <label class="check"><input type="checkbox" name="no_reference" /> No reference — plan from my brief and open it in the studio</label>
+          <small>The reference is only measured and looked at. Its footage and music are never used in your output.</small>
+        </div>
+
+        <label class="field video-only">
+          <span>Music (optional)</span>
+          <input type="file" name="music" accept="audio/*" />
+          <small>Cuts snap to this track's beats when the reference cuts on the beat.</small>
+        </label>
+
+        <label class="field">
+          <span>What should the edit do?</span>
+          <textarea name="brief" rows="4" placeholder="30-second reel for the new cold brew launch. Open on the pour, end on the logo shot. Keep my voice-over."></textarea>
+        </label>
+
+        <div class="row">
+          <label class="field">
+            <span>Format</span>
+            <select name="aspect">
+              <option value="match">Match reference</option>
+              <option value="9:16">9:16 vertical</option>
+              <option value="4:5">4:5 feed</option>
+              <option value="1:1">1:1 square</option>
+              <option value="16:9">16:9 landscape</option>
+            </select>
+          </label>
+          <label class="field video-only">
+            <span>Length (seconds)</span>
+            <input name="target_seconds" type="number" min="3" max="600" placeholder="Match reference" />
+          </label>
+        </div>
+        <label class="check video-only"><input type="checkbox" name="captions" checked /> Burn in captions from speech</label>
+        <label class="check video-only"><input type="checkbox" name="analyze_reference_speech" /> Also transcribe the reference (slower; helps match caption pacing)</label>
+
+        <p class="form-error" id="formError" role="alert"></p>
+        <button class="btn primary" type="submit" id="startBtn">Start edit</button>
+      </form>
+    </section>
+  </template>
+
+  <dialog id="doctorDlg">
+    <h2>Setup check</h2>
+    <div id="doctorBody">Checking…</div>
+    <form method="dialog"><button class="btn">Close</button></form>
+  </dialog>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>

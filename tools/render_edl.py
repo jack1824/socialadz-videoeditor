@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""Deterministic renderer: turns plan/edit_plan.json into a finished video.
+
+The agent decides *what* the edit is (the plan); this script decides *how* to
+encode it, so renders are repeatable and never depend on hand-typed ffmpeg.
+
+Stages:
+  assemble  -> work/seg_*.mp4 per clip, then work/assembled.mp4 (cuts/xfades, speed, zoom, reframe)
+  captions  -> work/captions.ass from assembled audio (needs faster-whisper)
+  finish    -> output video: LUT grade, look, overlay graphics, text, captions, music + ducking, SFX, loudness
+  all       -> assemble + captions (if enabled) + finish
+  stills    -> preview frames of the finished look at given times without a full encode
+
+Usage:
+  python3 tools/render_edl.py --job JOB --stage all
+  python3 tools/render_edl.py --job JOB --stage stills --times 0.5,3,7.2
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from common import IMAGE_EXT, contact_sheet, die, ffprobe, media_info, need, ok, run, write_json  # noqa: E402
+
+XFADES = {"fade", "fadeblack", "fadewhite", "dissolve", "wipeleft", "wiperight", "wipeup", "wipedown",
+          "slideleft", "slideright", "slideup", "slidedown", "smoothleft", "smoothright", "smoothup", "smoothdown",
+          "circleopen", "circleclose", "radial", "zoomin", "hblur", "pixelize", "distance", "squeezeh", "squeezev",
+          "hlslice", "hrslice", "diagtl", "diagbr", "rectcrop", "circlecrop", "fadegrays", "coverleft", "coverright",
+          "revealleft", "revealright"}
+
+
+def load_plan(job: Path, plan_path: Path | None) -> dict:
+    p = plan_path or job / "plan" / "edit_plan.json"
+    if not p.exists():
+        die(f"plan not found: {p}")
+    try:
+        plan = json.loads(p.read_text())
+    except json.JSONDecodeError as e:
+        die(f"edit_plan.json is not valid JSON: {e}")
+    if not plan.get("clips"):
+        die("plan has no clips")
+    o = plan.setdefault("output", {})
+    o.setdefault("width", 1080)
+    o.setdefault("height", 1920)
+    o.setdefault("fps", 30)
+    o.setdefault("path", "output/final.mp4")
+    o.setdefault("crf", 18)
+    o.setdefault("preset", "veryfast")
+    return plan
+
+
+def rp(job: Path, p: str | None) -> Path | None:
+    if not p:
+        return None
+    q = Path(p)
+    return q if q.is_absolute() else job / q
+
+
+def atempo_chain(speed: float) -> str:
+    parts = []
+    s = speed
+    while s > 2.0:
+        parts.append("atempo=2.0")
+        s /= 2.0
+    while s < 0.5:
+        parts.append("atempo=0.5")
+        s /= 0.5
+    parts.append(f"atempo={s:.5f}")
+    return ",".join(parts)
+
+
+def clip_duration(c: dict) -> float:
+    if c.get("duration") is not None and ("in" not in c or "out" not in c):
+        return float(c["duration"])
+    d = (float(c["out"]) - float(c["in"])) / float(c.get("speed", 1.0) or 1.0)
+    if d <= 0.04:
+        die(f"clip has non-positive duration: {c}")
+    return d
+
+
+# ---------------------------------------------------------------- assemble
+def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int, preset: str) -> tuple[Path, float]:
+    src = rp(job, c["src"])
+    if not src or not src.exists():
+        die(f"clip {i}: source not found: {c.get('src')}")
+    is_img = src.suffix.lower() in IMAGE_EXT
+    speed = float(c.get("speed", 1.0) or 1.0)
+    D = clip_duration(c)
+    fx, fy = float(c.get("focus_x", 0.5)), float(c.get("focus_y", 0.5))
+    z = c.get("zoom") or {}
+    z0, z1 = float(z.get("from", 1.0)), float(z.get("to", z.get("from", 1.0)))
+
+    vf = [] if is_img else [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
+    vf += [
+        f"scale='if(gt(a,{W}/{H}),-2,{W})':'if(gt(a,{W}/{H}),{H},-2)'",
+        f"crop={W}:{H}:'(iw-{W})*{fx:.4f}':'(ih-{H})*{fy:.4f}'",
+    ]
+    if abs(z0 - 1) > 1e-3 or abs(z1 - 1) > 1e-3:
+        Z = f"({z0:.4f}+({z1 - z0:.4f})*min(t/{D:.4f},1))"
+        vf += [f"scale=w='trunc({W}*{Z}/2)*2':h='trunc({H}*{Z}/2)*2':eval=frame",
+               f"crop={W}:{H}:'(iw-{W})/2':'(ih-{H})/2'"]
+    if c.get("flash"):
+        vf.append("fade=t=in:st=0:d=0.12:color=white")
+    if c.get("fade_in_black"):
+        vf.append(f"fade=t=in:st=0:d={float(c['fade_in_black']):.3f}")
+    vf += [f"fps={F}", "setsar=1", "format=yuv420p"]
+
+    cmd = ["ffmpeg", "-y", "-v", "error"]
+    if is_img:
+        cmd += ["-loop", "1", "-framerate", str(F), "-t", f"{D:.4f}", "-i", str(src)]
+    else:
+        cmd += ["-ss", f"{float(c['in']):.4f}", "-t", f"{float(c['out']) - float(c['in']):.4f}", "-i", str(src)]
+    has_a = (not is_img) and media_info(src).get("has_audio") and not c.get("mute")
+    if not has_a:
+        cmd += ["-f", "lavfi", "-t", f"{D:.4f}", "-i", "anullsrc=r=48000:cl=stereo"]
+    fc = f"[0:v]{','.join(vf)}[v]"
+    if has_a:
+        gain = float(c.get("gain_db", 0))
+        fc += (f";[0:a]asetpts=PTS-STARTPTS,{atempo_chain(speed)},aresample=48000,"
+               f"aformat=channel_layouts=stereo,volume={gain}dB,apad,atrim=duration={D:.4f}[a]")
+        amap = "[a]"
+    else:
+        amap = "1:a"
+    out = job / "work" / f"seg_{i:03d}.mp4"
+    cmd += ["-filter_complex", fc, "-map", "[v]", "-map", amap, "-t", f"{D:.4f}",
+            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-r", str(F),
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", str(out)]
+    run(cmd)
+    real = media_info(out).get("duration", D)
+    return out, float(real)
+
+
+def assemble(job: Path, plan: dict) -> dict:
+    o = plan["output"]
+    W, H, F = int(o["width"]), int(o["height"]), int(o["fps"])
+    (job / "work").mkdir(exist_ok=True)
+    segs, durs = [], []
+    for i, c in enumerate(plan["clips"]):
+        s, d = render_segment(job, c, i, W, H, F, 16, o["preset"])
+        segs.append(s)
+        durs.append(d)
+    inputs = []
+    for s in segs:
+        inputs += ["-i", str(s)]
+    parts = [f"[{i}:v]settb=AVTB,setpts=PTS-STARTPTS[v{i}];[{i}:a]asetpts=PTS-STARTPTS[a{i}]" for i in range(len(segs))]
+    cv, ca, L = "v0", "a0", durs[0]
+    starts = [0.0]
+    for i in range(1, len(segs)):
+        t = plan["clips"][i].get("transition_in") or {"type": "cut"}
+        typ = t.get("type", "cut")
+        if typ == "cut" or typ not in XFADES:
+            parts.append(f"[{cv}][{ca}][v{i}][a{i}]concat=n=2:v=1:a=1[vc{i}][ac{i}]")
+            starts.append(L)
+            L += durs[i]
+        else:
+            T = max(0.04, min(float(t.get("dur", 0.3)), durs[i] / 2, L / 2))
+            parts.append(f"[{cv}][v{i}]xfade=transition={typ}:duration={T:.4f}:offset={L - T:.4f}[vc{i}]")
+            parts.append(f"[{ca}][a{i}]acrossfade=d={T:.4f}[ac{i}]")
+            starts.append(L - T)
+            L = L + durs[i] - T
+        cv, ca = f"vc{i}", f"ac{i}"
+    out = job / "work" / "assembled.mp4"
+    cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(parts), "-map", f"[{cv}]", "-map", f"[{ca}]",
+           "-c:v", "libx264", "-preset", o["preset"], "-crf", "16", "-r", str(F), "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "192k", str(out)]
+    run(cmd)
+    timeline = {"duration": round(L, 3), "clips": [
+        {"i": i, "src": c["src"], "start": round(starts[i], 3), "dur": round(durs[i], 3), "note": c.get("note")}
+        for i, c in enumerate(plan["clips"])]}
+    write_json(job / "work" / "timeline.json", timeline)
+    return {"assembled": str(out), "duration": round(L, 3), "clips": len(segs)}
+
+
+# ---------------------------------------------------------------- captions
+def captions(job: Path, plan: dict) -> dict:
+    cap = plan.get("captions") or {}
+    if not cap.get("enabled"):
+        return {"captions": "disabled"}
+    if cap.get("file"):
+        return {"captions": str(rp(job, cap["file"]))}
+    o = plan["output"]
+    style = json.dumps(cap.get("style") or {})
+    p = subprocess.run([sys.executable, str(Path(__file__).parent / "make_captions.py"), "--media", str(job / "work" / "assembled.mp4"),
+                        "--out", str(job / "work" / "captions.ass"), "--width", str(o["width"]), "--height", str(o["height"]),
+                        "--style", style], capture_output=True, text=True)
+    if p.returncode != 0:
+        return {"captions": "failed", "detail": (p.stdout + p.stderr)[-800:]}
+    return {"captions": str(job / "work" / "captions.ass")}
+
+
+# ---------------------------------------------------------------- finish
+def esc_rel(job: Path, p: Path) -> str:
+    """Filter-arg path: relative to job dir (ffmpeg runs with cwd=job) so no drive colons to escape."""
+    try:
+        s = p.resolve().relative_to(job.resolve()).as_posix()
+    except ValueError:
+        s = p.resolve().as_posix()
+    return s.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
+def look_chain(job: Path, plan: dict) -> list[str]:
+    """Grade + look: applied to the footage only (graphics/text sit on top, ungraded)."""
+    vf = []
+    g = plan.get("grade") or {}
+    lut = rp(job, g.get("lut"))
+    if lut and lut.exists():
+        vf.append(f"lut3d=file='{esc_rel(job, lut)}'")
+    look = plan.get("look") or {}
+    eq = []
+    for k, d in (("contrast", 1.0), ("saturation", 1.0), ("brightness", 0.0), ("gamma", 1.0)):
+        if k in look and abs(float(look[k]) - d) > 1e-3:
+            eq.append(f"{k}={float(look[k]):.3f}")
+    if eq:
+        vf.append("eq=" + ":".join(eq))
+    if look.get("vignette"):
+        vf.append("vignette=PI/5")
+    if float(look.get("sharpen", 0)) > 0:
+        vf.append(f"unsharp=5:5:{float(look['sharpen']):.2f}")
+    if int(look.get("grain", 0)) > 0:
+        vf.append(f"noise=alls={int(look['grain'])}:allf=t")
+    return vf or ["null"]
+
+
+def text_chain(job: Path, plan: dict) -> list[str]:
+    """Text overlays + burned captions (drawn last, on top of everything)."""
+    vf = []
+    H = plan["output"]["height"]
+    for k, t in enumerate(plan.get("texts") or []):
+        tf = job / "work" / f"text_{k}.txt"
+        tf.parent.mkdir(parents=True, exist_ok=True)
+        tf.write_text(str(t.get("text", "")))
+        size = int(t.get("size", round(H * 0.045)))
+        x = t.get("x", "center")
+        xs = "(w-text_w)/2" if x == "center" else f"w*{float(x):.3f}-text_w/2"
+        ys = f"h*{float(t.get('y', 0.2)):.3f}-text_h/2"
+        font = f":fontfile='{esc_rel(job, rp(job, t['fontfile']))}'" if t.get("fontfile") else f":font='{t.get('font', 'Sans')}'"
+        box = ":box=1:boxcolor=black@0.55:boxborderw=18" if t.get("box") else ""
+        vf.append(f"drawtext=textfile='{esc_rel(job, tf)}'{font}:fontsize={size}:fontcolor={t.get('color', 'white')}"
+                  f":borderw={int(t.get('stroke', 4))}:bordercolor=black@0.85{box}:x={xs}:y={ys}"
+                  f":enable='between(t,{float(t.get('start', 0)):.3f},{float(t.get('end', 9999)):.3f})'")
+    cap = plan.get("captions") or {}
+    ass = rp(job, cap.get("file")) if cap.get("file") else job / "work" / "captions.ass"
+    if cap.get("enabled") and ass and ass.exists():
+        filt = "subtitles" if ass.suffix.lower() == ".srt" else "ass"
+        vf.append(f"{filt}='{esc_rel(job, ass)}'")
+    return vf
+
+
+def video_graph(job: Path, plan: dict, first_input: int) -> tuple[list[str], list[str], str]:
+    """Build the finished-picture graph on input 0.
+    Returns (extra ffmpeg input args, filter_complex parts, output label).
+    Overlay graphics (plan.overlays) are extra inputs starting at index `first_input`."""
+    W, H = int(plan["output"]["width"]), int(plan["output"]["height"])
+    args: list[str] = []
+    parts = [f"[0:v]{','.join(look_chain(job, plan))}[vg0]"]
+    cur = "vg0"
+    idx = first_input
+    for k, ov in enumerate(plan.get("overlays") or []):
+        src = rp(job, ov.get("src"))
+        if not src or not src.exists():
+            die(f"overlay {k}: source not found: {ov.get('src')}")
+        start = float(ov.get("start", 0))
+        end = float(ov.get("end", start + 2))
+        if src.suffix.lower() in IMAGE_EXT:
+            args += ["-loop", "1", "-t", f"{end:.3f}", "-i", str(src.resolve())]
+        else:
+            if src.suffix.lower() == ".webm":  # use libvpx so VP8/VP9 alpha channels survive decoding
+                codec = next((st.get("codec_name") for st in ffprobe(src).get("streams", []) if st.get("codec_type") == "video"), "")
+                if codec in ("vp9", "vp8"):
+                    args += ["-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx"]
+            args += ["-i", str(src.resolve())]
+        w = float(ov.get("width", 1.0))          # fraction of frame width
+        x, y = float(ov.get("x", 0.5)), float(ov.get("y", 0.5))  # centre, fractions
+        op = float(ov.get("opacity", 1.0))
+        chain = [f"setpts=PTS-STARTPTS+{start:.3f}/TB", f"scale={int(W * w)}:-2", "format=rgba"]
+        if op < 0.999:
+            chain.append(f"colorchannelmixer=aa={op:.3f}")
+        if ov.get("fade", 0):
+            fd = float(ov["fade"])
+            chain.append(f"fade=t=in:st={start:.3f}:d={fd:.3f}:alpha=1,fade=t=out:st={max(end - fd, start):.3f}:d={fd:.3f}:alpha=1")
+        parts.append(f"[{idx}:v]{','.join(chain)}[ov{k}]")
+        parts.append(f"[{cur}][ov{k}]overlay=x='{W * x:.1f}-w/2':y='{H * y:.1f}-h/2':eof_action=pass"
+                     f":enable='between(t,{start:.3f},{end:.3f})'[vg{k + 1}]")
+        cur = f"vg{k + 1}"
+        idx += 1
+    post = text_chain(job, plan) + ["format=yuv420p"]
+    parts.append(f"[{cur}]{','.join(post)}[vout]")
+    return args, parts, "vout"
+
+
+def finish(job: Path, plan: dict) -> dict:
+    o = plan["output"]
+    asm = job / "work" / "assembled.mp4"
+    if not asm.exists():
+        die("work/assembled.mp4 missing - run --stage assemble first")
+    L = media_info(asm).get("duration", 0)
+    au = plan.get("audio") or {}
+    music = rp(job, au.get("music"))
+    keep = au.get("keep_clip_audio", True)
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(asm.resolve())]
+    n_in = 1
+    fc: list[str] = []
+    # ---- audio bed (inputs placed right after the assembled video)
+    if music and music.exists():
+        cmd += ["-i", str(music.resolve())]
+        mi = n_in
+        n_in += 1
+        mg, cg = float(au.get("music_gain_db", -4)), float(au.get("clip_audio_gain_db", 0))
+        ms = float(au.get("music_start", 0))
+        fc.append(f"[{mi}:a]atrim=start={ms:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={mg}dB,apad,atrim=duration={L:.3f}[m]")
+        if keep:
+            fc.append(f"[0:a]volume={cg}dB,asplit=2[voice][sc]")
+            if au.get("duck_music_under_speech", True):
+                fc.append("[m][sc]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350[md]")
+            else:
+                fc.append("[sc]anullsink;[m]anull[md]")
+            fc.append("[voice][md]amix=inputs=2:duration=first:normalize=0[abed]")
+        else:
+            fc.append("[m]anull[abed]")
+    elif keep:
+        fc.append("[0:a]anull[abed]")
+    else:
+        cmd += ["-f", "lavfi", "-t", f"{L:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        fc.append(f"[{n_in}:a]anull[abed]")
+        n_in += 1
+    # ---- sound effects
+    sfx_labels = []
+    for k, s in enumerate(plan.get("sfx") or []):
+        src = rp(job, s.get("src"))
+        if not src or not src.exists():
+            die(f"sfx {k}: source not found: {s.get('src')}")
+        cmd += ["-i", str(src.resolve())]
+        ms = int(float(s.get("start", 0)) * 1000)
+        fc.append(f"[{n_in}:a]aresample=48000,aformat=channel_layouts=stereo,volume={float(s.get('gain_db', -6))}dB,adelay={ms}|{ms}[sfx{k}]")
+        sfx_labels.append(f"[sfx{k}]")
+        n_in += 1
+    target = float(au.get("target_lufs", -14))
+    fade_out = float(au.get("fade_out", 0.8))
+    tail = f"afade=t=out:st={max(L - fade_out, 0):.3f}:d={fade_out:.3f}," if fade_out > 0 else ""
+    norm = f"loudnorm=I={target}:TP=-1.5:LRA=11,aresample=48000"
+    if sfx_labels:
+        fc.append(f"[abed]{''.join(sfx_labels)}amix=inputs={len(sfx_labels) + 1}:duration=first:normalize=0,{tail}{norm}[aout]")
+    else:
+        fc.append(f"[abed]{tail}{norm}[aout]")
+    # ---- picture
+    vargs, vparts, vlabel = video_graph(job, plan, n_in)
+    cmd += vargs
+    fc = vparts + fc
+    out = rp(job, o["path"])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cmd += ["-filter_complex", ";".join(fc), "-map", f"[{vlabel}]", "-map", "[aout]", "-t", f"{L:.3f}",
+            "-c:v", "libx264", "-preset", o["preset"], "-crf", str(o["crf"]), "-r", str(o["fps"]), "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out.resolve())]
+    p = subprocess.run(cmd, cwd=str(job), capture_output=True, text=True)
+    if p.returncode != 0:
+        die("finish failed:\n" + (p.stderr or "")[-2500:])
+    info = media_info(out)
+    return {"output": str(out), "duration": info.get("duration"), "size": f"{info.get('width')}x{info.get('height')}"}
+
+
+def stills(job: Path, plan: dict, times: list[float]) -> dict:
+    asm = job / "work" / "assembled.mp4"
+    if not asm.exists():
+        die("work/assembled.mp4 missing - run --stage assemble first")
+    sd = job / "work" / "stills"
+    sd.mkdir(parents=True, exist_ok=True)
+    paths = []
+    vargs, vparts, vlabel = video_graph(job, plan, 1)
+    for k, t in enumerate(times):
+        p = sd / f"still_{k:02d}.jpg"
+        cmd = ["ffmpeg", "-y", "-v", "error", "-copyts", "-ss", f"{t:.3f}", "-i", str(asm.resolve()), *vargs,
+               "-filter_complex", ";".join(vparts), "-map", f"[{vlabel}]", "-frames:v", "1", "-q:v", "2", str(p.resolve())]
+        r = subprocess.run(cmd, cwd=str(job), capture_output=True, text=True)
+        if r.returncode == 0 and p.exists():
+            paths.append(p)
+    sheet = contact_sheet(paths, sd / "stills_sheet.jpg", cols=min(4, max(1, len(paths))), labels=[f"{t:.2f}s" for t in times])
+    return {"stills": [str(p) for p in paths], "sheet": sheet}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--job", required=True)
+    ap.add_argument("--plan", default=None)
+    ap.add_argument("--stage", default="all", choices=["assemble", "captions", "finish", "all", "stills"])
+    ap.add_argument("--times", default="", help="comma-separated seconds for --stage stills")
+    a = ap.parse_args()
+    need("ffmpeg")
+    job = Path(a.job).resolve()
+    plan = load_plan(job, Path(a.plan) if a.plan else None)
+    res: dict = {}
+    if a.stage in ("assemble", "all"):
+        res["assemble"] = assemble(job, plan)
+    if a.stage in ("captions", "all"):
+        res["captions"] = captions(job, plan)
+    if a.stage in ("finish", "all"):
+        res["finish"] = finish(job, plan)
+    if a.stage == "stills":
+        ts = [float(x) for x in a.times.split(",") if x.strip()] or [0.5]
+        res["stills"] = stills(job, plan, ts)
+    ok(**res)
+
+
+if __name__ == "__main__":
+    main()

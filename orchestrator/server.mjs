@@ -1,0 +1,202 @@
+// StyleForge local server: serves the UI, stores uploads into job folders and drives the pipeline.
+import express from "express";
+import multer from "multer";
+import fs from "node:fs";
+import path from "node:path";
+import { HOST, PORT, UI_DIR, STYLES_DIR, ROOT, PY } from "./config.mjs";
+import { newJobId, createJobFolders, jobDir, readJob, writeJob, listJobs, publicJob, subscribe, recentEvents } from "./jobs.mjs";
+import { startJob, approve, revise, cancel, resume, markInterrupted } from "./pipeline.mjs";
+import { runDoctor } from "./doctor.mjs";
+import { mountStudio } from "./studio.mjs";
+
+const app = express();
+app.use(express.json({ limit: "5mb" }));
+
+// Only accept requests addressed to this machine (blocks DNS-rebinding from web pages).
+app.use((req, res, next) => {
+  const host = (req.headers.host || "").split(":")[0];
+  if (!["127.0.0.1", "localhost"].includes(host)) return res.status(403).send("local only");
+  next();
+});
+
+const safeName = (n) => {
+  const ext = path.extname(n).toLowerCase().replace(/[^.\w]/g, "");
+  const base = path.basename(n, path.extname(n)).replace(/[^\w.-]+/g, "_").slice(0, 60) || "file";
+  return base + ext;
+};
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      const sub = file.fieldname === "reference" ? "reference" : "input";
+      cb(null, path.join(jobDir(req.jobId), sub));
+    },
+    filename: (req, file, cb) => {
+      const dir = path.join(jobDir(req.jobId), file.fieldname === "reference" ? "reference" : "input");
+      let name = safeName(file.originalname);
+      let i = 1;
+      while (fs.existsSync(path.join(dir, name))) name = name.replace(/(\.\w+)?$/, `_${i++}$1`);
+      if (file.fieldname === "music") req.musicFile = `input/${name}`;
+      cb(null, name);
+    },
+  }),
+  limits: { fileSize: 8 * 1024 ** 3, files: 200 },
+});
+
+// ---------- API ----------
+app.get("/api/jobs", (req, res) => res.json(listJobs()));
+
+app.post(
+  "/api/jobs",
+  (req, res, next) => {
+    req.jobId = newJobId();
+    createJobFolders(req.jobId);
+    next();
+  },
+  upload.fields([{ name: "media", maxCount: 150 }, { name: "music", maxCount: 1 }, { name: "reference", maxCount: 40 }]),
+  (req, res) => {
+    const b = req.body || {};
+    let options = {};
+    try { options = JSON.parse(b.options || "{}"); } catch {}
+    if (req.musicFile) options.music = req.musicFile;
+    const media = req.files?.media || [];
+    if (!media.length) {
+      fs.rmSync(jobDir(req.jobId), { recursive: true, force: true });
+      return res.status(400).json({ error: "Add at least one video or photo of your own." });
+    }
+    const job = writeJob({
+      id: req.jobId,
+      type: b.type === "photo" ? "photo" : "video",
+      title: (b.title || "").slice(0, 80) || media[0].originalname,
+      brief: (b.brief || "").slice(0, 4000),
+      referenceUrl: (b.referenceUrl || "").trim() || null,
+      options,
+      status: "created",
+      createdAt: new Date().toISOString(),
+      history: [],
+      feedback: [],
+      cost_usd: 0,
+    });
+    startJob(job.id);
+    res.json(publicJob(job));
+  }
+);
+
+const getJobOr404 = (req, res) => {
+  try {
+    const j = readJob(req.params.id);
+    if (!j) res.status(404).json({ error: "no such job" });
+    return j;
+  } catch {
+    res.status(400).json({ error: "bad id" });
+    return null;
+  }
+};
+
+app.get("/api/jobs/:id", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (j) res.json(publicJob(j));
+});
+
+app.post("/api/jobs/:id/approve", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  if (j.status !== "awaiting_approval") return res.status(409).json({ error: `job is ${j.status}` });
+  approve(j.id);
+  res.json({ ok: true });
+});
+
+app.post("/api/jobs/:id/revise", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  const text = String(req.body?.feedback || "").trim();
+  if (!text) return res.status(400).json({ error: "feedback is empty" });
+  if (!["awaiting_approval", "done", "failed", "interrupted"].includes(j.status)) return res.status(409).json({ error: `job is ${j.status}` });
+  revise(j.id, text.slice(0, 4000));
+  res.json({ ok: true });
+});
+
+app.post("/api/jobs/:id/cancel", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (j) res.json({ ok: cancel(j.id) });
+});
+
+app.post("/api/jobs/:id/resume", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  if (!["failed", "interrupted", "cancelled"].includes(j.status)) return res.status(409).json({ error: `job is ${j.status}` });
+  resume(j.id);
+  res.json({ ok: true });
+});
+
+app.post("/api/jobs/:id/save-style", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  const name = String(req.body?.name || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+  if (!name) return res.status(400).json({ error: "name required" });
+  const src = path.join(jobDir(j.id), "analysis");
+  const dst = path.join(STYLES_DIR, name);
+  fs.mkdirSync(dst, { recursive: true });
+  const files = ["style_profile.json", "style_profile.md", "metrics.json", "grade.cube", "ref_contact_sheet.jpg", "ref_hook_sheet.jpg"];
+  const copied = files.filter((f) => fs.existsSync(path.join(src, f)));
+  copied.forEach((f) => fs.copyFileSync(path.join(src, f), path.join(dst, f)));
+  if (!copied.includes("style_profile.json")) return res.status(400).json({ error: "this job has no style profile yet" });
+  res.json({ ok: true, name, files: copied });
+});
+
+app.get("/api/styles", (req, res) => {
+  const out = fs.existsSync(STYLES_DIR)
+    ? fs.readdirSync(STYLES_DIR).filter((d) => fs.existsSync(path.join(STYLES_DIR, d, "style_profile.json"))).map((d) => {
+        let summary = "";
+        try { summary = JSON.parse(fs.readFileSync(path.join(STYLES_DIR, d, "style_profile.json"), "utf8")).summary || ""; } catch {}
+        return { name: d, summary: summary.slice(0, 200), sheet: fs.existsSync(path.join(STYLES_DIR, d, "ref_contact_sheet.jpg")) };
+      })
+    : [];
+  res.json(out);
+});
+
+app.get("/api/styles/:name/sheet", (req, res) => {
+  const name = req.params.name.replace(/[^a-z0-9-]/g, "");
+  const p = path.join(STYLES_DIR, name, "ref_contact_sheet.jpg");
+  if (!fs.existsSync(p)) return res.sendStatus(404);
+  res.sendFile(p);
+});
+
+// Files inside a job folder only (supports Range for video scrubbing).
+app.get("/api/jobs/:id/file", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  const base = jobDir(j.id);
+  const p = path.resolve(base, String(req.query.path || ""));
+  if (!p.startsWith(base + path.sep) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) return res.sendStatus(404);
+  if (req.query.download) res.attachment(path.basename(p));
+  res.sendFile(p, { headers: { "Cache-Control": "no-store" } });
+});
+
+// Server-sent events: live log for one job.
+app.get("/api/jobs/:id/events", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+  const send = (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
+  for (const ev of recentEvents(j.id)) send(ev);
+  send({ type: "job", job: publicJob(readJob(j.id)) });
+  const off = subscribe(j.id, send);
+  const ping = setInterval(() => res.write(": ping\n\n"), 20000);
+  req.on("close", () => { off(); clearInterval(ping); });
+});
+
+app.get("/api/doctor", async (req, res) => res.json(await runDoctor()));
+
+mountStudio(app, getJobOr404);
+
+app.use(express.static(UI_DIR));
+
+// Mark jobs that were running when the server last stopped.
+listJobs().forEach(markInterrupted());
+
+app.listen(PORT, HOST, () => {
+  console.log(`\n  StyleForge running at http://${HOST}:${PORT}  (local only)`);
+  console.log(`  repo: ${ROOT}`);
+  console.log(`  python: ${PY}\n`);
+});

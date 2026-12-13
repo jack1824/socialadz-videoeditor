@@ -1,0 +1,60 @@
+---
+name: plan-edit
+description: Schema and rules for plan/edit_plan.json - the renderable edit decision list (clips, in/out, speed, zoom, reframe, transitions, grade, look, music, captions, text). Use when writing or changing an edit plan.
+---
+
+# Write `plan/edit_plan.json`
+
+All paths inside the plan are relative to the job folder; commands run from the repo root with `<job>` = job folder. Times are seconds. Strict JSON.
+
+```json
+{
+  "output": {"width": 1080, "height": 1920, "fps": 30, "path": "output/final.mp4", "crf": 18, "preset": "veryfast"},
+  "clips": [
+    {"src": "input/talk.mp4", "in": 12.40, "out": 13.10, "note": "hook: strongest line",
+     "speed": 1.0, "focus_x": 0.45, "focus_y": 0.5,
+     "zoom": {"from": 1.0, "to": 1.12}, "flash": false, "mute": false, "gain_db": 0,
+     "transition_in": {"type": "cut"}},
+    {"src": "input/photo.jpg", "duration": 0.8, "zoom": {"from": 1.08, "to": 1.0},
+     "transition_in": {"type": "fade", "dur": 0.2}}
+  ],
+  "grade": {"lut": "analysis/grade.cube"},
+  "look": {"contrast": 1.06, "saturation": 1.1, "brightness": 0.0, "gamma": 1.0, "vignette": false, "grain": 0, "sharpen": 0},
+  "audio": {"music": "input/song.mp3", "music_start": 31.0, "music_gain_db": -4, "keep_clip_audio": true,
+            "clip_audio_gain_db": 0, "duck_music_under_speech": true, "fade_out": 0.8, "target_lufs": -14},
+  "captions": {"enabled": true, "style": {"highlight": "#FFE14D", "y": 0.70, "max_words": 3}},
+  "texts": [{"text": "I tried this for 30 days", "start": 0.0, "end": 1.6, "y": 0.17, "size": 84, "color": "white", "box": false}],
+  "overlays": [{"src": "work/graphics/hook.webm", "start": 0.0, "end": 1.8, "x": 0.5, "y": 0.18, "width": 0.9, "opacity": 1, "fade": 0.15}],
+  "sfx": [{"src": "work/sfx/whoosh_short.wav", "start": 2.35, "gain_db": -6}]
+}
+```
+
+Field notes
+- Video clips need `in` + `out` (source seconds, `out` > `in`, inside the clip). Stills need `duration`.
+- Output duration of a clip = (out − in) / speed. Transitions overlap neighbours by `dur`.
+- `transition_in.type`: `cut` or any ffmpeg xfade name: `fade, fadeblack, fadewhite, dissolve, wipeleft/right/up/down,
+  slideleft/right/up/down, smoothleft/right/up/down, zoomin, circleopen, circleclose, radial, hblur, pixelize, squeezeh, squeezev,
+  coverleft/right, revealleft/right`. A "whip pan" ≈ `smoothleft` 0.15–0.2 s. A "zoom transition" ≈ `zoomin` 0.2 s.
+- `flash: true` = white flash into the clip (0.12 s). Use where the reference has `flash_frames_at`.
+- `zoom` = smooth punch-in/out across the clip (1.0 = no zoom). Fast "punch" on an emphasis word: a short clip with from 1.0 → to 1.15.
+- `focus_x/focus_y` (0..1) choose the crop window when aspect changes (0 = left/top). Aim at the subject you saw.
+- `mute: true` drops that clip's own audio; `keep_clip_audio:false` drops all clip audio (music only).
+- `music_start` = where in the song the edit starts (start at the drop if the reference opens on high energy).
+- `texts[].y` and `captions.style.y` are the vertical centre as a fraction of height.
+- `overlays` = GRAPHICS track (motion-graphics skill): output-time `start/end`, centre `x/y`, `width` as a fraction of frame width.
+  PNG / alpha WebM / ProRes 4444 keep transparency. Drawn above the grade, below text and captions.
+- `sfx` = sound effects (sound-design skill): output-time `start`, `gain_db`; mixed before loudness normalisation.
+
+Mapping a style to the user's footage
+1. Target length L (job option → reference duration → usable footage). Number of shots ≈ L / reference mean shot.
+2. Draw shot lengths from the reference distribution: the hook (first ~3 s) uses the reference's first-3 s cadence.
+3. Beat sync (reference `cut_beat_alignment.fraction_cuts_on_beat` ≥ 0.6 and music given):
+   `<python> tools/beats.py --audio <job>/input/<song> --out <job>/analysis/music_beats.json --start <music_start>`; place cut
+   points (cumulative output time) on `beats` or `every_2_beats` matching the reference's division; set each clip's
+   length to the gap between consecutive cut points (adjust `out` = `in` + gap × speed). Put the strongest shot on `drop_at`.
+4. Choose the most active segments (`segments[].motion`) for high-energy parts and calmer ones for builds; avoid
+   reusing the same source moment twice unless the footage is short.
+5. Talking-head/voice: keep phrases whole (use transcript word times), then cover jump cuts with punch-ins like the reference.
+6. Effects at the reference's frequency (e.g. punch-in on ~50% of shots, flash only on drops). Restraint matters.
+
+After writing, sanity-check sums: total output length ≈ target ± 0.5 s.

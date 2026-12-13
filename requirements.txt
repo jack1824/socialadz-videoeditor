@@ -1,0 +1,17 @@
+# Core (required)
+numpy>=1.26
+opencv-python-headless>=4.9
+pillow>=10.0
+
+# Analysis
+scenedetect>=0.6.6        # shot/cut detection (ffmpeg fallback if missing)
+librosa>=0.10             # BPM, beats, energy curve
+soundfile>=0.12
+
+# Reference links
+yt-dlp>=2025.1.1
+
+# Captions (local speech-to-text with word timestamps; downloads a model on first use)
+faster-whisper>=1.0
+
+# Optional: photo background removal ->  pip install rembg

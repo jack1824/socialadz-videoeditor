@@ -1,0 +1,197 @@
+# StyleForge
+
+Edit your own videos and photos in the style of a reference (a Reel, Short or TikTok link, a file, or a
+set of photos), using Claude Code as the editor and a local web UI as the control panel.
+
+```
+ Browser UI (127.0.0.1:4777, local only)
+   │  upload clips/photos/music + reference link/file + brief      ▲ live log, stills, approve / change, output
+   ▼                                                               │
+ orchestrator/ (Node)  ── job folders in workspace/jobs/<id>/ ─────┘
+   │ 1. prepare   → runs tools/*.py itself (no tokens): download ref, measure cuts/beats/colour, index footage
+   │ 2. analyze   → Claude Agent SDK → subagent  style-analyst  → style_profile.json
+   │ 3. plan      → subagent  edit-planner   → edit_plan.json + rough-cut stills       ── waits for your approval
+   │ 4. render    → subagent  video-editor   → LUT grade, captions, music, final.mp4
+   │ 5. review    → subagent  qc-reviewer    → review.json (PASS, or fixes → video-editor, max 2 rounds)
+   │ Studio       → timeline editing + "Ask Claude" → edit-planner / motion-designer / sound-designer
+   ▼
+ tools/ (Python + FFmpeg): analyze_reference · index_footage · beats · make_lut · render_edl · make_captions · make_title · make_sfx · peaks · photo_style · qc
+```
+
+Photos follow the same path with the `photo-editor` subagent (look match → one-photo preview → approve → batch).
+
+## What you need to install
+
+| Software | Why | Install |
+|---|---|---|
+| **Claude Code** (signed in) | the editor brain; the orchestrator drives it through the Agent SDK | `npm install -g @anthropic-ai/claude-code`, then run `claude` once and log in |
+| **Node.js 18+** | runs the orchestrator + UI | nodejs.org, `brew install node`, `winget install OpenJS.NodeJS.LTS` |
+| **Python 3.10+** | measuring, grading, rendering tools | python.org, `brew install python@3.12`, `winget install Python.Python.3.12` |
+| **FFmpeg 6+** (full build: libass, freetype) | every encode, grade (lut3d), captions, transitions (xfade) | `brew install ffmpeg`, `sudo apt install ffmpeg`, `winget install Gyan.FFmpeg` |
+| Python packages (`requirements.txt`) | PySceneDetect (cuts), librosa (beats), faster-whisper (captions), yt-dlp (links), OpenCV, NumPy, Pillow | installed by the setup script into `.venv` |
+| Node packages (`orchestrator/package.json`) | `@anthropic-ai/claude-agent-sdk`, express, multer | installed by the setup script |
+
+A GPU is not required. faster-whisper downloads its speech model (~500 MB for `small`) the first time captions run.
+
+## Setup
+
+macOS / Linux / WSL / Git Bash:
+```bash
+./scripts/setup.sh
+./scripts/start.sh          # opens http://127.0.0.1:4777
+```
+Windows PowerShell:
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+powershell -File scripts\start.ps1
+```
+`Check setup` in the UI (or `cd orchestrator && npm run doctor`) shows anything missing.
+
+## Using it
+
+1. **New edit** → Video or Photos → add your clips/photos (and music for video).
+2. Reference: paste a link, upload the reference file(s), or pick a saved style.
+3. Write what the edit should do (length, what to open/close on, keep voice-over…), pick format/length, captions.
+4. Watch the log. When the strip reaches **Your OK** you see the plan table and stills from a rough cut.
+   Approve, or type changes ("start on the pour shot, fewer zooms") and Claude re-plans.
+5. The output appears with a player and download link, plus Claude's QC verdict.
+6. **Save style** stores the analysed style (profile + LUT) in `styles/` so the next edit can reuse it without a link.
+
+Links that need a login (often Instagram): set `SF_YTDLP_COOKIES_BROWSER=chrome` before starting, or download the
+reel yourself and upload the file.
+
+## The Studio (timeline editor)
+
+**Open in studio** on any video edit (or tick *No reference* on a new edit to go straight there).
+
+```
+┌ Library ┐┌──────── Preview (rough cut / final) ─────────┐┌ Inspector ┐
+│ clips,  ││  text + graphics previewed live on top        ││ clip/text │
+│ photos, │├───────────────────────────────────────────────┤│ graphic / │
+│ music,  ││ Claude log  ·  "Ask Claude: add a whoosh on…" ││ sfx/music │
+│ sfx     │└───────────────────────────────────────────────┘│ project   │
+└─────────┘ VIDEO · EFFECTS · TEXT · GRAPHICS · SFX · MUSIC (beats) · CLIP AUDIO (waveform)
+```
+- Drag clips to reorder, drag edges to trim, drag text/graphics/SFX to retime; everything snaps to music beats,
+  cuts and the playhead. `S` split, `Del` delete, `Space` play, `Ctrl+Z` undo, `←/→` frame step, `+/-` zoom.
+- **Update preview** re-assembles the rough cut locally (no Claude usage). **Render final** adds grade, captions,
+  graphics, music ducking, SFX and loudness.
+- **Ask Claude** routes the request to `edit-planner`, `motion-designer` or `sound-designer`; they edit the same timeline
+  and keep your manual changes. Undo restores your version if you don't like theirs.
+- Built-in assets: `tools/make_title.py` (animated transparent titles) and `tools/make_sfx.py` (royalty-free whoosh,
+  pop, impact, riser… made from maths). Add-ons like HyperFrames render richer graphics onto the GRAPHICS track.
+
+## Using it straight from Claude Code (no UI)
+
+Everything the UI does is plain Claude Code configuration, so you can drive it by hand:
+```bash
+cd styleforge && claude
+> Create workspace/jobs/test1 with input/ and reference/ (I've copied my clips into input/).
+> Use the analyze-reference skill on https://www.instagram.com/reel/XXXX for workspace/jobs/test1,
+  then have the style-analyst subagent write the style profile.
+> Have the edit-planner subagent plan a 20 s 9:16 edit, then the video-editor render it and the qc-reviewer check it.
+```
+`/agents` lists the five subagents; skills load automatically when a task matches them.
+
+## What each Claude Code file does
+
+| File | Role |
+|---|---|
+| `CLAUDE.md` | project memory: job folder layout, who does what, rules (write only in the job folder, look at frames before judging, check stills before encoding, never reuse reference media) |
+| `AGENTS.md` | the same rules for other agents (Codex, Cursor) |
+| `.claude/agents/style-analyst.md` | reverse-engineers the reference into `style_profile.json` |
+| `.claude/agents/edit-planner.md` | chooses shots/in-outs/beat-synced cuts/effects → `edit_plan.json` |
+| `.claude/agents/video-editor.md` | builds the grade, renders, fixes errors |
+| `.claude/agents/photo-editor.md` | photo look matching and batch processing |
+| `.claude/agents/qc-reviewer.md` | independent check → PASS or a short fix list |
+| `.claude/agents/motion-designer.md` | titles, lower thirds, kinetic type, inserts on the GRAPHICS track |
+| `.claude/agents/sound-designer.md` | SFX placement, music start/drop alignment, levels |
+| `.claude/skills/analyze-reference` | metric meanings + the style profile schema |
+| `.claude/skills/plan-edit` | the edit plan schema + how to map pacing/beats onto your footage |
+| `.claude/skills/color-match` | reference → `.cube` LUT, preview, tuning |
+| `.claude/skills/render-edit` | render stages, stills preview, error fixes |
+| `.claude/skills/social-captions` | word-highlight captions matched to the reference |
+| `.claude/skills/photo-style` | photo plan schema + batch commands |
+| `.claude/skills/qc-check` | QC numbers and thresholds |
+| `.claude/skills/style-library` | saving/reusing styles |
+| `.claude/skills/timeline-edit` | how studio lanes map to the plan; editing without undoing the user's changes |
+| `.claude/skills/motion-graphics` | built-in title renderer + hand-off to HyperFrames/Remotion/motion skills |
+| `.claude/skills/sound-design` | SFX kit + placement and level rules |
+| `.claude/skills/addon-router` | which installed third-party skill to use for what |
+| `.claude/settings.json` | permissions for interactive use (tools allowed, edits to tools/ and orchestrator/ denied) |
+| `.mcp.json.example` | optional MCP servers (copy to `.mcp.json`) |
+
+## Add-ons: the "15 GitHub repos" and more
+
+One command installs them into this project (skills land in `.claude/skills/`, apps/research code in `vendor/`):
+```bash
+./scripts/install-addons.sh recommended      # core + hyperframes + motion + threejs
+./scripts/install-addons.sh all              # everything below
+./scripts/install-addons.sh ghost-editor claude-shorts   # pick groups
+# Windows: powershell -ExecutionPolicy Bypass -File scripts\install-addons.ps1 recommended
+```
+The `addon-router` skill tells StyleForge's agents when to use each one; outputs come back onto the studio timeline.
+
+| # (post) | Repo (corrected where the post had a typo) | Group | What it really is |
+|---|---|---|---|
+| 01 | `yt-dlp/yt-dlp` | core | downloader - already used for reference links |
+| 02 | `openai/whisper` | whisper | speech-to-text; StyleForge uses faster-whisper (same models, faster on CPU) |
+| 03 | `kajisho5/ffmpeg-skill` | core | 41 self-verifying FFmpeg tools + MCP server (`npx ffmpeg-skill`, global) |
+| 04 | `ychoi-kr/claude-ffmpeg-skill` (post: *ychol-kr*) | core | one SKILL.md of FFmpeg recipes |
+| 05 | `kurbaitaev/ghost-editor` (post: *kurbaltaev*) | ghost-editor | talking-head → finished reel, 19 styles, style cloning; Mac-first |
+| 06 | `AgriciDaniel/claude-shorts` (post: *agncidaniel*) | claude-shorts | long video → shorts with animated captions; bash/WSL, GPU recommended |
+| 07 | `cloudai-x/threejs-skills` | threejs | 13 three.js skills (3D scenes for graphics) |
+| 08 | `impertio-studio/threejs-claude-skill-package` | – | could not be verified (page unreachable); not installed |
+| 09 | `iart-ai/motion-skills` | motion | explainer, lower thirds, chart animation, talking-head B-roll, Remotion |
+| 10 | `Barty-Bart/motion-graphics` | motion | speech-timed motion B-roll, object separation, hype promos, SFX |
+| 11 | `mattypark/Motion-graphics-skill` → now `Miftahul-Islam-Efaz/Motion-graphics-skill` | motion | Motion Video Director skill; **no open-source licence** ("All rights reserved") |
+| 12/13 | `LPengYang/MotionClone` = `Bujiazi/MotionClone` | motionclone | ICLR 2025 research code that transfers camera/object motion into *generated* video (SD1.5 + AnimateDiff). Needs an NVIDIA GPU + conda; it does not edit your footage |
+| 14 | `heygen-com/hyperframes` | hyperframes | HTML/CSS/JS → MP4 motion graphics with agent skills; Node 22.19+ |
+| 15 | `zhuyansen/awesome-claude-video-skills` | awesome | a catalogue (~300 repos), cloned to `vendor/` for browsing |
+| – | `0xsline/OpenChatCut` | openchatcut | separate local NLE with multi-track timeline + agent chat (AGPL-3.0, Node 24) |
+| – | `remotion-dev/skills`, `Comfy-Org/comfy-local-mcp` | manual | Remotion skills (`npx remotion skills add` inside a Remotion project); ComfyUI MCP via `.mcp.json.example` |
+
+Third-party skills run code on your machine - read their SKILL.md/scripts before first use.
+
+## Settings (environment variables)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SF_PORT` | 4777 | UI port (always bound to 127.0.0.1) |
+| `SF_MODEL` | Claude Code default | model for headless runs, e.g. `opus` or `sonnet` |
+| `SF_MAX_TURNS` | 90 | turn limit per stage |
+| `SF_MAX_FIX_ROUNDS` | 2 | QC → fix loops |
+| `SF_PY` | `.venv` python | Python command |
+| `SF_WHISPER_MODEL` | small | `base` (fast) … `large-v3` (accurate, best for Hindi/Hinglish) |
+| `SF_YTDLP_COOKIES_BROWSER` | – | e.g. `chrome`, for links that need a login |
+
+## Usage and cost
+
+Each stage is a headless Claude Code run. Signed in with your Claude plan, Agent SDK runs draw on your
+plan's usage limits; with `ANTHROPIC_API_KEY` set they bill to the API. The UI shows the estimated cost per job.
+The measuring/rendering steps run locally and use no tokens. Tip: `SF_MODEL=sonnet` for cheaper plan/render
+stages once you trust the flow.
+
+## Safety
+
+- The server listens on 127.0.0.1 only and rejects requests for other host names.
+- Headless runs go through `orchestrator/policy.mjs`: Claude can read the repo, write only inside the current job
+  (and `styles/`), and run only `tools/*.py`, ffmpeg/ffprobe/yt-dlp and basic file commands. No deleting, no
+  network tools, no web fetching. Blocked calls show up in the log.
+- Python one-liners (`python -c`) are allowed for small checks; review `policy.mjs` if you want it stricter.
+
+## Rights
+
+The reference is downloaded only to measure its style; its footage and music are never put in your output.
+Use music you have the rights to, and footage you shot or licensed.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Stage fails with an authentication error | run `claude` in a terminal and log in, or set `ANTHROPIC_API_KEY`, then press **Resume** |
+| `yt-dlp could not download` | link needs login → `SF_YTDLP_COOKIES_BROWSER=chrome`, or upload the file; keep yt-dlp updated (`.venv/bin/pip install -U yt-dlp`) |
+| No captions | `pip install faster-whisper` in `.venv`; captions are skipped when the footage has no speech |
+| `ass` / `drawtext` filter missing | install a full FFmpeg build (gyan.dev "full" on Windows) |
+| Render slow | lower resolution in the plan (`output.width/height`), or `preset: "ultrafast"` for drafts |
+| Server restarted mid-job | the job shows *Interrupted* → **Resume** continues from the stage it was on |

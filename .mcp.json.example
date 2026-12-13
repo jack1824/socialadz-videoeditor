@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "comfy-local": {
+      "command": "comfy-local-mcp",
+      "args": []
+    }
+  }
+}

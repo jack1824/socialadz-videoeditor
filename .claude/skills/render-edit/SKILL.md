@@ -1,0 +1,28 @@
+---
+name: render-edit
+description: Render plan/edit_plan.json to a finished video with tools/render_edl.py - stages, still previews, and fixing render errors. Use when rendering or re-rendering an edit.
+---
+
+# Render an edit plan
+
+Run from the repo root. `<job>` = the job folder path given in the task (e.g. `workspace/jobs/20261213-ab12`):
+
+| Command | Result |
+|---|---|
+| `<python> tools/render_edl.py --job <job> --stage assemble` | `work/seg_*.mp4`, `work/assembled.mp4`, `work/timeline.json` (start time of each clip in the output) |
+| `... --stage captions` | `work/captions.ass` (needs faster-whisper; skipped if captions disabled) |
+| `... --stage stills --times 0.4,2.1,5.0` | `work/stills/stills_sheet.jpg` — the finished look (grade, look, texts, captions) at those output times, no full encode |
+| `... --stage finish` | `output/...mp4` — grade, look, overlay graphics, texts, captions, music mix + ducking, SFX, loudness normalisation |
+| `... --stage all` | assemble → captions → finish |
+
+Workflow: assemble once → stills → adjust `look`/`texts`/`captions.style`/`focus_x` → stills again → finish once.
+Changing only look/texts/captions/audio needs `finish` only. Changing clips needs `assemble` again.
+
+Errors and fixes
+- `source not found` → fix `src` path (relative to the job folder).
+- `non-positive duration` → `out` must be > `in`; check against `footage_index.json` durations.
+- Output shorter than expected → transitions overlap neighbours by `dur`; add time to the clips.
+- `finish failed ... lut3d` → the `.cube` path is wrong or missing; build it (color-match skill) or remove `grade.lut`.
+- `ass`/`subtitles` errors → run `--stage captions` first or disable captions.
+- Text missing → check `start`/`end` against output time (see `<job>/work/timeline.json`), not source time.
+- Music too loud under speech → lower `music_gain_db` (−6 to −10) and keep `duck_music_under_speech: true`.
