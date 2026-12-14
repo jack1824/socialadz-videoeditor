@@ -1,6 +1,8 @@
 // Job pipeline: deterministic prep in Python, creative stages via Claude subagents,
 // a human approval gate before the expensive render, then QC with bounded fix rounds.
 // Template jobs are fully local: prepare + tools/render_template.py, then straight to the studio.
+// "Open studio now" (a video job with options.studio_only) is local too: index the footage, build a starter
+// timeline with tools/starter_plan.py, then straight to the studio. No reference, no Claude.
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -13,7 +15,14 @@ const FLOW = {
   video: { pre: ["prepare", "analyze", "plan"], post: ["render", "review"] },
   photo: { pre: ["prepare", "photo_plan"], post: ["photo_render", "photo_review"] },
   template: { pre: ["prepare", "render_template"], post: [] }, // no Claude call anywhere
+  // video job with options.studio_only: no Claude call anywhere either. approve() renders the final video
+  // locally (the studio's Render final), so post stays empty and the Claude render/review never run.
+  studio: { pre: ["prepare", "starter_plan"], post: [] },
 };
+// "Open studio now" jobs keep type "video" (the studio and job page treat them as video edits); only the flow differs.
+export const isStarterJob = (job) => job?.type === "video" && job.options?.studio_only === true;
+const flowKey = (job) => (isStarterJob(job) ? "studio" : job.type);
+const STARTER_ASPECTS = ["9:16", "16:9", "1:1", "4:5"];
 const PLAN_STAGE = { video: "plan", photo: "photo_plan" };
 const FIX_STAGE = { video: "fix", photo: "photo_fix" };
 const REVIEW_STAGE = { video: "review", photo: "photo_review" };
@@ -198,6 +207,7 @@ async function prepare(id, ctl) {
   const job = readJob(id);
   const dir = jobDir(id);
   if (job.type === "template") return prepareTemplate(id, ctl, dir);
+  if (isStarterJob(job)) return prepareStarter(id, ctl, dir);
   const o = job.options || {};
   const analysis = path.join(dir, "analysis");
   if (o.style_preset) {
@@ -234,6 +244,22 @@ async function prepareTemplate(id, ctl, dir) {
     return;
   }
   await runTool(id, ctl, "index_footage.py", ["--input", input, "--out", path.join(dir, "analysis", "footage")]);
+}
+
+// "Open studio now": index the footage only. A reference, link or saved style sent with the job is ignored here
+// (never fetched or analysed), and nothing is transcribed, so the studio opens fast; captions can be added there.
+async function prepareStarter(id, ctl, dir) {
+  emit(id, { type: "info", text: "Open studio now - indexing your footage only, no reference and no Claude." });
+  await runTool(id, ctl, "index_footage.py", ["--input", path.join(dir, "input"), "--out", path.join(dir, "analysis", "footage")]);
+}
+
+// Starter timeline (no Claude): every upload in upload order with plain cuts, plus the rough cut for the studio.
+async function starterPlan(id, ctl) {
+  const job = readJob(id);
+  const args = ["--job", jobDir(id)];
+  if (STARTER_ASPECTS.includes(job.options?.aspect)) args.push("--aspect", job.options.aspect);
+  await runTool(id, ctl, "starter_plan.py", args);
+  await afterRender(id, ctl, ["assemble"]);
 }
 
 // Local render of a template job (no Claude). keepEdits keeps the studio edits of an existing plan
@@ -284,6 +310,7 @@ async function runStage(id, ctl, stage) {
   emit(id, { type: "stage", stage });
   if (stage === "prepare") await prepare(id, ctl);
   else if (stage === "render_template") await renderTemplate(id, ctl);
+  else if (stage === "starter_plan") await starterPlan(id, ctl);
   else await claudeStage(id, ctl, stage);
   updateJob(id, (j) => {
     const h = j.history[j.history.length - 1];
@@ -297,8 +324,9 @@ function reviewVerdict(id) {
 }
 
 async function runPost(id, ctl, fromStage) {
-  const type = readJob(id).type;
-  const post = FLOW[type].post;
+  const job = readJob(id);
+  const type = job.type;
+  const post = FLOW[flowKey(job)].post;
   const start = Math.max(0, post.indexOf(fromStage));
   for (const s of post.slice(start)) await runStage(id, ctl, s);
   let rounds = 0;
@@ -315,19 +343,26 @@ async function runPost(id, ctl, fromStage) {
 // ---------- public API ----------
 export function startJob(id, fromStage) {
   enqueue(id, async (ctl) => {
-    const type = readJob(id).type;
-    const pre = FLOW[type].pre;
+    const key = flowKey(readJob(id));
+    const pre = FLOW[key].pre;
     const start = fromStage ? Math.max(0, pre.indexOf(fromStage)) : 0;
     for (const s of pre.slice(start)) await runStage(id, ctl, s);
-    updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "approval"; });
-    emit(id, type === "template"
+    updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "approval"; j.error = null; }); // a resumed job drops its old error
+    emit(id, key === "template"
       ? { type: "approval", text: "Template rendered - polish it in the studio." }
-      : { type: "approval", text: "Plan ready - review it and approve, or send changes." });
+      : key === "studio"
+        ? { type: "approval", text: "Starter timeline ready - opening the studio." }
+        : { type: "approval", text: "Plan ready - review it and approve, or send changes." });
   });
 }
 
 export function approve(id) {
-  const type = readJob(id).type;
+  const job = readJob(id);
+  const type = job.type;
+  // Starter timelines ("Open studio now") finish the way the studio does: approve runs the studio's Render final
+  // (render_edl.py assemble + captions + finish, local, no Claude), and the job is done once output/final.mp4
+  // exists. The Claude render/review stages never run for them.
+  if (isStarterJob(job)) return studioRender(id, "all");
   if (!FLOW[type].post.length) {
     // nothing left to run (template jobs): the user's OK finishes the job
     updateJob(id, (j) => { j.status = "done"; j.stage = "done"; j.error = null; });
@@ -338,7 +373,9 @@ export function approve(id) {
 }
 
 export function revise(id, text) {
-  if (!PLAN_STAGE[readJob(id).type]) throw new Error("Template jobs are edited in the studio.");
+  const job = readJob(id);
+  if (isStarterJob(job)) throw new Error("Starter timelines are edited in the studio.");
+  if (!PLAN_STAGE[job.type]) throw new Error("Template jobs are edited in the studio.");
   updateJob(id, (j) => { j.feedback = [...(j.feedback || []), { text, at: new Date().toISOString(), applied: false }]; });
   enqueue(id, async (ctl) => {
     await runStage(id, ctl, PLAN_STAGE[readJob(id).type]);
@@ -356,7 +393,7 @@ const hasPlan = (job) => fs.existsSync(path.join(jobDir(job.id), "plan", job.typ
 // plan back to the user instead of re-planning from scratch with Claude.
 export function resume(id) {
   const job = readJob(id);
-  if (job.type === "template") return resumeTemplate(job);
+  if (job.type === "template" || isStarterJob(job)) return resumeLocal(job);
   const flow = FLOW[job.type];
   const last = job.stage;
   if (flow.post.includes(last) || ["fix", "photo_fix"].includes(last)) {
@@ -368,11 +405,12 @@ export function resume(id) {
   }
 }
 
-// Template jobs: a stopped (or still queued) template re-render runs again with the saved props.
-function resumeTemplate(job) {
+// Template and starter-timeline jobs (no Claude): a stopped pipeline step runs again from where it stopped; a
+// stopped (or still queued) template re-render runs again with the saved props; anything else goes back to the studio.
+function resumeLocal(job) {
   const last = job.stage;
-  if (FLOW.template.pre.includes(last)) return startJob(job.id, last);
-  if (last === "template_render") return templateRender(job.id);
+  if (FLOW[flowKey(job)].pre.includes(last)) return startJob(job.id, last);
+  if (job.type === "template" && last === "template_render") return templateRender(job.id);
   if (!hasPlan(job)) return startJob(job.id);
   backToStudio(job);
 }

@@ -6,7 +6,7 @@ import path from "node:path";
 import { HOST, PORT, UI_DIR, STYLES_DIR, ROOT, PY } from "./config.mjs";
 import { newJobId, createJobFolders, jobDir, readJob, writeJob, listJobs, publicJob, subscribe, recentEvents } from "./jobs.mjs";
 import { listTemplates, readTemplate, templateDir, templateDefaults, checkTemplateRequest, parseObject } from "./jobs.mjs";
-import { startJob, approve, revise, cancel, resume, markInterrupted } from "./pipeline.mjs";
+import { startJob, approve, revise, cancel, resume, markInterrupted, isStarterJob } from "./pipeline.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { mountStudio } from "./studio.mjs";
 
@@ -61,6 +61,10 @@ app.post(
     const options = parsedOptions.value || {}; // video/photo jobs stay lenient: bad options mean defaults
     if (req.musicFile) options.music = req.musicFile;
     if (b.type === "template") return createTemplateJob(req, res, b, options, parsedOptions.error);
+    // "Open studio now": a video job with options.studio_only = true builds a starter timeline without Claude and
+    // needs no reference (prepare never asks for one). Photo jobs ignore the flag, so their flow is unchanged.
+    if (b.type !== "photo" && [true, "true"].includes(options.studio_only)) options.studio_only = true;
+    else delete options.studio_only;
     const media = req.files?.media || [];
     if (!media.length) {
       fs.rmSync(jobDir(req.jobId), { recursive: true, force: true });
@@ -148,6 +152,7 @@ app.post("/api/jobs/:id/revise", (req, res) => {
   const text = String(req.body?.feedback || "").trim();
   if (!text) return res.status(400).json({ error: "feedback is empty" });
   if (j.type === "template") return res.status(409).json({ error: "Template jobs are edited in the studio." });
+  if (isStarterJob(j)) return res.status(409).json({ error: "Starter timelines are edited in the studio." });
   if (!["awaiting_approval", "done", "failed", "interrupted"].includes(j.status)) return res.status(409).json({ error: `job is ${j.status}` });
   revise(j.id, text.slice(0, 4000));
   res.json({ ok: true });
