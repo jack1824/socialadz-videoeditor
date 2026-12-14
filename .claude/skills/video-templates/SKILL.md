@@ -50,7 +50,11 @@ templates/<id>/                 id = folder name: lowercase letters, digits, das
 
 - `aspects`: any of `9:16`, `16:9`, `1:1`. `engine.version` pins the renderer; bump it only after re-checking renders.
 - `fields[].type`: `text` (or `textarea`) or `color`. `max` counts characters (code points); `font` + `fit` say how
-  the composition measures the field (`fit.width` = fraction of the frame width, `max_lines` = 2).
+  the composition measures the field (`fit.width` = fraction of the frame width, `max_lines` = 2). Optional fit keys,
+  used by the app's live "may be shrunk / too long" warning and meant to mirror the composition's own layout table:
+  `min_px` (smallest readable size), `max_px` (comfortable size), `tracking` (letter spacing in em), and
+  `aspects: {"16:9": {...}, "1:1": {...}}` with per-format overrides of `width` / `min_px` / `max_px`. Keep them in
+  sync with the composition whenever you change its sizes.
 - Paths are relative to the template folder. A folder without a readable `template.json` is skipped by the app.
 
 **`aspect` is a reserved prop, not a field.** Declare it in `props.schema.json` (an enum of the template's `aspects`)

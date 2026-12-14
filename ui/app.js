@@ -34,17 +34,39 @@ const STAGES = {
     ["approval", "Studio", "polish and render"],
     ["done", "Done", ""],
   ],
+  // "Open studio now" (a video job with options.studio_only): a starter timeline, no Claude anywhere
+  studio: [
+    ["prepare", "Prepare", "index your clips"],
+    ["starter_plan", "Starter timeline", "local, no Claude"],
+    ["approval", "Studio", "edit and render"],
+    ["done", "Done", ""],
+  ],
 };
-const TYPE_TEXT = { video: "Video", photo: "Photos", template: "Template" };
+const isStarter = (job) => job?.type === "video" && job.options?.studio_only === true;
+const flowOf = (job) => (isStarter(job) ? "studio" : STAGES[job?.type] ? job.type : "video");
+const TYPE_TEXT = { video: "Video", photo: "Photos", template: "Template", studio: "Studio" };
 // Pipeline stages after which a watched template job jumps straight into the studio.
 const TEMPLATE_AUTO_STUDIO = ["prepare", "render_template", "template_render"];
 const STATUS_TEXT = {
   created: "Starting", queued: "Waiting in queue", running: "Working", awaiting_approval: "Needs your OK",
   done: "Done", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted",
 };
+// Template and starter-timeline jobs wait in the studio, not for a sign-off.
+const statusText = (job) => (job.status === "awaiting_approval" && (job.type === "template" || isStarter(job)) ? "Ready to edit" : STATUS_TEXT[job.status] || job.status);
+// Plain names for pipeline stages in the log (the job's own flow first, then any flow, then studio actions).
+const STAGE_EXTRA = {
+  fix: "Fixes", photo_fix: "Fixes", render_preview: "Preview render", render_stills: "Stills", render_finish: "Finish render",
+  render_final: "Render final", studio_ask: "Studio change", template_render: "Re-render template",
+};
+function stageName(stage, flow) {
+  const hit = (list) => list?.find((s) => s[0] === stage)?.[1];
+  return hit(STAGES[flow]) || STAGE_EXTRA[stage] || Object.values(STAGES).map(hit).find(Boolean) || String(stage || "").replace(/_/g, " ");
+}
 
 let current = null; // { id, es }
 let jobs = [];
+let view = ""; // "home" | "new" | "job" | "studio"
+let navSeq = 0; // bumped on every route change: async page builders stop once it has moved on
 
 // ---------- tiny markdown (headings, lists, tables, bold, code) ----------
 function md(src) {
@@ -80,12 +102,15 @@ async function loadJobs() {
   renderSide();
 }
 function renderSide() {
+  const home = $("#homeLink");
+  if (view === "home") home.setAttribute("aria-current", "page");
+  else home.removeAttribute("aria-current");
   const nav = $("#jobList");
-  if (!jobs.length) { nav.innerHTML = `<p class="empty-list">No edits yet. Start one with your clips and a reference.</p>`; return; }
+  if (!jobs.length) { nav.innerHTML = `<p class="empty-list">No edits yet. Pick a start on Home or press New edit.</p>`; return; }
   nav.innerHTML = jobs.map((j) => `
     <a class="job-link" href="#/job/${j.id}" ${current?.id === j.id ? 'aria-current="page"' : ""}>
       <span class="dot ${j.status}"></span><span class="t">${esc(j.title)}</span>
-      <span class="s">${TYPE_TEXT[j.type] || "Video"} · ${STATUS_TEXT[j.status] || j.status}</span>
+      <span class="s">${TYPE_TEXT[flowOf(j)]} · ${esc(statusText(j))}</span>
     </a>`).join("");
 }
 
@@ -197,6 +222,7 @@ function fileBin({ input, drop, list, accept, single = false, onChange }) {
       items.push(it);
       probeFile(it).then(() => {
         it.probing = false;
+        if (!list.isConnected) return; // the page was left while the file was being read
         const li = list.querySelector(`[data-id="${it.id}"]`);
         if (!li) return;
         const focused = li.contains(document.activeElement);
@@ -261,17 +287,30 @@ let newPage = null; // file bins of the open New edit page (object URLs are rele
 
 const ASPECT_TEXT = { "9:16": "9:16 vertical", "4:5": "4:5 feed", "1:1": "1:1 square", "16:9": "16:9 landscape", match: "Match reference" };
 
-async function showNew() {
+// Leave whatever page was showing (the live log stream, the New edit page's file previews).
+function leavePage() {
   closeStream();
   current = null;
   renderSide();
   if (newPage) { newPage.bins.forEach((b) => b.releaseAll()); newPage = null; }
+}
+
+// opts (from #/new?…): ref=reel|saved|none preselects Step 2 (not template: that opens a dialog); start=studio makes "Open studio now" the main action.
+async function showNew(opts = {}) {
+  const seq = navSeq;
+  leavePage();
   const main = $("#main");
   main.innerHTML = "";
   main.append($("#tpl-new").content.cloneNode(true));
   const form = $("#newForm");
   const F = form.elements;
   const page = main.querySelector(".page.new");
+  const studioFirst = opts.start === "studio";
+  if (["reel", "saved", "none"].includes(opts.ref)) form.querySelector(`input[name="ref"][value="${opts.ref}"]`).checked = true;
+  if (studioFirst) {
+    form.querySelector(".sum-actions").prepend($("#studioBtn"), $("#studioHint")); // DOM order = visual order
+    page.querySelector(".lead").textContent = "Add your clips and open them straight in the studio: they go onto a timeline you edit by hand, with no Claude usage. Or pick a style below and Start edit to have Claude plan the cut.";
+  }
   let tried = null; // "start" | "studio" once a submit was attempted: problems then update live
   let styles = [];
 
@@ -339,6 +378,7 @@ async function showNew() {
 
   // ----- summary card -----
   function refresh(skipped) {
+    if (!form.isConnected) return; // late callbacks after leaving the page
     const t = type(), r = ref(), isTpl = r === "template";
     form.dataset.type = t;
     $("#mediaDropT").textContent = t === "photo" ? "Drop your photos here" : "Drop your clips and photos here";
@@ -373,26 +413,31 @@ async function showNew() {
     $("#sumStyle").textContent = styleText;
     $("#sumStyle").classList.toggle("missing", !r);
 
-    // format line
-    const fmt = [ASPECT_TEXT[aspect()]];
-    if (t === "video") {
+    // format line (a starter timeline has no reference to match, no captions and no target length: the studio sets those)
+    const studioMain = studioFirst && studioOnlyAllowed();
+    const fmt = [studioMain && aspect() === "match" ? "9:16 vertical (no reference to match)" : ASPECT_TEXT[aspect()]];
+    if (t === "video" && studioMain) fmt.push("length and captions set in the studio");
+    else if (t === "video") {
       const s = seconds();
       fmt.push(lenChoice() === "custom" && !s ? "custom length" : s ? `${s} s` : "auto length");
       fmt.push(F.captions.checked ? "captions on" : "no captions");
     }
     $("#sumFormat").textContent = isTpl ? "Chosen with the template" : fmt.join(" · ");
+    $("#studioFmtNote").hidden = !studioMain;
 
-    // Claude usage + what happens
-    const local = isTpl;
+    // Claude usage + what happens (for the main action)
+    const local = isTpl || studioMain;
     const usage = $("#sumUsage");
     usage.classList.toggle("local", local);
     usage.querySelector("svg").outerHTML = local ? ICON.local : ICON.spark;
     $("#usageT").textContent = local ? "Renders locally, no Claude usage" : "Plans with Claude";
     const nClips = media.items.length;
-    $("#usageD").textContent = local ? "A ready-made design rendered on this computer with your text, then opened in the studio."
+    $("#usageD").textContent = studioMain ? "Your clips go straight onto a timeline in the order you add them. You edit it by hand and render on this computer."
+      : local ? "A ready-made design rendered on this computer with your text, then opened in the studio."
       : t === "photo" ? `Claude looks at the reference and ${nClips ? plural(nClips, "photo") : "your photos"} to match the look. Usage grows with the number of photos.`
       : `Claude reads contact sheets of ${nClips ? plural(nClips, "file") : "your clips"}${r === "none" ? "" : " and the reference"} to plan the cut. Usage grows with the number and length of clips.`;
     const steps = isTpl ? ["Pick a template and type your text", "It renders on this computer", "Polish it in the studio, then render the final"]
+      : studioMain ? ["Add your clips", "They go onto a starter timeline", "Edit it in the studio, then render the final"]
       : t === "photo" ? [r === "none" ? "Measure your photos" : "Measure the reference and your photos", "Claude matches the look on one photo", "You approve it or ask for changes", "The whole batch is styled and checked"]
       : [r === "none" ? "Measure your clips" : "Measure the reference and your clips", r === "none" ? "Claude plans the cut from your brief" : "Claude plans the cut and shows stills", "You approve it or ask for changes", "Render and quality check"];
     $("#sumSteps").innerHTML = steps.map((s) => `<li>${esc(s)}</li>`).join("");
@@ -403,6 +448,8 @@ async function showNew() {
     const showStudio = studioOnlyAllowed();
     $("#studioBtn").hidden = !showStudio;
     $("#studioHint").hidden = !showStudio;
+    start.classList.toggle("primary", !studioMain);
+    $("#studioBtn").classList.toggle("primary", studioMain);
 
     // step markers + live problems after the first attempt
     $("#step1").classList.toggle("is-done", media.items.length > 0 && !isTpl);
@@ -435,6 +482,7 @@ async function showNew() {
   // ----- saved styles -----
   try {
     styles = await api("/api/styles");
+    if (seq !== navSeq || !page.isConnected) return; // navigated away meanwhile
     $("#presetSelect").innerHTML += styles.map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join("");
     if (!styles.length) $("#presetHint").textContent = "No saved styles yet. Open a finished edit and press Save style to keep its look for next time.";
   } catch {}
@@ -471,6 +519,7 @@ async function showNew() {
     }
     if (mode === "studio") {
       options.studio_only = true;
+      if (options.aspect === "match") options.aspect = "9:16"; // a starter timeline measures no reference
       const hasRef = (r === "reel" && (F.referenceUrl.value.trim() || refs.items.length)) || (r === "saved" && F.style_preset.value);
       if (!hasRef) options.no_reference = true;
     }
@@ -513,15 +562,17 @@ function templateFont(id, rel) {
 }
 let fitCtx = null;
 // Lines the text needs at px inside boxW, wrapping at spaces (Infinity if one word is wider than the box).
-function linesAt(family, text, px, boxW) {
+// tracking = letter spacing in em, as the template draws it.
+function linesAt(family, text, px, boxW, tracking = 0) {
   fitCtx ||= document.createElement("canvas").getContext("2d");
   const REF = 100; // measure once at a reference size, scale linearly
   fitCtx.font = `${REF}px ${family ? `"${family}", ` : ""}serif`;
-  const k = px / REF;
-  const space = fitCtx.measureText(" ").width * k;
+  const k = px / REF, tr = tracking * px;
+  const width = (s) => fitCtx.measureText(s).width * k + tr * Math.max(0, chars(s) - 1);
+  const space = fitCtx.measureText(" ").width * k + 2 * tr; // the gap plus the spacing on both sides of it
   let lines = 1, cur = 0;
   for (const w of text.trim().split(/\s+/).filter(Boolean)) {
-    const ww = fitCtx.measureText(w).width * k;
+    const ww = width(w);
     if (ww > boxW) return Infinity;
     if (!cur) cur = ww;
     else if (cur + space + ww <= boxW) cur += space + ww;
@@ -530,22 +581,64 @@ function linesAt(family, text, px, boxW) {
   return lines;
 }
 // A simple estimate: fits / may be shrunk to fit / too long. Never blocks Create.
+// template.json fit: width (of the frame), max_lines, min_px (smallest the template draws it), max_px (below this it
+// looks shrunk), tracking (em), and per-format overrides in fit.aspects["16:9"] etc. Sizes are px on a 1080 px short side.
 function fitEstimate(field, text, aspect, family) {
-  const fit = field.fit;
-  if (!fit || !String(text).trim()) return null;
+  if (!field.fit || !String(text).trim()) return null;
+  const fit = { ...field.fit, ...(field.fit.aspects?.[aspect] || {}) };
   const [W, H] = FRAME[aspect] || FRAME["9:16"];
   const unit = Math.min(W, H) / 1080;
   const boxW = (Number(fit.width) || 0.8) * W;
   const maxLines = Number(fit.max_lines) || 2;
+  const tracking = Number(fit.tracking) || 0;
   const minPx = (Number(fit.min_px) || MIN_READABLE_PX) * unit;
   const comfyPx = (Number(fit.max_px) || (Number(fit.min_px) || MIN_READABLE_PX) * 2) * unit;
-  if (linesAt(family, text, minPx, boxW) > maxLines)
+  if (linesAt(family, text, minPx, boxW, tracking) > maxLines)
     return { cls: "err", text: `Too long - shorten it. Even at the smallest readable size it needs more than ${plural(maxLines, "line")} in ${aspect}.` };
-  if (linesAt(family, text, comfyPx, boxW) > maxLines) return { cls: "warn", text: `May be shrunk to fit in ${aspect}.` };
+  if (linesAt(family, text, comfyPx, boxW, tracking) > maxLines) return { cls: "warn", text: `May be shrunk to fit in ${aspect}.` };
   return null;
 }
 
+// Template cards (the home gallery and the picker share them). The muted preview loops on hover or keyboard focus,
+// never with reduced motion.
 let templatesCache = null;
+const loadTemplates = async () => {
+  try { templatesCache = await api("/api/templates"); } catch (e) { if (!templatesCache) throw e; }
+  return templatesCache;
+};
+const tplMeta = (t) => [t.duration ? `${t.duration} s` : "", (t.aspects || []).join(", ")].filter(Boolean).join(" · ");
+function tplCardHTML(t) {
+  return `<li class="tpl-card" data-id="${esc(t.id)}">
+    <div class="tpl-media">${t.poster_url ? `<img src="${esc(t.poster_url)}" alt="" loading="lazy" />` : ""}${t.preview_url ? `<video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true" src="${esc(t.preview_url)}"></video>` : ""}</div>
+    <div class="tpl-info">
+      <h3>${esc(t.name)}</h3>
+      <p class="tpl-meta">${esc(tplMeta(t))}</p>
+      ${t.description ? `<p class="tpl-desc">${esc(t.description)}</p>` : ""}
+      <button type="button" class="btn primary" data-use="${esc(t.id)}" aria-label="Use template: ${esc(t.name)}">Use template</button>
+    </div>
+  </li>`;
+}
+function playPreview(card, on) {
+  const v = card.querySelector("video");
+  if (!v) return;
+  if (on && !reduceMotion()) {
+    v.play().then(() => v.classList.add("on")).catch(() => {});
+  } else {
+    v.pause();
+    v.classList.remove("on");
+    if (v.readyState) v.currentTime = 0;
+  }
+}
+function bindPreviews(root) {
+  root.querySelectorAll(".tpl-card").forEach((card) => {
+    if (!card.querySelector("video")) return;
+    card.addEventListener("mouseenter", () => playPreview(card, true));
+    card.addEventListener("mouseleave", () => { if (!card.contains(document.activeElement)) playPreview(card, false); });
+    card.addEventListener("focusin", () => playPreview(card, true));
+    card.addEventListener("focusout", (e) => { if (!card.contains(e.relatedTarget)) playPreview(card, false); });
+  });
+}
+
 export function openTemplatePicker({ preselect } = {}) {
   return new Promise((resolve) => {
     let created = null;
@@ -569,18 +662,6 @@ export function openTemplatePicker({ preselect } = {}) {
     });
     dlg.showModal();
 
-    const play = (card, on) => {
-      const v = card.querySelector("video");
-      if (!v) return;
-      if (on && !reduceMotion()) {
-        v.play().then(() => v.classList.add("on")).catch(() => {});
-      } else {
-        v.pause();
-        v.classList.remove("on");
-        if (v.readyState) v.currentTime = 0;
-      }
-    };
-
     function showList() {
       head.textContent = "Choose a template";
       if (!list.length) {
@@ -588,22 +669,8 @@ export function openTemplatePicker({ preselect } = {}) {
         return;
       }
       body.innerHTML = `<p class="hint" style="margin-bottom:16px">Ready-made designs rendered on this computer with your text - no Claude usage. Each opens in the studio when it's done.</p>
-        <ul class="tpl-grid">${list.map((t) => `
-          <li class="tpl-card" data-id="${esc(t.id)}">
-            <div class="tpl-media">${t.poster_url ? `<img src="${esc(t.poster_url)}" alt="" loading="lazy" />` : ""}${t.preview_url ? `<video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true" src="${esc(t.preview_url)}"></video>` : ""}</div>
-            <div class="tpl-info">
-              <h3>${esc(t.name)}</h3>
-              <p class="tpl-meta">${t.duration ? `${esc(t.duration)} s · ` : ""}${esc(t.aspects.join(", "))}</p>
-              ${t.description ? `<p class="tpl-desc">${esc(t.description)}</p>` : ""}
-              <button type="button" class="btn primary" data-use="${esc(t.id)}" aria-label="Use template: ${esc(t.name)}">Use template</button>
-            </div>
-          </li>`).join("")}</ul>`;
-      body.querySelectorAll(".tpl-card").forEach((card) => {
-        card.addEventListener("mouseenter", () => play(card, true));
-        card.addEventListener("mouseleave", () => { if (!card.contains(document.activeElement)) play(card, false); });
-        card.addEventListener("focusin", () => play(card, true));
-        card.addEventListener("focusout", (e) => { if (!card.contains(e.relatedTarget)) play(card, false); });
-      });
+        <ul class="tpl-grid">${list.map(tplCardHTML).join("")}</ul>`;
+      bindPreviews(body);
       body.querySelectorAll("[data-use]").forEach((b) => b.addEventListener("click", () => showFields(list.find((t) => t.id === b.dataset.use))));
     }
 
@@ -734,9 +801,9 @@ export function openTemplatePicker({ preselect } = {}) {
     }
 
     (async () => {
-      try { list = templatesCache = await api("/api/templates"); } catch (e) {
-        list = templatesCache || [];
-        if (!list.length) { body.innerHTML = `<p class="form-error" role="alert">Couldn't load the templates: ${esc(e.message)}</p>`; return; }
+      try { list = await loadTemplates(); } catch (e) {
+        body.innerHTML = `<p class="form-error" role="alert">Couldn't load the templates: ${esc(e.message)}</p>`;
+        return;
       }
       if (!dlg.open) return;
       const pre = preselect && list.find((t) => t.id === preselect);
@@ -763,12 +830,13 @@ async function fetchText(job, key) {
 }
 
 function strip(job) {
-  const stages = STAGES[job.type];
+  const flow = flowOf(job);
+  const stages = STAGES[flow];
   const order = stages.map((s) => s[0]);
   const cur = job.status === "done" ? "done" : job.status === "awaiting_approval" ? "approval" : job.stage || "prepare";
   let idx = order.indexOf(cur);
   if (["fix", "photo_fix"].includes(cur)) idx = order.indexOf(job.type === "photo" ? "photo_review" : "review");
-  if (job.type === "template" && idx < 0) idx = order.indexOf("approval"); // studio actions (re-render, final render)
+  if (["template", "studio"].includes(flow) && idx < 0) idx = order.indexOf("approval"); // studio actions (re-render, final render)
   return `<div class="strip" role="list" aria-label="Progress">` + stages.map(([k, name, who], i) => {
     let cls = "";
     if (i < idx || job.status === "done") cls = "done";
@@ -785,6 +853,8 @@ async function renderJob(job) {
   const running = ["running", "queued", "created"].includes(job.status);
   const canResume = ["failed", "interrupted", "cancelled"].includes(job.status);
   const isTpl = job.type === "template";
+  const starter = isStarter(job);
+  const local = isTpl || starter; // no Claude anywhere in these flows
   const [planMd, styleMd, reviewTxt] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review")]);
   if (location.hash.match(/^#\/job\/([\w-]+)/)?.[1] !== job.id) return; // navigated away (e.g. into the studio) meanwhile
   let review = null;
@@ -798,6 +868,11 @@ async function renderJob(job) {
       <h2 id="apH">Template rendered</h2>
       <p class="hint">Open it in the studio to change the text, timing, music and sound, then render the final there. Mark it done when you are happy with it.</p>
       <div class="approve-row"><button class="btn" id="approveBtn">Mark done</button></div>
+    </section>` : job.status === "awaiting_approval" && starter ? `
+    <section class="panel approval" aria-labelledby="apH">
+      <h2 id="apH">Starter timeline ready</h2>
+      <p class="hint">Your clips are on a timeline in the order you added them. Open it in the studio to trim, arrange and add text, music and sound. Render final there, or here once you are happy with it.</p>
+      <div class="approve-row"><button class="btn final" id="approveBtn">Render final</button></div>
     </section>` : job.status === "awaiting_approval" ? `
     <section class="panel approval" aria-labelledby="apH">
       <h2 id="apH">Check the plan before rendering</h2>
@@ -817,7 +892,7 @@ async function renderJob(job) {
         <a class="btn dl" href="${fileUrl(job.id, v, 1)}">Download ${esc(v.split("/").pop())}</a>`).join("")}
       ${images.length ? `<div class="outputs">${images.map((p) => `<figure><img class="shot" loading="lazy" src="${fileUrl(job.id, p)}&v=${job.updatedAt}" alt="${esc(p)}"/><figcaption><a href="${fileUrl(job.id, p, 1)}">Download</a></figcaption></figure>`).join("")}</div>` : ""}
       ${img(job, "before_after", "Before and after")}
-      ${job.status === "done" && !isTpl ? `<div class="approve-row"><textarea id="fbText" rows="2" aria-label="Changes to make" placeholder="Want changes? Describe them and Claude will re-plan."></textarea><button class="btn" id="reviseBtn">Re-plan with changes</button></div>` : ""}
+      ${job.status === "done" && !local ? `<div class="approve-row"><textarea id="fbText" rows="2" aria-label="Changes to make" placeholder="Want changes? Describe them and Claude will re-plan."></textarea><button class="btn" id="reviseBtn">Re-plan with changes</button></div>` : ""}
     </section>` : "";
 
   const qc = review ? `
@@ -839,16 +914,24 @@ async function renderJob(job) {
     <section class="panel"><details><summary>Edit plan</summary><div class="md">${md(planMd)}</div>
       ${img(job, "stills", "Stills")}</details></section>` : "";
 
+  // Local flows (template, starter timeline) show their progress up top instead of an empty column.
+  const runPanel = local && running ? `
+    <section class="panel run-panel" aria-labelledby="runH">
+      <h2 id="runH">${job.status === "queued" ? "Waiting to start" : isTpl ? "Rendering your template" : "Building your starter timeline"}</h2>
+      <div class="run-bar" id="runBar" role="progressbar" aria-labelledby="runH" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+      <p class="run-text" id="runText"></p>
+    </section>` : "";
+
   const footage = job.footage_sheets?.length ? `
-    <section class="panel"><details><summary>Your footage as Claude sees it</summary><div class="shots">
+    <section class="panel"><details><summary>${local ? "Your footage" : "Your footage as Claude sees it"}</summary><div class="shots">
       ${job.footage_sheets.map((p) => `<figure><img class="shot" loading="lazy" src="${fileUrl(job.id, p)}" alt="${esc(p)}"/></figure>`).join("")}</div></details></section>` : "";
 
   main.innerHTML = `
     <section class="page">
       <header class="job-head">
         <div>
-          <h1>${esc(job.title)} <span class="status ${job.status}">${STATUS_TEXT[job.status] || job.status}</span></h1>
-          <div class="meta">${isTpl ? `Template: ${esc(job.template || "")}` : job.type === "photo" ? "Photo look" : "Video edit"} · ${new Date(job.createdAt).toLocaleString()}${job.cost_usd ? ` · Claude usage $${job.cost_usd.toFixed(2)}` : isTpl ? " · rendered locally, no Claude usage" : ""}${job.referenceUrl ? ` · <a href="${esc(job.referenceUrl)}" target="_blank" rel="noreferrer">reference</a>` : ""}</div>
+          <h1>${esc(job.title)} <span class="status ${job.status}">${esc(statusText(job))}</span></h1>
+          <div class="meta">${isTpl ? `Template: ${esc(job.template || "")}` : starter ? "Starter timeline" : job.type === "photo" ? "Photo look" : "Video edit"} · ${new Date(job.createdAt).toLocaleString()}${job.cost_usd ? ` · Claude usage $${job.cost_usd.toFixed(2)}` : local ? " · rendered locally, no Claude usage" : ""}${job.referenceUrl ? ` · <a href="${esc(job.referenceUrl)}" target="_blank" rel="noreferrer">reference</a>` : ""}</div>
           ${job.error ? `<p class="form-error">${esc(job.error)}</p>` : ""}
         </div>
         <div class="actions">
@@ -860,11 +943,12 @@ async function renderJob(job) {
       </header>
       ${strip(job)}
       <div class="grid">
-        <div class="col">${approval}${output}${qc}${style}${plan}${footage}</div>
-        <aside class="panel log" aria-label="Live log"><h2>${isTpl ? "Log" : "What Claude is doing"}</h2><div class="log-body" id="logBody" aria-live="polite">${logScroll}</div></aside>
+        <div class="col">${runPanel}${approval}${output}${qc}${style}${plan}${footage}</div>
+        <aside class="panel log" aria-label="Live log"><h2>${local ? "Log" : "What Claude is doing"}</h2><div class="log-body" id="logBody" aria-live="polite">${logScroll}</div></aside>
       </div>
     </section>`;
   bindJobActions(job);
+  if (current?.id === job.id) { current.flow = flowOf(job); current.run ||= {}; current.run.stage ||= job.stage; showRun(); }
   const lb = $("#logBody");
   lb.scrollTop = lb.scrollHeight;
   // Narrow screens scroll the film strip: keep the current stage in view.
@@ -900,7 +984,7 @@ function logLine(ev) {
   d.className = `ev ${ev.type}`;
   const who = ev.who && ev.who !== "main" ? `<span class="who">[${esc(ev.who)}]</span> ` : "";
   switch (ev.type) {
-    case "stage": d.textContent = `▸ ${ev.stage}`; break;
+    case "stage": d.textContent = stageName(ev.stage, current?.flow); break; // the marker is drawn in CSS
     case "text": d.innerHTML = who + esc(ev.text); break;
     case "tool": d.innerHTML = `${who}<span class="name">${esc(ev.name)}</span> ${esc(ev.detail || "")}`; break;
     case "tool_log": d.textContent = ev.text; break;
@@ -916,6 +1000,25 @@ function logLine(ev) {
     default: d.textContent = ev.text || ev.type;
   }
   return d;
+}
+
+// The progress panel of a running template / starter job: the newest step and its percentage.
+const RUN_TEXT = { prepare: "Getting your text and media ready", starter_plan: "Putting your clips on a timeline", render_template: "Rendering on this computer" };
+function showRun() {
+  const bar = $("#runBar"), txt = $("#runText");
+  if (!bar || !txt) return;
+  const r = current?.run || {};
+  const known = typeof r.pct === "number" && Number.isFinite(r.pct);
+  bar.classList.toggle("indet", !known);
+  if (known) {
+    const pct = Math.max(0, Math.min(100, Math.round(r.pct)));
+    bar.setAttribute("aria-valuenow", String(pct));
+    bar.setAttribute("aria-valuetext", `${pct}%`);
+    bar.firstElementChild.style.width = `${pct}%`;
+  } else { bar.removeAttribute("aria-valuenow"); bar.removeAttribute("aria-valuetext"); bar.firstElementChild.style.width = ""; }
+  const step = r.stage ? stageName(r.stage, current?.flow) : "";
+  const detail = r.text || RUN_TEXT[r.stage] || "Starting…";
+  txt.innerHTML = `${step ? `<b>${esc(step)}</b> · ` : ""}${esc(detail)}${known ? ` <span class="pct">${Math.round(r.pct)}%</span>` : ""}`;
 }
 
 function closeStream() { if (current?.es) current.es.close(); }
@@ -968,6 +1071,10 @@ async function showJob(id) {
       }
       return;
     }
+    if (current?.id === id) {
+      if (ev.type === "stage") { current.run = { stage: ev.stage }; showRun(); }
+      else if (ev.type === "progress") { current.run = { ...(current.run || {}), pct: ev.pct, text: ev.text || "" }; showRun(); }
+    }
     const lb = $("#logBody");
     if (!lb) return;
     const stick = lb.scrollHeight - lb.scrollTop - lb.clientHeight < 40;
@@ -978,17 +1085,102 @@ async function showJob(id) {
   };
 }
 
+// ---------- home: welcome, how it works, setup status, template gallery and the other starts ----------
+const HOME_HIDDEN = "sf-home-hidden"; // "Don't show again": New edit opens first even with no edits
+const homeHidden = () => { try { return localStorage.getItem(HOME_HIDDEN) === "1"; } catch { return false; } };
+const setHomeHidden = (on) => { try { on ? localStorage.setItem(HOME_HIDDEN, "1") : localStorage.removeItem(HOME_HIDDEN); } catch {} };
+const homeIsDefault = () => !jobs.length && !homeHidden();
+
+let setupCheck = null; // { at, p }: the home strip reuses a check from the last minute; "Check setup" always runs a new one
+function checkSetup(fresh = false) {
+  if (fresh || !setupCheck || Date.now() - setupCheck.at > 60000) {
+    const p = api("/api/doctor");
+    const entry = { at: Date.now(), p };
+    setupCheck = entry;
+    p.catch(() => { if (setupCheck === entry) setupCheck = null; });
+  }
+  return setupCheck.p;
+}
+function renderSetupStrip(r, err) {
+  const el = $("#setupStrip");
+  if (!el) return;
+  const missing = r ? r.checks.filter((c) => c.required && !c.ok) : [];
+  const ok = r?.ok && !err;
+  const html = err ? `${ICON.bad}<div class="setup-text"><p><b>Couldn't check the setup.</b> ${esc(err.message)}</p></div><button type="button" class="btn" data-doctor>Check setup</button>`
+    : ok ? `${ICON.ok}<div class="setup-text"><p><b>Everything required is installed</b></p></div>`
+    : `${ICON.bad}<div class="setup-text"><p><b>${missing.length === 1 ? "1 required piece is" : missing.length ? `${missing.length} required pieces are` : "Some required pieces are"} missing.</b> Install ${missing.length === 1 ? "it" : "them"}, then check again.</p>
+      ${missing.length ? `<ul class="miss">${missing.map((c) => `<li><span class="nm">${esc(c.name)}</span>${c.hint ? `<span class="hn">${esc(c.hint)}</span>` : ""}</li>`).join("")}</ul>` : ""}</div>
+      <button type="button" class="btn" data-doctor>Check setup</button>`;
+  if (el.dataset.html === html) return; // unchanged: keep the button that focus returns to
+  el.dataset.html = html;
+  el.className = `setup-strip ${ok ? "ok" : "bad"}`;
+  el.innerHTML = html;
+}
+
+async function showHome() {
+  const seq = navSeq;
+  leavePage();
+  const main = $("#main");
+  main.innerHTML = "";
+  main.append($("#tpl-home").content.cloneNode(true));
+  const page = main.querySelector(".page.home");
+  const alive = () => seq === navSeq && page.isConnected;
+
+  // "Don't show again" only matters while Home is what opens first (no edits yet)
+  const opt = $("#welcomeOpt");
+  const renderOpt = () => {
+    opt.innerHTML = jobs.length ? "" : homeHidden()
+      ? `<p>New edit opens first now. Home stays in the sidebar.</p><button type="button" class="link-btn" data-home="show">Open Home first again</button>`
+      : `<button type="button" class="link-btn" data-home="hide">Don't show again</button>`;
+  };
+  opt.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-home]");
+    if (!b) return;
+    setHomeHidden(b.dataset.home === "hide");
+    renderOpt();
+    opt.querySelector("button")?.focus();
+  });
+  renderOpt();
+
+  page.addEventListener("click", (e) => { if (e.target.closest("[data-doctor]")) openDoctor(); });
+  checkSetup().then((r) => alive() && renderSetupStrip(r), (e) => alive() && renderSetupStrip(null, e));
+
+  // "Use template" opens the template dialog straight on that template's fields
+  const grid = $("#startGrid");
+  grid.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-use]");
+    if (!b) return;
+    openTemplatePicker({ preselect: b.dataset.use }).then((job) => { if (!job && b.isConnected) b.focus(); });
+  });
+  try {
+    const list = await loadTemplates();
+    if (!alive()) return;
+    grid.insertAdjacentHTML("afterbegin", list.map(tplCardHTML).join(""));
+    bindPreviews(grid);
+    if (!list.length) page.querySelector(".sec-head .hint").textContent = "No templates are installed yet. Templates live in the templates folder of StyleForge.";
+  } catch (e) {
+    if (alive()) page.querySelector(".sec-head .hint").outerHTML = `<p class="form-error" role="alert">Couldn't load the templates: ${esc(e.message)}</p>`;
+  }
+}
+
 // ---------- doctor, lightbox, routing ----------
-$("#doctorBtn").addEventListener("click", async () => {
+async function openDoctor() {
   const dlg = $("#doctorDlg");
   $("#doctorBody").textContent = "Checking…";
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
   try {
-    const r = await api("/api/doctor");
+    const r = await checkSetup(true);
     $("#doctorBody").innerHTML = `<p>${r.ok ? "Everything required is installed." : "Some required pieces are missing."} Python: <code>${esc(r.python)}</code></p>` +
       `<div class="doc-list">` + r.checks.map((c) => `<div class="doc-row">${c.ok ? ICON.ok : c.required ? ICON.bad : ICON.opt}<span>${esc(c.name)}<span class="sr-only"> - ${c.ok ? "installed" : c.required ? "missing, required" : "missing, optional"}</span></span><span>${esc(c.ok ? c.detail || "" : c.hint || c.detail || "")}</span></div>`).join("") + `</div>`;
+    renderSetupStrip(r);
   } catch (e) { $("#doctorBody").textContent = e.message; }
-});
+}
+$("#doctorBtn").addEventListener("click", () => openDoctor());
+// The home strip's "Check setup" button is gone once the setup is fixed: land on the strip instead of nowhere.
+$("#doctorDlg").addEventListener("close", () => setTimeout(() => {
+  const strip = $("#setupStrip");
+  if (strip && (document.activeElement === document.body || !document.activeElement)) { strip.tabIndex = -1; strip.focus(); }
+}));
 document.addEventListener("click", (e) => {
   const t = e.target;
   if (t.matches?.("img.shot")) {
@@ -1003,17 +1195,32 @@ document.addEventListener("click", (e) => {
 $("#newBtn").addEventListener("click", () => (location.hash = "#/new"));
 
 async function route() {
+  navSeq++;
   if (leaveStudio) { leaveStudio(); leaveStudio = null; }
-  const st = location.hash.match(/^#\/studio\/([\w-]+)/);
+  const h = location.hash;
+  const st = h.match(/^#\/studio\/([\w-]+)/);
   if (st) {
+    view = "studio";
     closeStream();
     current = { id: st[1] };
-    leaveStudio = await showStudio(st[1], { api, esc, fileUrl });
+    const seq = navSeq;
+    let leave = null;
+    try { leave = await showStudio(st[1], { api, esc, fileUrl }); } catch (e) { if (seq === navSeq) throw e; }
+    if (seq === navSeq) { leaveStudio = leave; return; }
+    // Left while the studio was still loading: stop it, and keep the page that is showing now intact.
+    leave?.();
+    document.body.classList.toggle("studio-on", view === "studio");
     return;
   }
-  const m = location.hash.match(/^#\/job\/([\w-]+)/);
-  if (m) showJob(m[1]);
-  else showNew();
+  const m = h.match(/^#\/job\/([\w-]+)/);
+  const n = h.match(/^#\/new(?:\?(.*))?$/);
+  window.scrollTo(0, 0); // a new page starts at its top
+  if (m) { view = "job"; showJob(m[1]); }
+  else if (n) { view = "new"; showNew(Object.fromEntries(new URLSearchParams(n[1] || ""))); }
+  else if (/^#\/home\/?$/.test(h) || homeIsDefault()) { view = "home"; showHome(); }
+  else { view = "new"; showNew(); }
+  // The link that was pressed is gone with the old page: keep keyboard focus at the start of the new one.
+  if (!document.activeElement || document.activeElement === document.body) $("#main").focus({ preventScroll: true });
 }
 window.addEventListener("hashchange", route);
 await loadJobs();

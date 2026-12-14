@@ -237,7 +237,7 @@ export async function showStudio(id, { api, esc, fileUrl }) {
   }
 
   function drawLanes() {
-    if (!S.plan) return;
+    if (!S.plan || !$("#tlScroll")) return; // no plan yet, or the studio was left while peaks were loading
     const { items, total } = layout();
     S.total = total;
     const width = Math.max((total + 4) * S.pps, $("#tlScroll").clientWidth - 92);

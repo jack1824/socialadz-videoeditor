@@ -125,4 +125,12 @@ body.studio-on .side { display: none; }
   .s-insp { position: fixed; right: 0; top: 46px; bottom: var(--tl-h, 330px); width: 290px; z-index: 20; box-shadow: -8px 0 24px #0008; display: none; }
   .studio.insp-open .s-insp { display: block; }
 }
+/* phones: still the desktop editor, but every control stays reachable (the two bars scroll sideways) */
+@media (max-width: 760px) {
+  .studio { grid-template-columns: 128px minmax(0, 1fr); }
+  .s-top, .tl-bar { overflow-x: auto; overflow-y: hidden; }
+  .s-top > :not(.spacer), .tl-bar > :not(.spacer) { flex: none; white-space: nowrap; }
+  .s-top .name { max-width: 40vw; }
+  .s-insp { width: min(290px, 100vw); }
+}
 @media (prefers-reduced-motion: reduce) { .studio * { transition: none !important; } }
