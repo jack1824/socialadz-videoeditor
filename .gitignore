@@ -7,3 +7,6 @@ workspace/
 .DS_Store
 .env
 .claude/settings.local.json
+# local FFmpeg binaries (see ADDONS.md for how to download them)
+bin/
+.ffmpeg-env/

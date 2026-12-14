@@ -13,5 +13,6 @@ yt-dlp>=2025.1.1
 
 # Captions (local speech-to-text with word timestamps; downloads a model on first use)
 faster-whisper>=1.0
+av<19                     # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.1 still passes
 
 # Optional: photo background removal ->  pip install rembg
