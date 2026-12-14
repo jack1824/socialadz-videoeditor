@@ -5,4 +5,5 @@ __pycache__/
 workspace/
 .mcp.json
 .DS_Store
-vendor/
+.env
+.claude/settings.local.json
