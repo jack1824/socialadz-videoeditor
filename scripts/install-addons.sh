@@ -7,7 +7,8 @@
 #   ./scripts/install-addons.sh core motion ghost-editor   # pick groups
 #
 # Skills go to ./.claude/skills (project) so StyleForge's agents can use them; a few tools install globally
-# (~/.claude/skills) because that's how their authors ship them. Repos that are apps or research code are cloned
+# (~/.claude/skills) because that's how their authors ship them: ffmpeg-skill, claude-shorts and ghost-editor
+# (whose scripts only work from ~/.claude/skills/ghost-editor). Repos that are apps or research code are cloned
 # into ./vendor/ and never run automatically beyond their documented setup.
 # Third-party skills run code on your machine: skim each repo's SKILL.md / scripts before first use.
 set -uo pipefail
@@ -54,9 +55,17 @@ g_threejs() {
 }
 g_ghost() {
   bold "ghost-editor: kurbaitaev/ghost-editor (talking-head -> finished reel, 19 styles; Mac-first)"
-  clone https://github.com/kurbaitaev/ghost-editor "$ROOT/.claude/skills/ghost-editor"
-  [ -f "$ROOT/.claude/skills/ghost-editor/scripts/doctor.sh" ] && bash "$ROOT/.claude/skills/ghost-editor/scripts/doctor.sh" || true
-  echo "  Next: open docs/INSTALL.md in that folder (it sets up Whisper/OpenCV/Node; Gemini key optional)."
+  # Global on purpose: its SKILL.md and face-tracking scripts hardcode ~/.claude/skills/ghost-editor.
+  local GE="$HOME/.claude/skills/ghost-editor"
+  mkdir -p "$HOME/.claude/skills"
+  if [ -e "$GE" ] && [ ! -d "$GE/.git" ]; then
+    echo "  already installed at $GE (not a git checkout) - leaving it as is"
+  else
+    clone https://github.com/kurbaitaev/ghost-editor "$GE"
+  fi
+  [ -d "$ROOT/.claude/skills/ghost-editor" ] && warn "an older project copy exists at .claude/skills/ghost-editor - remove it so the skill isn't listed twice"
+  [ -f "$GE/scripts/doctor.sh" ] && PATH="$ROOT/bin:$ROOT/.venv/bin:$PATH" bash "$GE/scripts/doctor.sh" || true
+  echo "  Next: follow $GE/docs/INSTALL.md (media: library_restore.py --licensed-only; Gemini key optional)."
 }
 g_shorts() {
   bold "claude-shorts: AgriciDaniel/claude-shorts (long video -> shorts with animated captions)"

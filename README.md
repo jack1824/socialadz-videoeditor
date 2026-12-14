@@ -123,7 +123,9 @@ cd styleforge && claude
 
 ## Add-ons: the "15 GitHub repos" and more
 
-One command installs them into this project (skills land in `.claude/skills/`, apps/research code in `vendor/`):
+One command installs them into this project (skills land in `.claude/skills/`, apps/research code in `vendor/`).
+Three install globally into `~/.claude/skills/` instead: ffmpeg-skill, claude-shorts and ghost-editor. ghost-editor must
+live in `~/.claude/skills/ghost-editor` because its scripts hardcode that path:
 ```bash
 ./scripts/install-addons.sh recommended      # core + hyperframes + motion + threejs
 ./scripts/install-addons.sh all              # everything below
@@ -138,7 +140,7 @@ The `addon-router` skill tells StyleForge's agents when to use each one; outputs
 | 02 | `openai/whisper` | whisper | speech-to-text; StyleForge uses faster-whisper (same models, faster on CPU) |
 | 03 | `kajisho5/ffmpeg-skill` | core | 41 self-verifying FFmpeg tools + MCP server (`npx ffmpeg-skill`, global) |
 | 04 | `ychoi-kr/claude-ffmpeg-skill` (post: *ychol-kr*) | core | one SKILL.md of FFmpeg recipes |
-| 05 | `kurbaitaev/ghost-editor` (post: *kurbaltaev*) | ghost-editor | talking-head → finished reel, 19 styles, style cloning; Mac-first |
+| 05 | `kurbaitaev/ghost-editor` (post: *kurbaltaev*) | ghost-editor | talking-head → finished reel, 19 styles, style cloning; Mac-first; **global** (`~/.claude/skills/ghost-editor`) |
 | 06 | `AgriciDaniel/claude-shorts` (post: *agncidaniel*) | claude-shorts | long video → shorts with animated captions; bash/WSL, GPU recommended |
 | 07 | `cloudai-x/threejs-skills` | threejs | 13 three.js skills (3D scenes for graphics) |
 | 08 | `impertio-studio/threejs-claude-skill-package` | – | could not be verified (page unreachable); not installed |

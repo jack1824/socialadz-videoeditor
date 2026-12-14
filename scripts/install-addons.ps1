@@ -21,7 +21,16 @@ function Run($g) {
     "hyperframes" { Title "hyperframes"; if ((NodeMajor) -lt 22) { Warn "HyperFrames needs Node 22.19+" }; SkillsAdd "heygen-com/hyperframes" }
     "motion" { Title "motion"; SkillsAdd "iart-ai/motion-skills"; SkillsAdd "Barty-Bart/motion-graphics"; Warn "Motion-graphics-skill is 'All rights reserved' - personal use"; SkillsAdd "Miftahul-Islam-Efaz/Motion-graphics-skill" }
     "threejs" { Title "threejs"; SkillsAdd "cloudai-x/threejs-skills" }
-    "ghost-editor" { Title "ghost-editor (Mac-first; Windows is a community port)"; Clone "https://github.com/kurbaitaev/ghost-editor" "$Root\.claude\skills\ghost-editor"; Write-Host "Next: follow docs\INSTALL.md in that folder." }
+    "ghost-editor" {
+      # Global on purpose: its SKILL.md and face-tracking scripts hardcode ~/.claude/skills/ghost-editor.
+      Title "ghost-editor (Mac-first; Windows is a community port)"
+      $ge = Join-Path $HOME ".claude\skills\ghost-editor"
+      New-Item -ItemType Directory -Force -Path (Join-Path $HOME ".claude\skills") | Out-Null
+      if ((Test-Path $ge) -and -not (Test-Path "$ge\.git")) { Write-Host "  already installed at $ge (not a git checkout) - leaving it as is" }
+      else { Clone "https://github.com/kurbaitaev/ghost-editor" $ge }
+      if (Test-Path "$Root\.claude\skills\ghost-editor") { Warn "an older project copy exists at .claude\skills\ghost-editor - remove it so the skill isn't listed twice" }
+      Write-Host "Next: follow $ge\docs\INSTALL.md (run its scripts from Git Bash)."
+    }
     "claude-shorts" { Title "claude-shorts"; Warn "claude-shorts needs bash/FFmpeg - on Windows run it inside WSL 2:"; Write-Host "  wsl git clone https://github.com/AgriciDaniel/claude-shorts.git; cd claude-shorts; bash setup.sh; bash install.sh" }
     "awesome" { Title "awesome list"; Clone "https://github.com/zhuyansen/awesome-claude-video-skills.git" "$Root\vendor\awesome-claude-video-skills" }
     "motionclone" { Title "MotionClone (GPU research code)"; Warn "Needs NVIDIA GPU + conda + ~10 GB models"; Clone "https://github.com/Bujiazi/MotionClone.git" "$Root\vendor\MotionClone" }
