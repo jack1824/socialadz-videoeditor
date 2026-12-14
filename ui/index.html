@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
   <title>StyleForge</title>
   <link rel="stylesheet" href="app.css" />
   <link rel="stylesheet" href="studio.css" />
@@ -10,7 +11,12 @@
 <body>
   <aside class="side">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
+      <svg class="brand-mark" width="24" height="18" viewBox="0 0 24 18" aria-hidden="true" focusable="false">
+        <rect width="24" height="18" rx="3" style="fill: var(--panel2); stroke: var(--line-strong)" />
+        <rect x="5" y="5" width="14" height="8" rx="1" style="fill: var(--c-video)" />
+        <g style="fill: var(--muted)"><rect x="3" y="1.6" width="2" height="1.6" rx=".4" /><rect x="8" y="1.6" width="2" height="1.6" rx=".4" /><rect x="14" y="1.6" width="2" height="1.6" rx=".4" /><rect x="19" y="1.6" width="2" height="1.6" rx=".4" />
+          <rect x="3" y="14.8" width="2" height="1.6" rx=".4" /><rect x="8" y="14.8" width="2" height="1.6" rx=".4" /><rect x="14" y="14.8" width="2" height="1.6" rx=".4" /><rect x="19" y="14.8" width="2" height="1.6" rx=".4" /></g>
+      </svg>
       <span>StyleForge</span>
     </div>
     <button class="btn primary wide" id="newBtn">New edit</button>
@@ -21,77 +27,184 @@
   <main id="main" tabindex="-1"></main>
 
   <template id="tpl-new">
-    <section class="page new">
-      <h1>New edit</h1>
-      <p class="lead">Give it your footage and a reference. Claude measures the reference's cuts, beat sync, colour and captions, plans an edit for your clips, and waits for your approval before rendering.</p>
-      <form id="newForm" class="form">
-        <fieldset class="seg" role="radiogroup" aria-label="Edit type">
-          <label><input type="radio" name="type" value="video" checked /> <span>Video</span></label>
-          <label><input type="radio" name="type" value="photo" /> <span>Photos</span></label>
-        </fieldset>
+    <section class="page new" aria-labelledby="newH">
+      <h1 id="newH">New edit</h1>
+      <p class="lead">Add your footage, pick a style to follow and say what the edit should do. Claude measures the reference, plans the cut for your clips and waits for your OK before anything is rendered.</p>
+      <form id="newForm" class="new-grid" novalidate data-type="video">
+        <div class="steps">
+          <!-- 1 Your media -->
+          <section class="step" id="step1" aria-labelledby="st1H">
+            <div class="step-head">
+              <span class="step-num" aria-hidden="true">1</span>
+              <h2 id="st1H">Your media</h2>
+              <fieldset class="seg" role="radiogroup" aria-label="Edit type">
+                <label><input type="radio" name="type" value="video" checked /><span>Video</span></label>
+                <label><input type="radio" name="type" value="photo" /><span>Photos</span></label>
+              </fieldset>
+            </div>
+            <input type="file" id="mediaInput" multiple accept="video/*,image/*" hidden />
+            <button type="button" class="drop" id="mediaDrop" aria-describedby="mediaHelp mediaErr">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></svg>
+              <span><strong id="mediaDropT">Drop your clips and photos here</strong> or <span class="u">choose files</span></span>
+              <span class="drop-s" id="mediaHelp">Everything you add can be used in the edit. Nothing leaves this computer except what Claude reads to plan it.</span>
+            </button>
+            <p class="field-error" id="mediaErr" role="alert"></p>
+            <ul class="thumbs" id="mediaList" aria-label="Selected media"></ul>
+            <p class="media-sum" id="mediaSum"></p>
+            <div class="field video-only">
+              <span class="lab" id="musicL">Music <span class="opt-tag">(optional, one track)</span></span>
+              <input type="file" id="musicInput" accept="audio/*" hidden />
+              <div id="musicSlot"></div>
+              <small>Cuts snap to this track's beats when the reference cuts on the beat.</small>
+            </div>
+          </section>
 
-        <label class="field">
-          <span>Name</span>
-          <input name="title" placeholder="Cafe reel, Diwali promo…" maxlength="80" />
-        </label>
+          <!-- 2 Style -->
+          <section class="step" id="step2" aria-labelledby="st2H">
+            <div class="step-head">
+              <span class="step-num" aria-hidden="true">2</span>
+              <h2 id="st2H">Style</h2>
+            </div>
+            <fieldset class="choice" id="refChoice" role="radiogroup" aria-labelledby="st2H" aria-describedby="refErr">
+              <label><input type="radio" name="ref" value="reel" /><span class="o"><b>Remake a reel</b><small>Paste a link or upload it</small></span></label>
+              <label><input type="radio" name="ref" value="saved" /><span class="o"><b>Use a saved style</b><small>From an earlier edit</small></span></label>
+              <label><input type="radio" name="ref" value="template" /><span class="o"><b>Use a template</b><small>Ready-made design</small></span></label>
+              <label><input type="radio" name="ref" value="none" /><span class="o"><b>No reference</b><small>Plan from your brief</small></span></label>
+            </fieldset>
+            <p class="field-error" id="refErr" role="alert"></p>
 
-        <label class="field">
-          <span>Your clips and photos</span>
-          <input type="file" name="media" multiple required accept="video/*,image/*" />
-          <small>Everything here can be used in the edit. Nothing leaves this computer except what Claude reads to plan it.</small>
-        </label>
+            <div class="ref-panel" data-for="reel" hidden>
+              <div class="field">
+                <label for="refUrl">Link to the reel</label>
+                <input id="refUrl" name="referenceUrl" type="url" inputmode="url" autocomplete="off" placeholder="Paste a Reel, Short, TikTok or YouTube link" aria-describedby="reelErr" />
+              </div>
+              <div class="or">or</div>
+              <input type="file" id="refInput" multiple accept="video/*,image/*" hidden />
+              <button type="button" class="drop compact" id="refDrop" aria-describedby="reelErr">
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></svg>
+                <span><strong>Drop the reel here</strong> or <span class="u">upload reference files</span><span class="drop-s">A video, or a few photos whose look you want</span></span>
+              </button>
+              <p class="field-error" id="reelErr" role="alert"></p>
+              <ul class="thumbs rows" id="refList" aria-label="Reference files"></ul>
+              <p class="hint">The reference is only measured and looked at. Its footage and music never end up in your edit.</p>
+            </div>
+            <div class="ref-panel" data-for="saved" hidden>
+              <div class="field">
+                <label for="presetSelect">Saved style</label>
+                <select name="style_preset" id="presetSelect" aria-describedby="presetErr presetHint"><option value="">Choose a saved style</option></select>
+              </div>
+              <p class="field-error" id="presetErr" role="alert"></p>
+              <p class="hint" id="presetHint">Styles you saved from finished edits (Save style on an edit's page).</p>
+            </div>
+            <div class="ref-panel" data-for="template" hidden>
+              <div class="note">
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 4v5M16 4v5" /></svg>
+                <div>
+                  <p>A template is a finished design rendered on this computer with your text. It brings its own footage and music, so the media above isn't needed; you can add clips later in the studio.</p>
+                  <button type="button" class="btn" id="browseTpl">Browse templates</button>
+                </div>
+              </div>
+            </div>
+            <div class="ref-panel" data-for="none" hidden>
+              <p class="hint">Claude plans from your brief and your clips alone. Pick a format below, as there is no reference to match.</p>
+            </div>
+          </section>
 
-        <div class="field">
-          <span>Reference style</span>
-          <div class="ref-grid">
-            <input name="referenceUrl" type="url" placeholder="Paste a Reel, Short, TikTok or YouTube link" />
-            <label class="filebox"><input type="file" name="reference" multiple accept="video/*,image/*" /> <span>or upload reference file(s)</span></label>
-            <select name="style_preset" id="presetSelect"><option value="">or reuse a saved style…</option></select>
+          <!-- 3 Brief & format -->
+          <section class="step" id="step3" aria-labelledby="st3H">
+            <div class="step-head">
+              <span class="step-num" aria-hidden="true">3</span>
+              <h2 id="st3H">Brief &amp; format</h2>
+            </div>
+            <div class="field">
+              <label for="titleIn">Name <span class="opt-tag">(optional)</span></label>
+              <input id="titleIn" name="title" placeholder="Cafe reel, Diwali promo…" maxlength="80" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="briefIn">What should the edit do?</label>
+              <textarea id="briefIn" name="brief" rows="4" placeholder="30-second reel for the new cold brew launch. Open on the pour, end on the logo shot. Keep my voice-over."></textarea>
+              <div class="chips brief-chips" role="group" aria-label="Add an example to the brief">
+                <span class="lab-s" aria-hidden="true">Add:</span>
+                <button type="button" class="chip" data-insert="30 s launch reel, open on the product.">30 s launch reel, open on the product</button>
+                <button type="button" class="chip" data-insert="Keep my voice-over, captions on.">Keep my voice-over, captions on</button>
+                <button type="button" class="chip" data-insert="Fast cuts on the beat.">Fast cuts on the beat</button>
+              </div>
+            </div>
+            <fieldset class="field">
+              <legend id="fmtL">Format</legend>
+              <div class="seg" role="radiogroup" aria-labelledby="fmtL">
+                <label><input type="radio" name="aspect" value="9:16" /><span><i class="ar r916" aria-hidden="true"></i>9:16</span></label>
+                <label><input type="radio" name="aspect" value="4:5" /><span><i class="ar r45" aria-hidden="true"></i>4:5</span></label>
+                <label><input type="radio" name="aspect" value="1:1" /><span><i class="ar r11" aria-hidden="true"></i>1:1</span></label>
+                <label><input type="radio" name="aspect" value="16:9" /><span><i class="ar r169" aria-hidden="true"></i>16:9</span></label>
+                <label><input type="radio" name="aspect" value="match" checked /><span><i class="ar rm" aria-hidden="true"></i>Match reference</span></label>
+              </div>
+            </fieldset>
+            <fieldset class="field video-only">
+              <legend id="lenL">Length</legend>
+              <div class="len-row">
+                <div class="chips" role="radiogroup" aria-labelledby="lenL">
+                  <label class="chip"><input type="radio" name="len" value="" checked />Auto</label>
+                  <label class="chip"><input type="radio" name="len" value="15" />15 s</label>
+                  <label class="chip"><input type="radio" name="len" value="30" />30 s</label>
+                  <label class="chip"><input type="radio" name="len" value="45" />45 s</label>
+                  <label class="chip"><input type="radio" name="len" value="60" />60 s</label>
+                  <label class="chip"><input type="radio" name="len" value="custom" />Custom</label>
+                </div>
+                <span class="custom-len" id="customLen" hidden>
+                  <label for="lenIn" class="sr-only">Length in seconds</label>
+                  <input id="lenIn" name="target_seconds" type="number" min="3" max="600" step="1" inputmode="numeric" placeholder="Seconds" aria-describedby="lenErr" />
+                  <span class="hint" aria-hidden="true">s</span>
+                </span>
+              </div>
+              <small id="lenHint">Auto matches the reference, or follows your brief.</small>
+              <p class="field-error" id="lenErr" role="alert"></p>
+            </fieldset>
+            <label class="switch video-only">
+              <input type="checkbox" name="captions" role="switch" checked />
+              <span class="sw" aria-hidden="true"></span>
+              <span>Burn in captions from speech</span>
+            </label>
+            <details class="adv video-only">
+              <summary>Advanced</summary>
+              <label class="check"><input type="checkbox" name="analyze_reference_speech" /> <span>Also transcribe the reference <small>(slower; helps match caption pacing)</small></span></label>
+            </details>
+          </section>
+        </div>
+
+        <aside class="sum" aria-labelledby="sumH">
+          <div class="sumcard">
+            <h2 id="sumH">Summary</h2>
+            <dl class="sum-list">
+              <div><dt>Media</dt><dd id="sumMedia"></dd></div>
+              <div><dt>Style</dt><dd id="sumStyle"></dd></div>
+              <div><dt>Format</dt><dd id="sumFormat"></dd></div>
+            </dl>
+            <div class="usage" id="sumUsage">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /></svg>
+              <div><b id="usageT"></b><p id="usageD"></p></div>
+            </div>
+            <ol class="sum-steps" id="sumSteps" aria-label="What happens next"></ol>
+            <p class="sum-note" id="sumNote"></p>
+            <p class="form-error" id="formError" role="alert"></p>
+            <div class="sum-actions">
+              <button class="btn primary" type="submit" id="startBtn" value="start">Start edit</button>
+              <button class="btn" type="submit" id="studioBtn" value="studio" aria-describedby="studioHint">Open studio now</button>
+              <p class="hint" id="studioHint">Skips planning: your clips go straight onto a timeline you edit by hand. Renders locally, no Claude usage.</p>
+            </div>
           </div>
-          <label class="check"><input type="checkbox" name="no_reference" /> No reference — plan from my brief and open it in the studio</label>
-          <small>The reference is only measured and looked at. Its footage and music are never used in your output.</small>
-        </div>
-
-        <label class="field video-only">
-          <span>Music (optional)</span>
-          <input type="file" name="music" accept="audio/*" />
-          <small>Cuts snap to this track's beats when the reference cuts on the beat.</small>
-        </label>
-
-        <label class="field">
-          <span>What should the edit do?</span>
-          <textarea name="brief" rows="4" placeholder="30-second reel for the new cold brew launch. Open on the pour, end on the logo shot. Keep my voice-over."></textarea>
-        </label>
-
-        <div class="row">
-          <label class="field">
-            <span>Format</span>
-            <select name="aspect">
-              <option value="match">Match reference</option>
-              <option value="9:16">9:16 vertical</option>
-              <option value="4:5">4:5 feed</option>
-              <option value="1:1">1:1 square</option>
-              <option value="16:9">16:9 landscape</option>
-            </select>
-          </label>
-          <label class="field video-only">
-            <span>Length (seconds)</span>
-            <input name="target_seconds" type="number" min="3" max="600" placeholder="Match reference" />
-          </label>
-        </div>
-        <label class="check video-only"><input type="checkbox" name="captions" checked /> Burn in captions from speech</label>
-        <label class="check video-only"><input type="checkbox" name="analyze_reference_speech" /> Also transcribe the reference (slower; helps match caption pacing)</label>
-
-        <p class="form-error" id="formError" role="alert"></p>
-        <button class="btn primary" type="submit" id="startBtn">Start edit</button>
+        </aside>
       </form>
     </section>
   </template>
 
-  <dialog id="doctorDlg">
-    <h2>Setup check</h2>
+  <dialog id="doctorDlg" aria-labelledby="doctorH">
+    <div class="dlg-head">
+      <h2 id="doctorH">Setup check</h2>
+      <form method="dialog"><button class="icon-btn" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></form>
+    </div>
     <div id="doctorBody">Checking…</div>
-    <form method="dialog"><button class="btn">Close</button></form>
+    <form method="dialog" class="dlg-actions"><button class="btn">Close</button></form>
   </dialog>
 
   <script src="app.js" type="module"></script>

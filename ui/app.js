@@ -89,60 +89,660 @@ function renderSide() {
     </a>`).join("");
 }
 
+// ---------- icons (inline SVG, decorative: the text next to them carries the meaning) ----------
+const svgIcon = (d, cls = "ico") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>`;
+const ICON = {
+  x: svgIcon('<path d="M6 6l12 12M18 6L6 18"/>'),
+  film: svgIcon('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/>'),
+  image: svgIcon('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-9 9"/>'),
+  file: svgIcon('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
+  music: svgIcon('<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>'),
+  back: svgIcon('<path d="M15 6l-6 6 6 6"/>'),
+  spark: svgIcon('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>'),
+  local: svgIcon('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
+  ok: svgIcon('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16 9.5"/>', "ico doc-ico good"),
+  bad: svgIcon('<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>', "ico doc-ico bad"),
+  opt: svgIcon('<circle cx="12" cy="12" r="9"/><path d="M8.5 12h7"/>', "ico doc-ico opt"),
+};
+// A drawn waveform for audio files (no decoding needed).
+const WAVE = `<svg class="wave" viewBox="0 0 64 24" aria-hidden="true" focusable="false"><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round">${
+  [5, 9, 15, 8, 19, 12, 6, 14, 21, 11, 7, 16, 10, 5, 13, 18, 9, 6].map((h, i) => `<line x1="${3.5 + i * 3.4}" x2="${3.5 + i * 3.4}" y1="${12 - h / 2}" y2="${12 + h / 2}"/>`).join("")
+}</g></svg>`;
+
+// ---------- small helpers ----------
+const KIND_TEXT = { video: "Video", image: "Photo", audio: "Audio", other: "File" };
+const EXT = {
+  video: ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mts", "m2ts", "3gp"],
+  image: ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "tif", "tiff", "avif"],
+  audio: ["mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "aif", "aiff"],
+};
+function kindOf(f) {
+  const t = f.type || "";
+  for (const k of ["video", "image", "audio"]) if (t.startsWith(`${k}/`)) return k;
+  const ext = (f.name.split(".").pop() || "").toLowerCase();
+  return Object.keys(EXT).find((k) => EXT[k].includes(ext)) || "other";
+}
+const fmtSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+const fmtDur = (s) => {
+  if (!Number.isFinite(s) || s <= 0) return "";
+  const r = Math.max(1, Math.round(s));
+  return `${Math.floor(r / 60)}:${String(r % 60).padStart(2, "0")}`;
+};
+const chars = (s) => [...String(s ?? "")].length; // the server counts code points
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Wait for one media event (or fail on error / timeout).
+const waitFor = (el, type, ms = 8000) => new Promise((resolve, reject) => {
+  const done = (fn, v) => { clearTimeout(timer); el.removeEventListener(type, onOk); el.removeEventListener("error", onErr); fn(v); };
+  const onOk = () => done(resolve);
+  const onErr = () => done(reject, new Error("unreadable"));
+  const timer = setTimeout(() => done(reject, new Error("timeout")), ms);
+  el.addEventListener(type, onOk);
+  el.addEventListener("error", onErr);
+});
+
+// Duration + a poster frame (videos) read in the browser; nothing is uploaded for this.
+async function probeFile(it) {
+  if (it.kind === "video") {
+    const v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = it.url;
+    try {
+      await waitFor(v, "loadedmetadata");
+      it.duration = v.duration;
+      v.currentTime = Number.isFinite(v.duration) ? Math.max(0.05, Math.min(1, v.duration * 0.25)) : 0.5;
+      await waitFor(v, "seeked");
+      const w = 320, h = Math.max(1, Math.round((w * (v.videoHeight || 9)) / (v.videoWidth || 16)));
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      c.getContext("2d").drawImage(v, 0, 0, w, h);
+      it.poster = c.toDataURL("image/jpeg", 0.8);
+    } catch {}
+    v.removeAttribute("src"); v.load();
+  } else if (it.kind === "audio") {
+    const a = document.createElement("audio");
+    a.preload = "metadata"; a.src = it.url;
+    try { await waitFor(a, "loadedmetadata"); it.duration = a.duration; } catch {}
+    a.removeAttribute("src"); a.load();
+  }
+  if (it.kind !== "image" && it.url) { URL.revokeObjectURL(it.url); it.url = null; } // images keep theirs for the thumbnail
+}
+
+function thumbHTML(it) {
+  const media = it.kind === "image" && it.url ? `<img src="${it.url}" alt="" />`
+    : it.poster ? `<img src="${it.poster}" alt="" />`
+    : it.kind === "audio" ? WAVE : it.kind === "video" ? ICON.film : it.kind === "image" ? ICON.image : ICON.file;
+  const meta = [it.kind === "video" || it.kind === "audio" ? fmtDur(it.duration) || (it.probing ? "Reading…" : "") : "", fmtSize(it.file.size)].filter(Boolean).join(" · ");
+  return `<li class="thumb" data-id="${it.id}">
+    <div class="tm">${media}<span class="kind ${it.kind}"><i></i>${KIND_TEXT[it.kind]}</span></div>
+    <div class="ti"><div class="nm" title="${esc(it.file.name)}">${esc(it.file.name)}</div><div class="mt">${esc(meta)}</div></div>
+    <button type="button" class="rm" aria-label="Remove ${esc(it.file.name)}"><span>${ICON.x}</span></button>
+  </li>`;
+}
+
+// A list of picked files with a drop zone that also opens the file picker. Adding appends; single keeps one.
+let fileUid = 0;
+function fileBin({ input, drop, list, accept, single = false, onChange }) {
+  const items = [];
+  const render = () => {
+    list.innerHTML = items.map(thumbHTML).join("");
+    if (single) drop.hidden = items.length > 0;
+  };
+  const add = (files) => {
+    const ok = files.filter(accept);
+    const skipped = files.filter((f) => !accept(f)).map((f) => f.name);
+    if (single && ok.length) { items.splice(0).forEach(release); ok.splice(1); }
+    for (const file of ok) {
+      const it = { id: ++fileUid, file, kind: kindOf(file), url: URL.createObjectURL(file), duration: null, poster: null, probing: true };
+      items.push(it);
+      probeFile(it).then(() => {
+        it.probing = false;
+        const li = list.querySelector(`[data-id="${it.id}"]`);
+        if (!li) return;
+        const focused = li.contains(document.activeElement);
+        li.outerHTML = thumbHTML(it);
+        if (focused) list.querySelector(`[data-id="${it.id}"] .rm`)?.focus();
+        onChange({ probed: true });
+      });
+    }
+    render();
+    onChange({ added: ok.length, skipped });
+  };
+  const release = (it) => { if (it.url) URL.revokeObjectURL(it.url); it.url = null; };
+  drop.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => { add([...input.files]); input.value = ""; });
+  drop.addEventListener("dragenter", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; drop.classList.add("over"); });
+  drop.addEventListener("dragleave", (e) => { if (!drop.contains(e.relatedTarget)) drop.classList.remove("over"); });
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); add([...(e.dataTransfer?.files || [])]); });
+  list.addEventListener("click", (e) => {
+    const btn = e.target.closest(".rm");
+    if (!btn) return;
+    const li = btn.closest("li");
+    const i = items.findIndex((x) => String(x.id) === li.dataset.id);
+    if (i < 0) return;
+    release(items[i]);
+    items.splice(i, 1);
+    render();
+    const next = list.querySelectorAll(".rm")[Math.min(i, items.length - 1)];
+    (next || drop).focus();
+    onChange({ removed: true });
+  });
+  return { items, add, releaseAll: () => items.forEach(release) };
+}
+
 // ---------- new job ----------
+const STUDIO_PENDING = "sf-open-studio"; // jobs created with "Open studio now": jump into the studio once they are ready
+const pendingStudio = () => { try { return new Set(JSON.parse(sessionStorage.getItem(STUDIO_PENDING) || "[]")); } catch { return new Set(); } };
+const setPendingStudio = (id, on) => {
+  const s = pendingStudio();
+  on ? s.add(id) : s.delete(id);
+  try { sessionStorage.setItem(STUDIO_PENDING, JSON.stringify([...s])); } catch {}
+};
+
+// POST with upload progress (fetch has none).
+function postForm(url, fd, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", url);
+    x.responseType = "json";
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    x.onload = () => {
+      const body = x.response || {};
+      if (x.status >= 200 && x.status < 300) resolve(body);
+      else reject(new Error(body.error || `${x.status} ${x.statusText}`));
+    };
+    x.onerror = () => reject(new Error("Couldn't reach StyleForge. Check that the server is still running, then try again."));
+    x.send(fd);
+  });
+}
+
+let newPage = null; // file bins of the open New edit page (object URLs are released when it is left)
+
+const ASPECT_TEXT = { "9:16": "9:16 vertical", "4:5": "4:5 feed", "1:1": "1:1 square", "16:9": "16:9 landscape", match: "Match reference" };
+
 async function showNew() {
   closeStream();
   current = null;
   renderSide();
+  if (newPage) { newPage.bins.forEach((b) => b.releaseAll()); newPage = null; }
   const main = $("#main");
   main.innerHTML = "";
   main.append($("#tpl-new").content.cloneNode(true));
   const form = $("#newForm");
   const F = form.elements;
-  const sync = () => document.body.classList.toggle("photo", F.type.value === "photo");
-  form.addEventListener("change", sync);
-  sync();
+  const page = main.querySelector(".page.new");
+  let tried = null; // "start" | "studio" once a submit was attempted: problems then update live
+  let styles = [];
+
+  const onFiles = ({ skipped } = {}) => {
+    if (skipped?.length) $("#formError").textContent = "";
+    refresh(skipped);
+  };
+  const media = fileBin({ input: $("#mediaInput"), drop: $("#mediaDrop"), list: $("#mediaList"), accept: (f) => ["video", "image"].includes(kindOf(f)), onChange: onFiles });
+  const refs = fileBin({ input: $("#refInput"), drop: $("#refDrop"), list: $("#refList"), accept: (f) => ["video", "image"].includes(kindOf(f)), onChange: onFiles });
+  const musicSlot = $("#musicSlot");
+  musicSlot.innerHTML = `<button type="button" class="drop compact" id="musicDrop" aria-describedby="musicL">${ICON.music}<span><strong>Drop a music track here</strong> or <span class="u">choose one</span><span class="drop-s">MP3, WAV, M4A…</span></span></button><ul class="thumbs rows" id="musicList" aria-label="Music track"></ul>`;
+  const music = fileBin({ input: $("#musicInput"), drop: $("#musicDrop"), list: $("#musicList"), single: true, accept: (f) => kindOf(f) === "audio", onChange: onFiles });
+  newPage = { bins: [media, refs, music] };
+  // Files dropped next to a zone must not make the browser navigate away from the form.
+  page.addEventListener("dragover", (e) => e.preventDefault());
+  page.addEventListener("drop", (e) => e.preventDefault());
+
+  const type = () => F.type.value;
+  const ref = () => form.querySelector('input[name="ref"]:checked')?.value || "";
+  const aspect = () => form.querySelector('input[name="aspect"]:checked')?.value || "match";
+  const lenChoice = () => form.querySelector('input[name="len"]:checked')?.value || "";
+  const seconds = () => (lenChoice() === "custom" ? Number(F.target_seconds.value) : Number(lenChoice())) || 0;
+  const studioOnlyAllowed = () => type() === "video" && ref() !== "template";
+
+  // ----- problems: what's missing and how to fix it, next to the step -----
+  function problems(mode) {
+    const out = [];
+    const r = ref();
+    if (!(mode === "start" && r === "template") && !media.items.length)
+      out.push({ step: 1, err: "mediaErr", focus: $("#mediaDrop"), mark: [$("#mediaDrop")],
+        msg: type() === "photo" ? "Add at least one photo - drop files above or choose them." : "Add at least one video or photo - drop files above or choose them." });
+    if (mode === "start") {
+      if (!r) out.push({ step: 2, err: "refErr", focus: form.querySelector('input[name="ref"]'), mark: [$("#refChoice")],
+        msg: "Pick a reference: paste a link, upload a reel, choose a saved style, use a template, or choose No reference." });
+      if (r === "reel" && !F.referenceUrl.value.trim() && !refs.items.length)
+        out.push({ step: 2, err: "reelErr", focus: F.referenceUrl, mark: [F.referenceUrl, $("#refDrop")], msg: "Paste a link to the reel or upload it - or pick another option above." });
+      if (r === "saved" && !F.style_preset.value)
+        out.push({ step: 2, err: "presetErr", focus: styles.length ? F.style_preset : form.querySelector('input[name="ref"][value="saved"]'), mark: [F.style_preset],
+          msg: styles.length ? "Choose one of your saved styles from the list." : "You have no saved styles yet - pick another option above." });
+    }
+    if (r === "reel" && F.referenceUrl.value.trim() && !/^https?:\/\/[^\s/]+\.[^\s]+/i.test(F.referenceUrl.value.trim()))
+      out.push({ step: 2, err: "reelErr", focus: F.referenceUrl, mark: [F.referenceUrl], msg: "That link looks incomplete - paste the full address, starting with https://" });
+    if (type() === "video" && lenChoice() === "custom") {
+      const n = Number(F.target_seconds.value);
+      if (!F.target_seconds.value || !(n >= 3 && n <= 600))
+        out.push({ step: 3, err: "lenErr", focus: F.target_seconds, mark: [F.target_seconds], msg: "Enter a length between 3 and 600 seconds, or pick Auto." });
+    }
+    return out;
+  }
+  function showProblems(list) {
+    for (const id of ["mediaErr", "refErr", "reelErr", "presetErr", "lenErr"]) $(`#${id}`).textContent = "";
+    form.querySelectorAll('[aria-invalid="true"]').forEach((el) => el.removeAttribute("aria-invalid"));
+    form.querySelectorAll(".step").forEach((s) => s.classList.remove("has-error"));
+    const seen = new Set();
+    for (const p of list) {
+      if (seen.has(p.err)) continue;
+      seen.add(p.err);
+      $(`#${p.err}`).textContent = p.msg;
+      p.mark.forEach((el) => el?.setAttribute("aria-invalid", "true"));
+      $(`#step${p.step}`).classList.add("has-error");
+    }
+    const steps = [...new Set(list.map((p) => p.step))];
+    $("#sumNote").textContent = steps.length ? steps.length > 1 ? `Check steps ${steps.slice(0, -1).join(", ")} and ${steps.at(-1)} - each says what's missing.` : `Check step ${steps[0]} - it says what's missing.` : "";
+  }
+
+  // ----- summary card -----
+  function refresh(skipped) {
+    const t = type(), r = ref(), isTpl = r === "template";
+    form.dataset.type = t;
+    $("#mediaDropT").textContent = t === "photo" ? "Drop your photos here" : "Drop your clips and photos here";
+    form.querySelectorAll(".ref-panel").forEach((p) => (p.hidden = p.dataset.for !== r));
+    $("#customLen").hidden = lenChoice() !== "custom";
+
+    // media line
+    const n = { video: 0, image: 0 };
+    let dur = 0, known = true;
+    for (const it of media.items) {
+      n[it.kind] = (n[it.kind] || 0) + 1;
+      if (it.kind === "video") { if (Number.isFinite(it.duration)) dur += it.duration; else known = false; }
+    }
+    const parts = [n.video && plural(n.video, "video"), n.image && plural(n.image, "photo")].filter(Boolean);
+    const mediaText = parts.length ? `${parts.join(", ")}${n.video && dur && known ? ` · ${fmtDur(dur)} of footage` : ""}` : "";
+    $("#mediaSum").textContent = media.items.length ? `${plural(media.items.length, "file")} added: ${mediaText}.${skipped?.length ? ` Skipped ${skipped.join(", ")} - only videos and photos go here.` : ""}` : skipped?.length ? `Skipped ${skipped.join(", ")} - only videos and photos go here.` : "";
+    const sm = $("#sumMedia");
+    const musicName = t === "video" && music.items[0] ? ` · music: ${music.items[0].file.name}` : "";
+    sm.textContent = isTpl ? "Not needed - the template brings its own" : mediaText ? mediaText + musicName : "Nothing added yet";
+    sm.classList.toggle("missing", !isTpl && !mediaText);
+
+    // style line
+    let styleText = "Not chosen yet";
+    if (r === "reel") {
+      const url = F.referenceUrl.value.trim();
+      let host = "";
+      try { host = url ? new URL(url).hostname.replace(/^www\./, "") : ""; } catch {}
+      styleText = host ? `Remake the reel from ${host}` : url ? "Remake the reel from your link" : refs.items.length ? `Remake ${plural(refs.items.length, "uploaded reference")}` : "Remake a reel - add its link or file";
+    } else if (r === "saved") styleText = F.style_preset.value ? `Saved style "${F.style_preset.value}"` : "Saved style - choose one";
+    else if (isTpl) styleText = "A template - pick it in the gallery";
+    else if (r === "none") styleText = "No reference - planned from your brief";
+    $("#sumStyle").textContent = styleText;
+    $("#sumStyle").classList.toggle("missing", !r);
+
+    // format line
+    const fmt = [ASPECT_TEXT[aspect()]];
+    if (t === "video") {
+      const s = seconds();
+      fmt.push(lenChoice() === "custom" && !s ? "custom length" : s ? `${s} s` : "auto length");
+      fmt.push(F.captions.checked ? "captions on" : "no captions");
+    }
+    $("#sumFormat").textContent = isTpl ? "Chosen with the template" : fmt.join(" · ");
+
+    // Claude usage + what happens
+    const local = isTpl;
+    const usage = $("#sumUsage");
+    usage.classList.toggle("local", local);
+    usage.querySelector("svg").outerHTML = local ? ICON.local : ICON.spark;
+    $("#usageT").textContent = local ? "Renders locally, no Claude usage" : "Plans with Claude";
+    const nClips = media.items.length;
+    $("#usageD").textContent = local ? "A ready-made design rendered on this computer with your text, then opened in the studio."
+      : t === "photo" ? `Claude looks at the reference and ${nClips ? plural(nClips, "photo") : "your photos"} to match the look. Usage grows with the number of photos.`
+      : `Claude reads contact sheets of ${nClips ? plural(nClips, "file") : "your clips"}${r === "none" ? "" : " and the reference"} to plan the cut. Usage grows with the number and length of clips.`;
+    const steps = isTpl ? ["Pick a template and type your text", "It renders on this computer", "Polish it in the studio, then render the final"]
+      : t === "photo" ? [r === "none" ? "Measure your photos" : "Measure the reference and your photos", "Claude matches the look on one photo", "You approve it or ask for changes", "The whole batch is styled and checked"]
+      : [r === "none" ? "Measure your clips" : "Measure the reference and your clips", r === "none" ? "Claude plans the cut from your brief" : "Claude plans the cut and shows stills", "You approve it or ask for changes", "Render and quality check"];
+    $("#sumSteps").innerHTML = steps.map((s) => `<li>${esc(s)}</li>`).join("");
+
+    // buttons
+    const start = $("#startBtn");
+    if (!start.classList.contains("busy")) start.textContent = isTpl ? "Choose a template" : "Start edit";
+    const showStudio = studioOnlyAllowed();
+    $("#studioBtn").hidden = !showStudio;
+    $("#studioHint").hidden = !showStudio;
+
+    // step markers + live problems after the first attempt
+    $("#step1").classList.toggle("is-done", media.items.length > 0 && !isTpl);
+    if (tried) showProblems(problems(tried));
+  }
+
+  // ----- template choice: opens the gallery picker -----
+  let arrowKey = false;
+  $("#refChoice").addEventListener("keydown", (e) => { arrowKey = e.key.startsWith("Arrow"); });
+  $("#refChoice").addEventListener("pointerdown", () => { arrowKey = false; });
+  const pickTemplate = () => openTemplatePicker();
+  form.addEventListener("change", (e) => {
+    if (e.target.name === "ref" && e.target.value === "template" && !arrowKey) pickTemplate();
+    if (e.target.name === "len" && e.target.value === "custom") requestAnimationFrame(() => F.target_seconds.focus());
+    refresh();
+  });
+  form.addEventListener("input", (e) => { if (e.target.matches("input[type=url], input[type=number], textarea, input[name=title]")) refresh(); });
+  $("#browseTpl").addEventListener("click", pickTemplate);
+
+  // ----- brief examples -----
+  form.querySelectorAll("[data-insert]").forEach((chip) => chip.addEventListener("click", () => {
+    const ta = F.brief;
+    const add = chip.dataset.insert;
+    if (!ta.value.includes(add)) ta.value = ta.value.trim() ? `${ta.value.replace(/\s+$/, "")} ${add}` : add;
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    refresh();
+  }));
+
+  // ----- saved styles -----
   try {
-    const styles = await api("/api/styles");
+    styles = await api("/api/styles");
     $("#presetSelect").innerHTML += styles.map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join("");
+    if (!styles.length) $("#presetHint").textContent = "No saved styles yet. Open a finished edit and press Save style to keep its look for next time.";
   } catch {}
+  refresh();
+
+  // ----- submit: Start edit, or Open studio now (same form, options.studio_only) -----
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const mode = e.submitter?.value === "studio" && studioOnlyAllowed() ? "studio" : "start";
     const err = $("#formError");
     err.textContent = "";
+    if (mode === "start" && ref() === "template") { pickTemplate(); return; }
+    tried = mode;
+    const list = problems(mode);
+    showProblems(list);
+    if (list.length) { list[0].focus?.focus(); return; }
+
+    const t = type(), r = ref();
     const fd = new FormData();
-    const type = F.type.value;
-    fd.append("type", type);
-    fd.append("title", F.title.value);
+    fd.append("type", t);
+    fd.append("title", F.title.value.trim());
     fd.append("brief", F.brief.value);
-    fd.append("referenceUrl", F.referenceUrl.value);
-    for (const f of F.media.files) fd.append("media", f);
-    for (const f of F.reference.files) fd.append("reference", f);
-    if (type === "video" && F.music.files[0]) fd.append("music", F.music.files[0]);
-    const options = { aspect: F.aspect.value };
-    if (F.style_preset.value) options.style_preset = F.style_preset.value;
-    if (F.no_reference.checked) options.no_reference = true;
-    if (type === "video") {
+    fd.append("referenceUrl", r === "reel" ? F.referenceUrl.value.trim() : "");
+    for (const it of media.items) fd.append("media", it.file, it.file.name);
+    if (r === "reel") for (const it of refs.items) fd.append("reference", it.file, it.file.name);
+    if (t === "video" && music.items[0]) fd.append("music", music.items[0].file, music.items[0].file.name);
+    const options = { aspect: aspect() };
+    if (r === "saved" && F.style_preset.value) options.style_preset = F.style_preset.value;
+    if (r === "none") options.no_reference = true;
+    if (t === "video") {
       options.captions = F.captions.checked;
       options.analyze_reference_speech = F.analyze_reference_speech.checked;
-      if (F.target_seconds.value) options.target_seconds = Number(F.target_seconds.value);
+      if (seconds()) options.target_seconds = seconds();
+    }
+    if (mode === "studio") {
+      options.studio_only = true;
+      const hasRef = (r === "reel" && (F.referenceUrl.value.trim() || refs.items.length)) || (r === "saved" && F.style_preset.value);
+      if (!hasRef) options.no_reference = true;
     }
     fd.append("options", JSON.stringify(options));
-    if (!F.media.files.length) return (err.textContent = "Add at least one of your own clips or photos.");
-    if (!F.referenceUrl.value && !F.reference.files.length && !F.style_preset.value && !F.no_reference.checked)
-      return (err.textContent = "Add a reference link, upload a reference, pick a saved style, or tick “No reference”.");
-    const btn = $("#startBtn");
-    btn.disabled = true;
+
+    const btn = mode === "studio" ? $("#studioBtn") : $("#startBtn");
+    const label = btn.textContent;
+    const buttons = [$("#startBtn"), $("#studioBtn")];
+    buttons.forEach((b) => (b.disabled = true));
+    btn.classList.add("busy");
     btn.textContent = "Uploading…";
     try {
-      const job = await api("/api/jobs", { method: "POST", body: fd });
+      const job = await postForm("/api/jobs", fd, (p) => { btn.textContent = p < 1 ? `Uploading ${Math.round(p * 100)}%` : "Starting…"; });
+      if (mode === "studio") setPendingStudio(job.id, true);
       await loadJobs();
       location.hash = `#/job/${job.id}`;
     } catch (ex) {
-      err.textContent = ex.message;
-      btn.disabled = false;
-      btn.textContent = "Start edit";
+      err.textContent = `Couldn't start the edit: ${ex.message}`;
+      buttons.forEach((b) => (b.disabled = false));
+      btn.classList.remove("busy");
+      btn.textContent = label;
+      refresh();
     }
+  });
+}
+
+// ---------- template gallery picker (self-contained: the New edit page and the home page open it) ----------
+const FRAME = { "9:16": [1080, 1920], "16:9": [1920, 1080], "1:1": [1080, 1080], "4:5": [1080, 1350] };
+const MIN_READABLE_PX = 40; // smallest readable text on a 1080 px short side, unless template.json sets fit.min_px
+const tplFileUrl = (id, rel) => `/api/templates/${encodeURIComponent(id)}/file/${String(rel).split("/").map(encodeURIComponent).join("/")}`;
+const tplFonts = new Map();
+function templateFont(id, rel) {
+  const key = `${id}/${rel}`;
+  if (!tplFonts.has(key)) {
+    const family = `sf-tpl-font-${tplFonts.size}`;
+    const face = new FontFace(family, `url("${tplFileUrl(id, rel)}")`);
+    tplFonts.set(key, face.load().then((f) => { document.fonts.add(f); return family; }).catch(() => null));
+  }
+  return tplFonts.get(key);
+}
+let fitCtx = null;
+// Lines the text needs at px inside boxW, wrapping at spaces (Infinity if one word is wider than the box).
+function linesAt(family, text, px, boxW) {
+  fitCtx ||= document.createElement("canvas").getContext("2d");
+  const REF = 100; // measure once at a reference size, scale linearly
+  fitCtx.font = `${REF}px ${family ? `"${family}", ` : ""}serif`;
+  const k = px / REF;
+  const space = fitCtx.measureText(" ").width * k;
+  let lines = 1, cur = 0;
+  for (const w of text.trim().split(/\s+/).filter(Boolean)) {
+    const ww = fitCtx.measureText(w).width * k;
+    if (ww > boxW) return Infinity;
+    if (!cur) cur = ww;
+    else if (cur + space + ww <= boxW) cur += space + ww;
+    else { lines++; cur = ww; }
+  }
+  return lines;
+}
+// A simple estimate: fits / may be shrunk to fit / too long. Never blocks Create.
+function fitEstimate(field, text, aspect, family) {
+  const fit = field.fit;
+  if (!fit || !String(text).trim()) return null;
+  const [W, H] = FRAME[aspect] || FRAME["9:16"];
+  const unit = Math.min(W, H) / 1080;
+  const boxW = (Number(fit.width) || 0.8) * W;
+  const maxLines = Number(fit.max_lines) || 2;
+  const minPx = (Number(fit.min_px) || MIN_READABLE_PX) * unit;
+  const comfyPx = (Number(fit.max_px) || (Number(fit.min_px) || MIN_READABLE_PX) * 2) * unit;
+  if (linesAt(family, text, minPx, boxW) > maxLines)
+    return { cls: "err", text: `Too long - shorten it. Even at the smallest readable size it needs more than ${plural(maxLines, "line")} in ${aspect}.` };
+  if (linesAt(family, text, comfyPx, boxW) > maxLines) return { cls: "warn", text: `May be shrunk to fit in ${aspect}.` };
+  return null;
+}
+
+let templatesCache = null;
+export function openTemplatePicker({ preselect } = {}) {
+  return new Promise((resolve) => {
+    let created = null;
+    let list = [];
+    const dlg = document.createElement("dialog");
+    dlg.className = "tpl-dlg";
+    dlg.setAttribute("aria-labelledby", "tplDlgH");
+    dlg.innerHTML = `<div class="dlg-head"><h2 id="tplDlgH" tabindex="-1">Choose a template</h2><button type="button" class="icon-btn" data-close aria-label="Close">${ICON.x}</button></div>
+      <div class="dlg-body" id="tplDlgBody"><p class="hint">Loading templates…</p></div>`;
+    document.body.append(dlg);
+    const body = dlg.querySelector("#tplDlgBody");
+    const head = dlg.querySelector("#tplDlgH");
+    dlg.querySelector("[data-close]").addEventListener("click", () => dlg.close());
+    let downOnBackdrop = false; // close on a click that starts and ends on the backdrop
+    dlg.addEventListener("pointerdown", (e) => { downOnBackdrop = e.target === dlg; });
+    dlg.addEventListener("click", (e) => { if (downOnBackdrop && e.target === dlg) dlg.close(); });
+    dlg.addEventListener("close", () => {
+      dlg.querySelectorAll("video").forEach((v) => { v.pause(); v.removeAttribute("src"); v.load(); });
+      dlg.remove();
+      resolve(created);
+    });
+    dlg.showModal();
+
+    const play = (card, on) => {
+      const v = card.querySelector("video");
+      if (!v) return;
+      if (on && !reduceMotion()) {
+        v.play().then(() => v.classList.add("on")).catch(() => {});
+      } else {
+        v.pause();
+        v.classList.remove("on");
+        if (v.readyState) v.currentTime = 0;
+      }
+    };
+
+    function showList() {
+      head.textContent = "Choose a template";
+      if (!list.length) {
+        body.innerHTML = `<p class="hint">No templates are installed yet. Templates live in the templates folder of StyleForge.</p>`;
+        return;
+      }
+      body.innerHTML = `<p class="hint" style="margin-bottom:16px">Ready-made designs rendered on this computer with your text - no Claude usage. Each opens in the studio when it's done.</p>
+        <ul class="tpl-grid">${list.map((t) => `
+          <li class="tpl-card" data-id="${esc(t.id)}">
+            <div class="tpl-media">${t.poster_url ? `<img src="${esc(t.poster_url)}" alt="" loading="lazy" />` : ""}${t.preview_url ? `<video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true" src="${esc(t.preview_url)}"></video>` : ""}</div>
+            <div class="tpl-info">
+              <h3>${esc(t.name)}</h3>
+              <p class="tpl-meta">${t.duration ? `${esc(t.duration)} s · ` : ""}${esc(t.aspects.join(", "))}</p>
+              ${t.description ? `<p class="tpl-desc">${esc(t.description)}</p>` : ""}
+              <button type="button" class="btn primary" data-use="${esc(t.id)}" aria-label="Use template: ${esc(t.name)}">Use template</button>
+            </div>
+          </li>`).join("")}</ul>`;
+      body.querySelectorAll(".tpl-card").forEach((card) => {
+        card.addEventListener("mouseenter", () => play(card, true));
+        card.addEventListener("mouseleave", () => { if (!card.contains(document.activeElement)) play(card, false); });
+        card.addEventListener("focusin", () => play(card, true));
+        card.addEventListener("focusout", (e) => { if (!card.contains(e.relatedTarget)) play(card, false); });
+      });
+      body.querySelectorAll("[data-use]").forEach((b) => b.addEventListener("click", () => showFields(list.find((t) => t.id === b.dataset.use))));
+    }
+
+    async function showFields(tpl) {
+      body.querySelectorAll("video").forEach((v) => v.pause());
+      head.textContent = tpl.name;
+      body.innerHTML = `<p class="hint">Loading ${esc(tpl.name)}…</p>`;
+      let defaults = {};
+      try { defaults = (await api(`/api/templates/${encodeURIComponent(tpl.id)}`)).defaults || {}; } catch {}
+      if (!dlg.open) return;
+      const aspects = tpl.aspects?.length ? tpl.aspects : ["9:16"];
+      let aspect = aspects.includes(tpl.default_aspect) ? tpl.default_aspect : aspects[0];
+      const fields = (tpl.fields || []).filter((f) => f && f.key && f.key !== "aspect");
+      const textFields = fields.filter((f) => f.type !== "color");
+      const fid = (f) => `tf_${String(f.key).replace(/\W/g, "_")}`;
+      const arCls = { "9:16": "", "16:9": "r169", "1:1": "r11" };
+      const fieldHTML = (f) => {
+        const id = fid(f), label = esc(f.label || f.key);
+        const dv = defaults[f.key] ?? f.default ?? "";
+        if (f.type === "color") {
+          const v = /^#[0-9a-f]{6}$/i.test(String(dv)) ? String(dv) : "#ffffff";
+          return `<div class="field"><label for="${id}">${label}</label><div class="color-row"><input type="color" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}" /><output for="${id}" id="${id}_v">${esc(v.toUpperCase())}</output></div></div>`;
+        }
+        const max = Number(f.max) || 0;
+        const v = String(dv);
+        return `<div class="field">
+          <div class="lab-row"><label for="${id}">${label}${f.required ? "" : ` <span class="opt-tag">(optional)</span>`}</label>${max ? `<span class="count" id="${id}_c">${chars(v)} / ${max}</span>` : ""}</div>
+          <input type="text" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}"${max ? ` maxlength="${max}"` : ""}${f.required ? " required" : ""} autocomplete="off" aria-describedby="${max ? `${id}_c ` : ""}${id}_fit ${id}_err" />
+          <p class="fit" id="${id}_fit" aria-live="polite"></p>
+          <p class="field-error" id="${id}_err" role="alert"></p>
+        </div>`;
+      };
+      body.innerHTML = `
+        <button type="button" class="btn ghost back-btn" id="tplBack">${ICON.back}All templates</button>
+        <div class="tpl-cols" style="margin-top:12px">
+          <div class="tpl-prev">
+            <div class="tpl-media ${arCls[aspect] || ""}" id="tplPrevMedia">${tpl.poster_url ? `<img src="${esc(tpl.poster_url)}" alt="" />` : ""}</div>
+            <p>${tpl.duration ? `${esc(tpl.duration)} s · ` : ""}${esc(tpl.description || "")}</p>
+          </div>
+          <form class="tpl-form" id="tplForm" novalidate>
+            ${fields.map(fieldHTML).join("")}
+            ${aspects.length > 1 ? `<fieldset class="field"><legend id="tplAspL">Format</legend><div class="seg" role="radiogroup" aria-labelledby="tplAspL">${aspects.map((a) => `<label><input type="radio" name="tplAspect" value="${esc(a)}"${a === aspect ? " checked" : ""} /><span><i class="ar ${{ "9:16": "r916", "16:9": "r169", "1:1": "r11", "4:5": "r45" }[a] || "r11"}" aria-hidden="true"></i>${esc(a)}</span></label>`).join("")}</div></fieldset>` : `<p class="hint">Format: ${esc(aspect)}</p>`}
+            <p class="form-error" id="tplErr" role="alert"></p>
+            <div class="dlg-actions" style="margin-top:4px">
+              <button type="button" class="btn" id="tplCancel">Cancel</button>
+              <button type="submit" class="btn primary" id="tplCreate">Create</button>
+            </div>
+            <p class="hint" style="text-align:right">Renders locally, no Claude usage. Opens in the studio when it's done.</p>
+          </form>
+        </div>`;
+      const tf = body.querySelector("#tplForm");
+      body.querySelector("#tplBack").addEventListener("click", () => { showList(); body.querySelector(`[data-use="${CSS.escape(tpl.id)}"]`)?.focus(); });
+      body.querySelector("#tplCancel").addEventListener("click", () => dlg.close());
+
+      // live counts + text-fit estimate (fonts load from the template folder)
+      const families = {};
+      const check = (f) => {
+        const el = tf.querySelector(`#${fid(f)}`);
+        const out = tf.querySelector(`#${fid(f)}_fit`);
+        if (!el || !out) return;
+        const est = f.font && families[f.key] === undefined ? null : fitEstimate(f, el.value, aspect, families[f.key]);
+        const text = est?.text || "";
+        if (out.textContent !== text) out.textContent = text;
+        out.className = `fit ${est?.cls || ""}`;
+      };
+      textFields.forEach((f) => {
+        if (f.font) templateFont(tpl.id, f.font).then((fam) => { families[f.key] = fam; check(f); });
+        else families[f.key] = null;
+        const el = tf.querySelector(`#${fid(f)}`);
+        let timer = null;
+        el.addEventListener("input", () => {
+          const c = tf.querySelector(`#${fid(f)}_c`);
+          if (c) { const n = chars(el.value), max = Number(f.max); c.textContent = `${n} / ${max}`; c.classList.toggle("full", n >= max); }
+          if (el.value.trim()) { tf.querySelector(`#${fid(f)}_err`).textContent = ""; el.removeAttribute("aria-invalid"); }
+          clearTimeout(timer);
+          timer = setTimeout(() => check(f), 120);
+        });
+        check(f);
+      });
+      fields.filter((f) => f.type === "color").forEach((f) => {
+        const el = tf.querySelector(`#${fid(f)}`);
+        el.addEventListener("input", () => (tf.querySelector(`#${fid(f)}_v`).textContent = el.value.toUpperCase()));
+      });
+      tf.querySelectorAll('input[name="tplAspect"]').forEach((r) => r.addEventListener("change", () => {
+        aspect = r.value;
+        tf.parentElement.querySelector("#tplPrevMedia").className = `tpl-media ${arCls[aspect] || ""}`;
+        textFields.forEach(check);
+      }));
+      (tf.querySelector("input[type=text]") || tf.querySelector("input"))?.focus();
+
+      tf.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const errBox = tf.querySelector("#tplErr");
+        errBox.textContent = "";
+        let first = null;
+        for (const f of textFields) {
+          const el = tf.querySelector(`#${fid(f)}`);
+          const bad = f.required && !el.value.trim();
+          tf.querySelector(`#${fid(f)}_err`).textContent = bad ? `Type a ${String(f.label || f.key).toLowerCase()} - it's required.` : "";
+          bad ? el.setAttribute("aria-invalid", "true") : el.removeAttribute("aria-invalid");
+          if (bad && !first) first = el;
+        }
+        if (first) { first.focus(); return; }
+        const props = {};
+        for (const f of fields) {
+          const el = tf.querySelector(`#${fid(f)}`);
+          props[f.key] = f.type === "color" ? el.value.toUpperCase() : el.value.trim();
+        }
+        const title = (fields.some((f) => f.key === "title") && props.title) || tpl.name;
+        const btn = tf.querySelector("#tplCreate");
+        btn.disabled = true;
+        btn.classList.add("busy");
+        btn.textContent = "Creating…";
+        try {
+          const job = await api("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type: "template", template: tpl.id, title, props, options: { aspect } }) });
+          created = job;
+          await loadJobs();
+          dlg.close();
+          location.hash = `#/job/${job.id}`;
+        } catch (ex) {
+          errBox.textContent = `Couldn't create it: ${ex.message}`;
+          btn.disabled = false;
+          btn.classList.remove("busy");
+          btn.textContent = "Create";
+        }
+      });
+    }
+
+    (async () => {
+      try { list = templatesCache = await api("/api/templates"); } catch (e) {
+        list = templatesCache || [];
+        if (!list.length) { body.innerHTML = `<p class="form-error" role="alert">Couldn't load the templates: ${esc(e.message)}</p>`; return; }
+      }
+      if (!dlg.open) return;
+      const pre = preselect && list.find((t) => t.id === preselect);
+      if (pre) showFields(pre);
+      else { showList(); body.querySelector("[data-use]")?.focus(); }
+    })();
   });
 }
 
@@ -173,7 +773,8 @@ function strip(job) {
     let cls = "";
     if (i < idx || job.status === "done") cls = "done";
     if (i === idx && job.status !== "done") cls = ["failed", "interrupted", "cancelled"].includes(job.status) ? "failed" : k === "approval" ? "gate" : "active";
-    return `<div class="frame ${cls}" role="listitem"><b>${name}</b><span>${esc(who)}</span></div>`;
+    const state = cls === "done" ? "done" : cls === "gate" ? "waiting for you" : cls === "active" ? "in progress" : cls === "failed" ? "stopped" : "";
+    return `<div class="frame ${cls}" role="listitem"${cls && cls !== "done" ? ' aria-current="step"' : ""}><b>${name}${cls === "done" ? '<i class="tick" aria-hidden="true"></i>' : ""}${state ? `<span class="sr-only"> (${state})</span>` : ""}</b><span>${esc(who)}</span></div>`;
   }).join("") + `</div>`;
 }
 
@@ -204,8 +805,8 @@ async function renderJob(job) {
       ${img(job, job.type === "photo" ? "photo_preview" : "stills", job.type === "photo" ? "Preview: before and after" : "Stills from the rough cut")}
       ${planMd ? `<div class="md">${md(planMd)}</div>` : ""}
       <div class="approve-row">
-        <textarea id="fbText" rows="3" placeholder="e.g. Start on the latte-art shot, fewer zooms, captions a bit higher"></textarea>
-        <button class="btn primary" id="approveBtn">Approve and render</button>
+        <textarea id="fbText" rows="3" aria-label="What to change" placeholder="e.g. Start on the latte-art shot, fewer zooms, captions a bit higher"></textarea>
+        <button class="btn final" id="approveBtn">Approve and render</button>
         <button class="btn" id="reviseBtn">Send changes</button>
       </div>
     </section>` : "";
@@ -213,10 +814,10 @@ async function renderJob(job) {
   const output = (videos.length || images.length) ? `
     <section class="panel"><h2>Output</h2>
       ${videos.map((v) => `<video class="out" controls preload="metadata" src="${fileUrl(job.id, v)}&v=${job.updatedAt}"></video>
-        <a class="dl" href="${fileUrl(job.id, v, 1)}">Download ${esc(v.split("/").pop())}</a>`).join("")}
+        <a class="btn dl" href="${fileUrl(job.id, v, 1)}">Download ${esc(v.split("/").pop())}</a>`).join("")}
       ${images.length ? `<div class="outputs">${images.map((p) => `<figure><img class="shot" loading="lazy" src="${fileUrl(job.id, p)}&v=${job.updatedAt}" alt="${esc(p)}"/><figcaption><a href="${fileUrl(job.id, p, 1)}">Download</a></figcaption></figure>`).join("")}</div>` : ""}
       ${img(job, "before_after", "Before and after")}
-      ${job.status === "done" && !isTpl ? `<div class="approve-row"><textarea id="fbText" rows="2" placeholder="Want changes? Describe them and Claude will re-plan."></textarea><button class="btn" id="reviseBtn">Re-plan with changes</button></div>` : ""}
+      ${job.status === "done" && !isTpl ? `<div class="approve-row"><textarea id="fbText" rows="2" aria-label="Changes to make" placeholder="Want changes? Describe them and Claude will re-plan."></textarea><button class="btn" id="reviseBtn">Re-plan with changes</button></div>` : ""}
     </section>` : "";
 
   const qc = review ? `
@@ -266,6 +867,9 @@ async function renderJob(job) {
   bindJobActions(job);
   const lb = $("#logBody");
   lb.scrollTop = lb.scrollHeight;
+  // Narrow screens scroll the film strip: keep the current stage in view.
+  const film = main.querySelector(".strip"), cur = film?.querySelector('[aria-current="step"]');
+  if (film && cur && film.scrollWidth > film.clientWidth) film.scrollLeft = cur.offsetLeft - (film.clientWidth - cur.offsetWidth) / 2;
 }
 
 function bindJobActions(job) {
@@ -322,7 +926,16 @@ async function showJob(id) {
   renderSide();
   $("#main").innerHTML = `<section class="page"><p>Loading…</p></section>`;
   let job;
-  try { job = await api(`/api/jobs/${id}`); } catch (e) { $("#main").innerHTML = `<section class="page"><p class="form-error">${esc(e.message)}</p></section>`; return; }
+  try { job = await api(`/api/jobs/${id}`); } catch (e) {
+    if (current?.id === id) $("#main").innerHTML = `<section class="page"><p class="form-error">${esc(e.message)}</p></section>`;
+    return;
+  }
+  if (current?.id !== id) return; // navigated elsewhere while loading
+  if (pendingStudio().has(id) && ["awaiting_approval", "done"].includes(job.status)) {
+    setPendingStudio(id, false);
+    location.hash = `#/studio/${id}`;
+    return;
+  }
   await renderJob(job);
   let lastStatus = job.status, lastArtifacts = JSON.stringify(job.artifacts) + job.outputs.join();
   const es = new EventSource(`/api/jobs/${id}/events`);
@@ -335,6 +948,13 @@ async function showJob(id) {
       const sig = JSON.stringify(j.artifacts) + j.outputs.join();
       const idx = jobs.findIndex((x) => x.id === j.id);
       if (idx >= 0) { jobs[idx] = j; renderSide(); }
+      // Created with "Open studio now": open the studio as soon as the job is ready for editing.
+      if (pendingStudio().has(id) && ["awaiting_approval", "done"].includes(j.status)) {
+        setPendingStudio(id, false);
+        clearTimeout(pending);
+        if (current?.id === id) location.hash = `#/studio/${id}`;
+        return;
+      }
       // A template job finished rendering while you watch: polish it in the studio.
       if (j.type === "template" && j.status !== lastStatus && ["awaiting_approval", "done"].includes(j.status) && TEMPLATE_AUTO_STUDIO.includes(job.stage)) {
         clearTimeout(pending);
@@ -366,7 +986,7 @@ $("#doctorBtn").addEventListener("click", async () => {
   try {
     const r = await api("/api/doctor");
     $("#doctorBody").innerHTML = `<p>${r.ok ? "Everything required is installed." : "Some required pieces are missing."} Python: <code>${esc(r.python)}</code></p>` +
-      r.checks.map((c) => `<div class="doc-row"><span class="${c.ok ? "good" : c.required ? "bad" : "opt"}">${c.ok ? "✔" : c.required ? "✘" : "–"}</span><span>${esc(c.name)}</span><span>${esc(c.ok ? c.detail || "" : c.hint || c.detail || "")}</span></div>`).join("");
+      `<div class="doc-list">` + r.checks.map((c) => `<div class="doc-row">${c.ok ? ICON.ok : c.required ? ICON.bad : ICON.opt}<span>${esc(c.name)}<span class="sr-only"> - ${c.ok ? "installed" : c.required ? "missing, required" : "missing, optional"}</span></span><span>${esc(c.ok ? c.detail || "" : c.hint || c.detail || "")}</span></div>`).join("") + `</div>`;
   } catch (e) { $("#doctorBody").textContent = e.message; }
 });
 document.addEventListener("click", (e) => {
