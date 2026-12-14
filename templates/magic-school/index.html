@@ -1,0 +1,137 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[{"id":"title","type":"string","label":"Title","default":"StyleForge","maxLength":30},{"id":"tagline","type":"string","label":"Tagline","default":"Where every edit casts a spell","maxLength":48},{"id":"end_line","type":"string","label":"End line","default":"Follow for more","maxLength":32},{"id":"accent","type":"color","label":"Accent colour","default":"#E8B85A"}]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Magic school intro</title>
+    <!-- Bundled locally so renders never need the network. -->
+    <script src="vendor/gsap.min.js"></script>
+    <!-- Props for this render. A renderer overwrites props.js in its copy of the template (see README.md). -->
+    <script src="props.js"></script>
+    <!-- Picture sync points (trail, burst, title reveal, wax seal). tools/render_template.py times the sound from the same file. -->
+    <script src="sync.js"></script>
+    <style>
+      @font-face {
+        font-family: "Cinzel Decorative";
+        src: url("fonts/cinzel-decorative/CinzelDecorative-Bold.ttf") format("truetype");
+        font-weight: 700;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Cinzel Decorative";
+        src: url("fonts/cinzel-decorative/CinzelDecorative-Black.ttf") format("truetype");
+        font-weight: 900;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "IM Fell English";
+        src: url("fonts/im-fell-english/IMFeENrm28P.ttf") format("truetype");
+        font-weight: 400;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "IM Fell English";
+        src: url("fonts/im-fell-english/IMFeENit28P.ttf") format("truetype");
+        font-weight: 400;
+        font-style: italic;
+      }
+      @font-face {
+        font-family: "Cinzel";
+        src: url("fonts/cinzel/Cinzel-VariableFont_wght.ttf") format("truetype");
+        font-weight: 400 900;
+        font-style: normal;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+      }
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #13235a;
+      }
+      .layer {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #s1-night { z-index: 1; }
+      #s2-candles { z-index: 2; }
+      #s3-title { z-index: 3; }
+      #s4-scroll { z-index: 4; }
+      #s5-finale { z-index: 5; }
+      #vignette {
+        position: absolute;
+        inset: 0;
+        z-index: 6;
+        pointer-events: none;
+        background: radial-gradient(ellipse 85% 75% at 50% 46%, rgba(3, 6, 20, 0) 58%, rgba(3, 6, 20, 0.42) 100%);
+      }
+      #fade {
+        position: absolute;
+        inset: 0;
+        z-index: 7;
+        background: #000;
+        opacity: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      Magic school intro - 15 s, one timeline, five sections:
+        1  0.0-2.8   night sky, clouds, stars, castle, rising gold dust, slow push-in   (#s1-night, runs all 15 s as the world)
+        2  2.8-5.5   floating candles drift in at three depths, wand-stroke light trail  (#s2-candles)
+        3  5.5-9.0   the trail bursts into sparkles that gather into the title           (#s3-title)
+        4  9.0-12.5  parchment unrolls, tagline is inked on, wax seal stamps in          (#s4-scroll)
+        5  12.5-15.0 everything dims, end line fades up, final sparkle sweep, fade out   (#s5-finale, #fade)
+      The canvas size comes from #root data-width / data-height: 1080x1920 (9:16), 1920x1080 (16:9), 1080x1080 (1:1).
+    -->
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="15"
+      data-fps="30"
+      data-width="1080" data-height="1920"
+    >
+      <canvas id="s1-night" class="clip layer" data-layout-allow-overflow data-start="0" data-duration="15" data-track-index="0"></canvas>
+      <canvas id="s2-candles" class="clip layer" data-layout-allow-overflow data-start="2.8" data-duration="12.2" data-track-index="1"></canvas>
+      <canvas id="s3-title" class="clip layer" data-layout-allow-overflow data-start="5.5" data-duration="9.5" data-track-index="2"></canvas>
+      <canvas id="s4-scroll" class="clip layer" data-layout-allow-overflow data-start="9" data-duration="6" data-track-index="3"></canvas>
+      <canvas id="s5-finale" class="clip layer" data-layout-allow-overflow data-start="12.5" data-duration="2.5" data-track-index="4"></canvas>
+      <div id="vignette" class="clip" data-start="0" data-duration="15" data-track-index="5"></div>
+      <div id="fade" class="clip" data-start="14.5" data-duration="0.5" data-track-index="6"></div>
+    </div>
+
+    <!-- Drawing, text fitting and particles live in src/magic-school.js; the timeline is built here. -->
+    <script src="src/magic-school.js"></script>
+    <script>
+      // One paused timeline for the whole 15 s. A clock tween drives every canvas draw (HyperFrames also
+      // sends hf-seek, which src/magic-school.js listens to); #fade is the last 0.4 s fade to black.
+      window.MagicSchool.ready.then(function (ms) {
+        var clock = { t: 0 };
+        var tl = gsap.timeline({ paused: true });
+        tl.to(clock, { t: ms.duration, duration: ms.duration, ease: "none", onUpdate: function () { ms.render(clock.t); } }, 0);
+        tl.fromTo("#fade", { opacity: 0 }, { opacity: 1, duration: 0.36, ease: "power1.in" }, 14.6);
+        ms.render(0);
+        window.__timelines = window.__timelines || {};
+        window.__timelines["main"] = tl;
+      });
+    </script>
+  </body>
+</html>

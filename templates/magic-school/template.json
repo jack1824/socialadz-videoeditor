@@ -1,0 +1,49 @@
+{
+  "id": "magic-school",
+  "name": "Magic school intro",
+  "description": "Candlelit night over an old castle school: floating candles, a wand stroke of light that becomes a gilded title, an inked parchment, a wax seal and an end card.",
+  "duration": 15,
+  "fps": 30,
+  "aspects": ["9:16", "16:9", "1:1"],
+  "default_aspect": "9:16",
+  "tags": ["intro", "fantasy", "magic", "night", "candles", "gold", "parchment", "cinematic"],
+  "preview": "preview.mp4",
+  "poster": "poster.jpg",
+  "strip": "strip.jpg",
+  "engine": { "name": "hyperframes", "version": "0.8.159" },
+  "fields": [
+    {
+      "key": "title",
+      "label": "Title",
+      "type": "text",
+      "max": 30,
+      "required": true,
+      "font": "fonts/cinzel-decorative/CinzelDecorative-Bold.ttf",
+      "fit": { "width": 0.8, "max_lines": 2, "min_px": 60, "max_px": 100, "tracking": 0.03, "aspects": { "16:9": { "width": 0.62, "min_px": 52, "max_px": 87 }, "1:1": { "min_px": 48, "max_px": 83 } } }
+    },
+    {
+      "key": "tagline",
+      "label": "Tagline",
+      "type": "text",
+      "max": 48,
+      "required": false,
+      "font": "fonts/im-fell-english/IMFeENit28P.ttf",
+      "fit": { "width": 0.64, "max_lines": 2, "min_px": 30, "max_px": 41, "tracking": 0.005, "aspects": { "16:9": { "width": 0.4, "min_px": 28, "max_px": 39 }, "1:1": { "width": 0.58, "min_px": 26, "max_px": 35 } } }
+    },
+    {
+      "key": "end_line",
+      "label": "End line",
+      "type": "text",
+      "max": 32,
+      "required": false,
+      "font": "fonts/cinzel/Cinzel-VariableFont_wght.ttf",
+      "fit": { "width": 0.76, "max_lines": 2, "min_px": 34, "max_px": 55, "tracking": 0.14, "aspects": { "16:9": { "width": 0.56, "max_lines": 1, "min_px": 28, "max_px": 42 }, "1:1": { "width": 0.74, "max_lines": 1, "min_px": 28, "max_px": 42 } } }
+    },
+    {
+      "key": "accent",
+      "label": "Accent colour",
+      "type": "color",
+      "default": "#E8B85A"
+    }
+  ]
+}

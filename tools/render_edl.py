@@ -293,6 +293,41 @@ def video_graph(job: Path, plan: dict, first_input: int) -> tuple[list[str], lis
     return args, parts, "vout"
 
 
+TRUE_PEAK_CEILING = -1.5  # dBTP for the finished mix (leaves room for the AAC encode, which adds about 0.1 dB)
+
+
+def loudness_filter(job: Path, inputs: list[str], fc: list[str], mix: str, target: float) -> tuple[str, dict]:
+    """Loudness for the final mix, measured first (pass 1, audio only), then applied (pass 2).
+
+    The mix gets one constant gain to the target when its true peak allows it (also when trimming the gain by up to
+    0.5 dB keeps the peak under the ceiling), so its dynamics and balance stay as mixed. Only when a constant gain
+    can't reach the target without clipping does it fall back to loudnorm's dynamic mode (with the measured values),
+    which is what a single loudnorm pass always did: that pass lifts quiet intros and lands above the target.
+    If the measurement fails (e.g. a silent mix) the plain single-pass loudnorm is used, as before."""
+    base = f"loudnorm=I={target}:TP={TRUE_PEAK_CEILING}:LRA=11"
+    probe = ["ffmpeg", "-hide_banner", "-nostats", "-v", "info", *inputs,
+             "-filter_complex", ";".join(fc + [f"{mix}{base}:print_format=json[ln]"]), "-map", "[ln]", "-f", "null", "-"]
+    p = subprocess.run(probe, cwd=str(job), capture_output=True, text=True)
+    err = p.stderr or ""
+    i, j = err.rfind("{"), err.rfind("}")
+    try:
+        m = json.loads(err[i:j + 1]) if p.returncode == 0 and 0 <= i < j else {}
+        mi, mtp, mlra, mth = (float(m[k]) for k in ("input_i", "input_tp", "input_lra", "input_thresh"))
+    except (KeyError, TypeError, ValueError):
+        return base, {"mode": "single-pass", "note": "could not measure the mix"}
+    if not all(abs(v) < 1e3 for v in (mi, mtp, mlra, mth)) or mi < -60:
+        return base, {"mode": "single-pass", "note": "mix too quiet to measure"}
+    gain = target - mi
+    room = TRUE_PEAK_CEILING - mtp  # the most gain the true peak allows
+    info = {"measured_lufs": round(mi, 2), "measured_true_peak_dbtp": round(mtp, 2), "measured_lra": round(mlra, 2)}
+    if gain <= room + 0.5:
+        g = min(gain, room)
+        return f"volume={g:.2f}dB", {"mode": "linear", "gain_db": round(g, 2), **info}
+    dyn = (f"{base}:measured_I={mi:.2f}:measured_TP={mtp:.2f}:measured_LRA={mlra:.2f}"
+           f":measured_thresh={mth:.2f}:offset={float(m.get('target_offset') or 0):.2f}:linear=true")
+    return dyn, {"mode": "dynamic", **info}
+
+
 def finish(job: Path, plan: dict) -> dict:
     o = plan["output"]
     asm = job / "work" / "assembled.mp4"
@@ -342,11 +377,12 @@ def finish(job: Path, plan: dict) -> dict:
     target = float(au.get("target_lufs", -14))
     fade_out = float(au.get("fade_out", 0.8))
     tail = f"afade=t=out:st={max(L - fade_out, 0):.3f}:d={fade_out:.3f}," if fade_out > 0 else ""
-    norm = f"loudnorm=I={target}:TP=-1.5:LRA=11,aresample=48000"
     if sfx_labels:
-        fc.append(f"[abed]{''.join(sfx_labels)}amix=inputs={len(sfx_labels) + 1}:duration=first:normalize=0,{tail}{norm}[aout]")
+        mix = f"[abed]{''.join(sfx_labels)}amix=inputs={len(sfx_labels) + 1}:duration=first:normalize=0,{tail}"
     else:
-        fc.append(f"[abed]{tail}{norm}[aout]")
+        mix = f"[abed]{tail}"
+    norm, loud = loudness_filter(job, cmd[4:], fc, mix, target)  # cmd[4:] = the inputs (cmd = ffmpeg -y -v error ...)
+    fc.append(f"{mix}{norm},aresample=48000[aout]")
     # ---- picture
     vargs, vparts, vlabel = video_graph(job, plan, n_in)
     cmd += vargs
@@ -360,7 +396,8 @@ def finish(job: Path, plan: dict) -> dict:
     if p.returncode != 0:
         die("finish failed:\n" + (p.stderr or "")[-2500:])
     info = media_info(out)
-    return {"output": str(out), "duration": info.get("duration"), "size": f"{info.get('width')}x{info.get('height')}"}
+    return {"output": str(out), "duration": info.get("duration"), "size": f"{info.get('width')}x{info.get('height')}",
+            "loudness": {"target_lufs": target, **loud}}
 
 
 def stills(job: Path, plan: dict, times: list[float]) -> dict:

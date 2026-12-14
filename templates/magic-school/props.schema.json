@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://styleforge.local/templates/magic-school/props.schema.json",
+  "title": "Magic school intro props",
+  "description": "Props for templates/magic-school. Every visible word and the wax-seal letter (first letter of the title) come from these.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title"],
+  "properties": {
+    "title": {
+      "type": "string",
+      "title": "Title",
+      "description": "Gilded title in Cinzel Decorative; shrinks and wraps to at most 2 lines. Its first letter goes on the wax seal.",
+      "minLength": 1,
+      "maxLength": 30,
+      "default": "StyleForge"
+    },
+    "tagline": {
+      "type": "string",
+      "title": "Tagline",
+      "description": "Inked onto the parchment in IM Fell English italic; at most 2 lines. Empty hides it.",
+      "maxLength": 48,
+      "default": "Where every edit casts a spell"
+    },
+    "end_line": {
+      "type": "string",
+      "title": "End line",
+      "description": "Closing line in Cinzel with a soft golden glow; at most 2 lines. Empty hides it.",
+      "maxLength": 32,
+      "default": "Follow for more"
+    },
+    "aspect": {
+      "type": "string",
+      "title": "Aspect ratio",
+      "description": "Output frame: 9:16 = 1080x1920, 16:9 = 1920x1080, 1:1 = 1080x1080. The renderer writes it into the copy's index.html.",
+      "enum": ["9:16", "16:9", "1:1"],
+      "default": "9:16"
+    },
+    "accent": {
+      "type": "string",
+      "title": "Accent colour",
+      "description": "Magic gold used for the title, light trail, sparkles, dust and end line.",
+      "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})$",
+      "default": "#E8B85A"
+    }
+  }
+}
