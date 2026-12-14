@@ -1,13 +1,13 @@
 // Timeline studio API: read/write the edit plan, library media, thumbnails, waveforms, beats,
-// local renders (no tokens) and "ask Claude" edits.
+// local renders (no tokens), template re-renders (no tokens) and "ask Claude" edits.
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import multer from "multer";
 import { PY_ABS, TOOLS, ROOT } from "./config.mjs";
-import { jobDir, readJob, emit, updateJob } from "./jobs.mjs";
-import { studioRender, studioAsk } from "./pipeline.mjs";
+import { jobDir, readJob, emit, updateJob, readTemplate, checkTemplateRequest } from "./jobs.mjs";
+import { studioRender, studioAsk, templateRender } from "./pipeline.mjs";
 
 const VIDEO = /\.(mp4|mov|mkv|webm|m4v|avi)$/i;
 const IMAGE = /\.(jpe?g|png|webp|bmp|tiff?|heic)$/i;
@@ -187,6 +187,25 @@ export function mountStudio(app, getJobOr404) {
     if (!fs.existsSync(path.join(jobDir(j.id), "plan", "edit_plan.json"))) return res.status(409).json({ error: "No timeline yet." });
     studioRender(j.id, kind, req.body?.times);
     res.json({ ok: true });
+  });
+
+  // Template jobs: new text/colour/size, rendered locally with --keep-edits so timeline edits survive.
+  app.post("/api/jobs/:id/template-render", (req, res) => {
+    const j = job(req, res);
+    if (!j) return;
+    if (j.type !== "template") return res.status(409).json({ error: "This is not a template job." });
+    if (["running", "queued"].includes(j.status)) return res.status(409).json({ error: "This edit is busy - wait for the current step to finish." });
+    const tpl = readTemplate(j.template);
+    if (!tpl) return res.status(409).json({ error: `Template "${j.template}" is not installed.` });
+    // aspect: the request's aspect, else props.aspect, else the job's; job.props.aspect always equals options.aspect
+    const checked = checkTemplateRequest(tpl, { base: j.props, props: req.body?.props, aspect: req.body?.aspect, fallback: j.options?.aspect });
+    if (checked.error) return res.status(400).json({ error: checked.error });
+    updateJob(j.id, (x) => {
+      x.props = checked.props;
+      x.options = { ...(x.options || {}), no_reference: true, aspect: checked.aspect };
+    });
+    templateRender(j.id);
+    res.json({ ok: true, props: checked.props, aspect: checked.aspect });
   });
 
   app.post("/api/jobs/:id/ask", (req, res) => {

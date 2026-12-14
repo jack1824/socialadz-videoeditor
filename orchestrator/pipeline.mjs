@@ -1,16 +1,18 @@
 // Job pipeline: deterministic prep in Python, creative stages via Claude subagents,
 // a human approval gate before the expensive render, then QC with bounded fix rounds.
+// Template jobs are fully local: prepare + tools/render_template.py, then straight to the studio.
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { ROOT, TOOLS, PY, PY_ABS, STYLES_DIR, MAX_FIX_ROUNDS } from "./config.mjs";
-import { jobDir, readJob, updateJob, emit } from "./jobs.mjs";
+import { jobDir, readJob, updateJob, emit, readTemplate } from "./jobs.mjs";
 import { runClaudeStage } from "./claude.mjs";
 import { prompts } from "./prompts.mjs";
 
 const FLOW = {
   video: { pre: ["prepare", "analyze", "plan"], post: ["render", "review"] },
   photo: { pre: ["prepare", "photo_plan"], post: ["photo_render", "photo_review"] },
+  template: { pre: ["prepare", "render_template"], post: [] }, // no Claude call anywhere
 };
 const PLAN_STAGE = { video: "plan", photo: "photo_plan" };
 const FIX_STAGE = { video: "fix", photo: "photo_fix" };
@@ -64,14 +66,109 @@ export function cancel(id) {
 }
 
 // ---------- python tools ----------
+// Tools print their result JSON last (often pretty-printed over several lines). Long-running tools may
+// print compact progress lines before it, one per line:
+//   {"event":"progress","step":"render","pct":40,"text":"Rendering frames"}
+// Those lines are turned into progress events and left out of the result. Lines end at \n, \r\n or a bare \r
+// (progress bars of child processes), and a progress object glued after plain text on the same line still counts.
+const PROGRESS_AT = /\{\s*"event"\s*:\s*"progress"/;
+const PROGRESS_EVERY_MS = 500; // at most one progress event per step this often (plus step changes and 100%)
+
+export function progressEvent(line) {
+  try {
+    const p = JSON.parse(line);
+    const pct = Number(p.pct);
+    return {
+      type: "progress",
+      step: String(p.step ?? ""),
+      pct: Number.isFinite(pct) ? Math.max(0, Math.min(100, Math.round(pct))) : null,
+      text: String(p.text ?? "").slice(0, 300),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Line reader for a tool's stdout: push() chunks, end() returns everything that was not a progress line.
+export function toolOutputReader(onProgress) {
+  let buf = "";
+  let out = "";
+  const line = (l) => {
+    const at = l.search(PROGRESS_AT);
+    // not progress, or a `{"event":"progress"` nested inside some other JSON on this line
+    if (at < 0 || l.slice(0, at).includes("{")) return void (out += l + "\n");
+    if (l.slice(0, at).trim()) out += l.slice(0, at) + "\n"; // plain text glued in front
+    const ev = progressEvent(l.slice(at)); // a garbled progress line is dropped, never parsed as the result
+    if (ev) onProgress(ev);
+  };
+  return {
+    push(chunk) {
+      buf += chunk;
+      const cut = buf.endsWith("\r") ? buf.length - 1 : buf.length; // a \r at the end may be half of \r\n
+      const parts = buf.slice(0, cut).split(/\r\n|\r|\n/);
+      buf = parts.pop() + buf.slice(cut);
+      parts.forEach(line);
+    },
+    end() {
+      buf.split(/\r\n|\r|\n/).filter(Boolean).forEach(line);
+      buf = "";
+      return out;
+    },
+  };
+}
+
+// The result JSON runs to the end of stdout. Try it from the first "{", then from every line that starts
+// with "{" (chatter or a sub-step's JSON printed before the result).
+export function parseToolResult(out) {
+  const first = out.indexOf("{");
+  if (first < 0) return null;
+  const starts = [first];
+  for (let i = out.indexOf("\n{"); i >= 0; i = out.indexOf("\n{", i + 1)) if (i + 1 > first) starts.push(i + 1);
+  for (const s of starts) {
+    try { return JSON.parse(out.slice(s)); } catch {}
+  }
+  return null;
+}
+
+// Whole stdout at once (tests, logs): { progress: [events], result }.
+export function splitToolOutput(text) {
+  const progress = [];
+  const r = toolOutputReader((ev) => progress.push(ev));
+  r.push(String(text));
+  return { progress, result: parseToolResult(r.end()) };
+}
+
 function runTool(id, ctl, script, args) {
   return new Promise((resolve, reject) => {
-    emit(id, { type: "tool", who: "orchestrator", name: script, detail: args.map((a) => (a.startsWith(ROOT) ? path.relative(ROOT, a) : a)).join(" ") });
-    const child = spawn(PY_ABS, [path.join(TOOLS, script), ...args], { cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+    const file = path.isAbsolute(script) ? script : path.join(TOOLS, script);
+    const name = path.basename(script);
+    if (!fs.existsSync(file)) return reject(new Error(`${name} is missing (${path.relative(ROOT, file) || file}) - this step's tool is not installed.`));
+    args = args.map(String);
+    emit(id, { type: "tool", who: "orchestrator", name, detail: args.map((a) => (a.startsWith(ROOT) ? path.relative(ROOT, a) : a)).join(" ") });
+    const child = spawn(PY_ABS, [file, ...args], { cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
     ctl.child = child;
-    let out = "";
+    // Progress: exact repeats dropped; within one step at most one event per PROGRESS_EVERY_MS (a per-frame
+    // reporter would otherwise flood events.jsonl). The newest held-back line goes out when the wait is over.
+    let lastSig = "", lastStep = null, lastAt = 0, held = null, timer = null;
+    const send = (ev) => {
+      clearTimeout(timer);
+      timer = null;
+      held = null;
+      lastSig = `${ev.step}|${ev.pct}|${ev.text}`;
+      lastStep = ev.step;
+      lastAt = Date.now();
+      emit(id, ev);
+    };
+    const reader = toolOutputReader((ev) => {
+      if (`${ev.step}|${ev.pct}|${ev.text}` === lastSig) return;
+      const wait = PROGRESS_EVERY_MS - (Date.now() - lastAt);
+      if (ev.step !== lastStep || ev.pct === 100 || wait <= 0) return send(ev);
+      held = ev;
+      if (!timer) timer = setTimeout(() => held && send(held), wait);
+    });
     let err = "";
-    child.stdout.on("data", (d) => (out += d));
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (d) => reader.push(d));
     child.stderr.on("data", (d) => {
       err += d;
       const line = String(d).trim();
@@ -80,11 +177,12 @@ function runTool(id, ctl, script, args) {
     child.on("error", (e) => reject(new Error(`could not start ${PY}: ${e.message}`)));
     child.on("close", (code) => {
       ctl.child = null;
-      let parsed = null;
-      const start = out.indexOf("{");
-      try { parsed = JSON.parse(out.slice(start)); } catch {}
+      const out = reader.end();
+      clearTimeout(timer);
+      if (held) send(held);
+      const parsed = parseToolResult(out);
       if (code !== 0 || (parsed && parsed.ok === false)) {
-        return reject(new Error(`${script} failed: ${(parsed && parsed.error) || err.slice(-800) || out.slice(-800)}`));
+        return reject(new Error(`${name} failed: ${(parsed && parsed.error) || err.slice(-800) || out.slice(-800)}`));
       }
       resolve(parsed || {});
     });
@@ -93,11 +191,13 @@ function runTool(id, ctl, script, args) {
 
 const firstMedia = (dir) =>
   fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => !f.startsWith(".")).map((f) => path.join(dir, f)) : [];
+const VISUAL = /\.(mp4|mov|mkv|webm|m4v|avi|jpe?g|png|webp|bmp|tiff?|heic)$/i;
 
 // ---------- stages ----------
 async function prepare(id, ctl) {
   const job = readJob(id);
   const dir = jobDir(id);
+  if (job.type === "template") return prepareTemplate(id, ctl, dir);
   const o = job.options || {};
   const analysis = path.join(dir, "analysis");
   if (o.style_preset) {
@@ -124,6 +224,34 @@ async function prepare(id, ctl) {
   const fa = ["--input", path.join(dir, "input"), "--out", path.join(analysis, "footage")];
   if (job.type === "video" && o.captions) fa.push("--transcribe");
   await runTool(id, ctl, "index_footage.py", fa);
+}
+
+// Template jobs need no reference; footage is indexed only when the user added videos or photos.
+async function prepareTemplate(id, ctl, dir) {
+  const input = path.join(dir, "input");
+  if (!firstMedia(input).some((f) => VISUAL.test(f))) {
+    emit(id, { type: "info", text: "Template job - no footage to index, nothing to analyse." });
+    return;
+  }
+  await runTool(id, ctl, "index_footage.py", ["--input", input, "--out", path.join(dir, "analysis", "footage")]);
+}
+
+// Local render of a template job (no Claude). keepEdits keeps the studio edits of an existing plan
+// and refreshes only clips + output size. Props come from job.json; the renderer reads the frame size from
+// props.aspect, which is always job.options.aspect (the one source of truth, also read by starter_plan.py).
+async function renderTemplate(id, ctl, { keepEdits = false } = {}) {
+  const job = readJob(id);
+  const dir = jobDir(id);
+  const tpl = readTemplate(job.template);
+  if (!tpl) throw new Error(`Template "${job.template}" is not installed (templates/${job.template}/template.json is missing or unreadable).`);
+  const aspect = [job.options?.aspect, job.props?.aspect].find((a) => tpl.aspects.includes(a)) || tpl.default_aspect;
+  const propsFile = path.join(dir, "work", "tpl_props.json");
+  fs.mkdirSync(path.dirname(propsFile), { recursive: true });
+  fs.writeFileSync(propsFile, JSON.stringify({ ...(job.props || {}), aspect }, null, 2));
+  const args = ["--template", job.template, "--job", dir, "--props", propsFile];
+  if (keepEdits && fs.existsSync(path.join(dir, "plan", "edit_plan.json"))) args.push("--keep-edits");
+  await runTool(id, ctl, "render_template.py", args);
+  await afterRender(id, ctl, ["assemble"]);
 }
 
 async function claudeStage(id, ctl, stage) {
@@ -155,6 +283,7 @@ async function runStage(id, ctl, stage) {
   });
   emit(id, { type: "stage", stage });
   if (stage === "prepare") await prepare(id, ctl);
+  else if (stage === "render_template") await renderTemplate(id, ctl);
   else await claudeStage(id, ctl, stage);
   updateJob(id, (j) => {
     const h = j.history[j.history.length - 1];
@@ -173,7 +302,7 @@ async function runPost(id, ctl, fromStage) {
   const start = Math.max(0, post.indexOf(fromStage));
   for (const s of post.slice(start)) await runStage(id, ctl, s);
   let rounds = 0;
-  while (reviewVerdict(id) === "FIX" && rounds < MAX_FIX_ROUNDS) {
+  while (FIX_STAGE[type] && reviewVerdict(id) === "FIX" && rounds < MAX_FIX_ROUNDS) {
     rounds++;
     emit(id, { type: "info", text: `QC asked for fixes - round ${rounds}/${MAX_FIX_ROUNDS}` });
     await runStage(id, ctl, FIX_STAGE[type]);
@@ -191,15 +320,25 @@ export function startJob(id, fromStage) {
     const start = fromStage ? Math.max(0, pre.indexOf(fromStage)) : 0;
     for (const s of pre.slice(start)) await runStage(id, ctl, s);
     updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "approval"; });
-    emit(id, { type: "approval", text: "Plan ready - review it and approve, or send changes." });
+    emit(id, type === "template"
+      ? { type: "approval", text: "Template rendered - polish it in the studio." }
+      : { type: "approval", text: "Plan ready - review it and approve, or send changes." });
   });
 }
 
 export function approve(id) {
-  enqueue(id, (ctl) => runPost(id, ctl, FLOW[readJob(id).type].post[0]));
+  const type = readJob(id).type;
+  if (!FLOW[type].post.length) {
+    // nothing left to run (template jobs): the user's OK finishes the job
+    updateJob(id, (j) => { j.status = "done"; j.stage = "done"; j.error = null; });
+    emit(id, { type: "done" });
+    return;
+  }
+  enqueue(id, (ctl) => runPost(id, ctl, FLOW[type].post[0]));
 }
 
 export function revise(id, text) {
+  if (!PLAN_STAGE[readJob(id).type]) throw new Error("Template jobs are edited in the studio.");
   updateJob(id, (j) => { j.feedback = [...(j.feedback || []), { text, at: new Date().toISOString(), applied: false }]; });
   enqueue(id, async (ctl) => {
     await runStage(id, ctl, PLAN_STAGE[readJob(id).type]);
@@ -208,15 +347,46 @@ export function revise(id, text) {
   });
 }
 
+// Labels withStudioStatus() puts on job.stage while a studio action runs.
+const STUDIO_STAGES = ["render_preview", "render_stills", "render_finish", "render_final", "studio_ask", "template_render"];
+const hasPlan = (job) => fs.existsSync(path.join(jobDir(job.id), "plan", job.type === "photo" ? "photo_plan.json" : "edit_plan.json"));
+
+// Redo the step that stopped without throwing away the plan or the user's studio edits: a pipeline stage
+// reruns from where it stopped; a studio action (or a queued approve / revise that was cancelled) hands the
+// plan back to the user instead of re-planning from scratch with Claude.
 export function resume(id) {
   const job = readJob(id);
+  if (job.type === "template") return resumeTemplate(job);
   const flow = FLOW[job.type];
   const last = job.stage;
   if (flow.post.includes(last) || ["fix", "photo_fix"].includes(last)) {
     enqueue(id, (ctl) => runPost(id, ctl, flow.post.includes(last) ? last : flow.post[0]));
-  } else {
+  } else if (flow.pre.includes(last) || !hasPlan(job)) {
     startJob(id, flow.pre.includes(last) ? last : undefined);
+  } else {
+    backToStudio(job);
   }
+}
+
+// Template jobs: a stopped (or still queued) template re-render runs again with the saved props.
+function resumeTemplate(job) {
+  const last = job.stage;
+  if (FLOW.template.pre.includes(last)) return startJob(job.id, last);
+  if (last === "template_render") return templateRender(job.id);
+  if (!hasPlan(job)) return startJob(job.id);
+  backToStudio(job);
+}
+
+function backToStudio(job) {
+  const done = job.stage === "done" || (STUDIO_STAGES.includes(job.stage) && job.prevStatus === "done");
+  updateJob(job.id, (j) => {
+    j.status = done ? "done" : "awaiting_approval";
+    j.stage = done ? "done" : "approval";
+    j.error = null;
+  });
+  if (done) emit(job.id, { type: "info", text: "Back to the finished edit - run your last step again when ready." });
+  else if (job.type === "photo") emit(job.id, { type: "approval", text: "Back to the plan - approve it or send changes again." });
+  else emit(job.id, { type: "approval", text: "Back in the studio - run your last step again when ready." });
 }
 
 // ---------- studio (timeline) actions ----------
@@ -264,6 +434,14 @@ export function studioRender(id, kind, times) {
     }
     await afterRender(id, ctl, stages);
   });
+}
+
+// Studio "Re-render template": local, keeps timeline edits (props + aspect are saved on the job first).
+// The stage is set before the render is queued, so a cancel or a server restart while it waits still leaves a
+// job that resume() renders again - job.json already holds the new text, the video does not yet.
+export function templateRender(id) {
+  updateJob(id, (j) => { j.stage = "template_render"; });
+  withStudioStatus(id, "template_render", (ctl) => renderTemplate(id, ctl, { keepEdits: true }));
 }
 
 export function studioAsk(id, message) {

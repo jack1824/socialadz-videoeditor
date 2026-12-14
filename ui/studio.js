@@ -17,6 +17,7 @@ export async function showStudio(id, { api, esc, fileUrl }) {
     id, job: null, plan: null, mtime: 0, assembledAt: 0, lib: [], libInfo: {}, sel: null,
     pps: 90, snap: true, undo: [], redo: [], dirty: false, saving: false, playhead: 0,
     peaks: { voice: null, music: null }, beats: { beats: [], bars: [] }, view: "rough", es: null, raf: 0, timelineH: 330,
+    tpl: null, tplError: "", tplDraft: null, tplSent: null, workStage: null, // template jobs only
   };
   const $ = (s) => main.querySelector(s);
   const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -27,6 +28,8 @@ export async function showStudio(id, { api, esc, fileUrl }) {
   };
   const r2 = (x) => Math.round(x * 1000) / 1000;
   const fps = () => S.plan?.output?.fps || 30;
+  const isTpl = () => S.job?.type === "template";
+  const isBusy = () => ["running", "queued", "created"].includes(S.job?.status);
 
   // ---------- model helpers ----------
   const clipDur = (c) => (c.duration != null && (c.in == null || c.out == null) ? Number(c.duration) : (Number(c.out) - Number(c.in)) / (Number(c.speed) || 1));
@@ -201,6 +204,15 @@ export async function showStudio(id, { api, esc, fileUrl }) {
     while (box.childElementCount > 400) box.firstChild.remove();
     if (stick) box.scrollTop = box.scrollHeight;
   }
+  // Progress lines from local tools (render_template.py): one line per step, updated in place.
+  function logProgress(ev) {
+    const text = `${typeof ev.pct === "number" && Number.isFinite(ev.pct) ? `${Math.round(ev.pct)}% ` : ""}${ev.text || ev.step || ""}`;
+    const last = $("#sLog")?.lastElementChild;
+    if (ev.step && last?.dataset.step === String(ev.step)) { last.textContent = text; return; }
+    log(text);
+    const added = $("#sLog")?.lastElementChild;
+    if (added && ev.step) added.dataset.step = String(ev.step);
+  }
 
   // ---------- drawing ----------
   function drawAll() {
@@ -357,7 +369,7 @@ export async function showStudio(id, { api, esc, fileUrl }) {
     if (!src) {
       video.removeAttribute("src");
       empty.hidden = false;
-      empty.innerHTML = S.plan ? `<div>No preview yet.<br/>Press <b>Update preview</b> to assemble the timeline.</div>` : `<div>No timeline yet.<br/>Claude is still planning this edit.</div>`;
+      empty.innerHTML = S.plan ? `<div>No preview yet.<br/>Press <b>Update preview</b> to assemble the timeline.</div>` : isTpl() ? `<div>No timeline yet.<br/>The template is still rendering.</div>` : `<div>No timeline yet.<br/>Claude is still planning this edit.</div>`;
     } else {
       empty.hidden = true;
       if (video.dataset.src !== src) {
@@ -461,7 +473,11 @@ export async function showStudio(id, { api, esc, fileUrl }) {
 
   function renderInspector() {
     const box = $("#sInsp");
-    if (!S.plan) { box.innerHTML = `<div class="s-h">Inspector</div><p class="insp-note">The timeline appears once Claude has planned the edit.</p>`; return; }
+    if (!S.plan) {
+      box.innerHTML = `<div class="s-h">Inspector</div><p class="insp-note">${isTpl() ? "The timeline appears once the template has rendered." : "The timeline appears once Claude has planned the edit."}</p>` + (isTpl() ? `<div id="sTpl"></div>` : "");
+      if (isTpl()) tplSection($("#sTpl"));
+      return;
+    }
     const s = selected();
     let html = "", obj = null, label = "";
     if (s?.kind === "clip") {
@@ -509,7 +525,7 @@ export async function showStudio(id, { api, esc, fileUrl }) {
     } else {
       obj = S.plan; label = "project";
       const look = (S.plan.look ||= {});
-      html = `<div class="s-h">Project</div>` +
+      html = `<div class="s-h">Project</div>` + (isTpl() ? `<div id="sTpl"></div>` : "") +
         field(["output.width", "Width", "num", { step: 2 }], obj) + field(["output.height", "Height", "num", { step: 2 }], obj) + field(["output.fps", "FPS", "num", { step: 1 }], obj) +
         `<div class="insp-sec">Look</div>` + field(["grade.lut", "LUT file", "text"], obj) +
         field(["contrast", "Contrast", "range", { min: 0.6, max: 1.6, step: 0.01, def: 1 }], look) + field(["saturation", "Saturation", "range", { min: 0, max: 2, step: 0.01, def: 1 }], look) +
@@ -531,7 +547,116 @@ export async function showStudio(id, { api, esc, fileUrl }) {
       }
     });
     box.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => act(b.dataset.act)));
+    if (label === "project" && isTpl()) tplSection($("#sTpl")); // filled after bindFields so its rows stay out of the plan
   }
+
+  // ---------- template text (template jobs only; edits job.props, not the plan) ----------
+  const ASPECT_NAMES = { "9:16": "9:16 vertical", "16:9": "16:9 landscape", "1:1": "1:1 square", "4:5": "4:5 feed" };
+  const HEX = /^#[0-9a-f]{6}$/i;
+  const TEXT_TYPES = ["text", "textarea", "string"];
+  // Fields the server checks: colours and text. Counted in code points like the server does.
+  const tplFields = () => (Array.isArray(S.tpl?.fields) ? S.tpl.fields : []).filter((f) => f?.key && (f.type === "color" || !f.type || TEXT_TYPES.includes(f.type)));
+  const chars = (s) => [...String(s ?? "")].length;
+  function resetTplDraft() {
+    S.tplDraft = { props: clone(S.job?.props || {}), aspect: S.job?.options?.aspect || "" };
+  }
+  async function loadTemplate() {
+    if (!S.job?.template) S.tplError = "This edit has no template name.";
+    else {
+      try {
+        S.tpl = await api(`/api/templates/${encodeURIComponent(S.job.template)}`);
+        S.tplError = "";
+      } catch (e) {
+        S.tpl = null;
+        S.tplError = `Could not load the template "${S.job.template}": ${e.message}`;
+      }
+    }
+    tplSection($("#sTpl"));
+  }
+
+  function tplSection(el) {
+    if (!el) return;
+    const head = `<div class="insp-sec">Template text</div>`;
+    if (!S.tpl) { el.innerHTML = head + `<p class="insp-note">${esc(S.tplError || "Loading the template…")}</p>`; return; }
+    if (!S.tplDraft) resetTplDraft();
+    const d = S.tplDraft;
+    const aspects = Array.isArray(S.tpl.aspects) && S.tpl.aspects.length ? S.tpl.aspects : ["9:16"];
+    if (!aspects.includes(d.aspect)) d.aspect = aspects.includes(S.tpl.default_aspect) ? S.tpl.default_aspect : aspects[0];
+    const rows = tplFields().map((f) => {
+      const idA = `tpl_${String(f.key).replace(/\W/g, "_")}`;
+      if (d.props[f.key] == null) {
+        const dv = S.tpl.defaults?.[f.key] ?? f.default;
+        if (dv != null) d.props[f.key] = dv;
+      }
+      const v = String(d.props[f.key] ?? "");
+      const lab = `<label for="${idA}">${esc(f.label || f.key)}</label>`;
+      if (f.type === "color") {
+        return `<div class="f">${lab}<input type="color" id="${idA}" data-key="${esc(f.key)}" value="${HEX.test(v) ? v : HEX.test(f.default || "") ? f.default : "#ffffff"}" /></div>`;
+      }
+      const max = Number(f.max) || 0;
+      const attrs = `id="${idA}" data-key="${esc(f.key)}"${max ? ` maxlength="${max}"` : ""}${f.required ? " required" : ""}`;
+      const input = f.type === "textarea" || f.multiline ? `<textarea ${attrs}>${esc(v)}</textarea>` : `<input type="text" ${attrs} value="${esc(v)}" />`;
+      if (!max) return `<div class="f">${lab}${input}</div>`;
+      const left = max - chars(v);
+      return `<div class="f">${lab}<div class="rv">${input}<output data-left-for="${idA}" title="Characters left" aria-label="${left} characters left"${left <= 3 ? ' style="color:#f0d35a"' : ""}>${left}</output></div></div>`;
+    }).join("");
+    const aspectRow = `<div class="f"><label for="tpl__aspect">Format</label><select id="tpl__aspect">${aspects.map((a) => `<option value="${esc(a)}"${a === d.aspect ? " selected" : ""}>${esc(ASPECT_NAMES[a] || a)}</option>`).join("")}</select></div>`;
+    el.innerHTML = head +
+      `<p class="insp-note">${esc(S.tpl.name || S.tpl.id || "")}${S.tpl.duration ? ` · ${esc(S.tpl.duration)} s` : ""}.${tplFields().some((f) => f.type !== "color" && Number(f.max)) ? " Numbers show characters left." : ""}</p>` +
+      rows + aspectRow +
+      `<div class="insp-actions"><button class="sbtn go" id="tplRender" title="Render the template again with this text (local, no Claude usage)">Re-render template</button></div>` +
+      `<p class="insp-note" id="tplMsg" role="status" style="padding-top:0;padding-bottom:0"></p>` +
+      `<p class="insp-note">Renders on this computer, no Claude usage. Keeps your music, sound effects, text, graphics and look; replaces the template clips on the VIDEO track and the frame size.</p>`;
+    el.querySelectorAll("[data-key]").forEach((inp) => inp.addEventListener("input", () => {
+      d.props[inp.dataset.key] = inp.value;
+      const out = el.querySelector(`[data-left-for="${inp.id}"]`);
+      if (!out) return;
+      const left = Number(inp.getAttribute("maxlength")) - chars(inp.value);
+      out.textContent = left;
+      out.setAttribute("aria-label", `${left} characters left`);
+      out.style.color = left <= 3 ? "#f0d35a" : "";
+    }));
+    el.querySelector("#tpl__aspect").addEventListener("change", (e) => (d.aspect = e.target.value));
+    const btn = el.querySelector("#tplRender");
+    btn.disabled = isBusy();
+    btn.addEventListener("click", rerenderTemplate);
+  }
+
+  async function rerenderTemplate() {
+    const say = (t, bad) => { const m = $("#tplMsg"); if (m) { m.textContent = t; m.style.color = bad ? "#ff8a80" : ""; } };
+    const d = S.tplDraft;
+    if (!S.tpl || !d) return;
+    for (const f of tplFields()) {
+      if (f.type === "color") continue;
+      const v = String(d.props[f.key] ?? "").trim();
+      const name = f.label || f.key;
+      if (f.required && !v) return say(`${name} is required.`, true);
+      if (Number(f.max) && chars(v) > Number(f.max)) return say(`${name} is too long - ${f.max} characters at most.`, true);
+    }
+    const btn = $("#tplRender");
+    if (btn) btn.disabled = true;
+    await save(); // keep the user's timeline edits before the render reads the plan
+    if (S.dirty) {
+      say("Your timeline edits could not be saved, so nothing was re-rendered. Try again.", true);
+      if (btn) btn.disabled = isBusy();
+      return;
+    }
+    try {
+      S.tplSent = JSON.stringify(d);
+      // only the template's fields; the format goes as aspect (the server copies it into props.aspect)
+      const props = Object.fromEntries(tplFields().map((f) => [f.key, d.props[f.key] ?? ""]));
+      await api(`/api/jobs/${id}/template-render`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ props, aspect: d.aspect }) });
+      say("Re-rendering the template…");
+      log("re-rendering the template (local, no Claude)…");
+    } catch (e) {
+      S.tplSent = null;
+      say(e.message, true);
+      log(e.message, "er");
+      const b = $("#tplRender");
+      if (b) b.disabled = isBusy();
+    }
+  }
+
   let peaksTimer = null;
   const loadPeaksSoon = () => { clearTimeout(peaksTimer); peaksTimer = setTimeout(loadPeaks, 600); };
 
@@ -821,10 +946,13 @@ export async function showStudio(id, { api, esc, fileUrl }) {
   function setStatus() {
     const st = $("#sStatus");
     const busy = ["running", "queued", "created"].includes(S.job.status);
-    const names = { render_preview: "Assembling preview", render_final: "Rendering final", studio_ask: "Claude is editing", prepare: "Measuring", analyze: "Reading style", plan: "Planning", render: "Rendering", review: "Checking" };
+    const names = { render_preview: "Assembling preview", render_final: "Rendering final", studio_ask: "Claude is editing", prepare: "Measuring", analyze: "Reading style", plan: "Planning", render: "Rendering", review: "Checking",
+      render_template: "Rendering template", template_render: "Re-rendering template" };
     st.textContent = busy ? (names[S.job.stage] || "Working") + "…" : S.job.status === "done" ? "Final rendered" : S.job.status === "awaiting_approval" ? "Editing" : S.job.status;
     st.className = `s-pill${busy ? " busy" : ""}`;
     for (const b of ["#sPreview", "#sFinal", "#sAskBtn"]) $(b).disabled = busy || !S.plan;
+    const tb = $("#tplRender");
+    if (tb) tb.disabled = busy;
     $("#sName").textContent = S.job.title;
   }
 
@@ -832,11 +960,21 @@ export async function showStudio(id, { api, esc, fileUrl }) {
     if (ev.type === "job") {
       const was = S.job?.status;
       S.job = ev.job;
+      if (ev.job.status === "running") S.workStage = ev.job.stage;
       setStatus();
       setVideoSource();
-      if (["running", "queued"].includes(was) && !["running", "queued"].includes(ev.job.status)) refreshAfterWork();
+      if (["running", "queued"].includes(was) && !["running", "queued"].includes(ev.job.status)) refreshAfterWork(S.workStage);
       return;
     }
+    if (ev.type === "studio_done" && ev.stage === "template_render") {
+      // Adopt the saved props (server-normalised) unless the user typed more while it rendered.
+      if (S.tplDraft && S.tplSent === JSON.stringify(S.tplDraft)) resetTplDraft();
+      S.tplSent = null;
+      log("template re-rendered", "me");
+      tplSection($("#sTpl"));
+      return;
+    }
+    if (ev.type === "progress") return logProgress(ev);
     if (ev.type === "text") log(`${ev.who && ev.who !== "main" ? `[${ev.who}] ` : ""}${ev.text}`, "cl");
     else if (ev.type === "tool") log(`${ev.who && ev.who !== "main" ? `[${ev.who}] ` : ""}${ev.name} ${ev.detail || ""}`, "tl");
     else if (ev.type === "error" || ev.type === "tool_error" || ev.type === "denied") log(ev.text || ev.reason, "er");
@@ -846,14 +984,32 @@ export async function showStudio(id, { api, esc, fileUrl }) {
     else if (ev.type === "info") log(ev.text, "me");
   }
 
-  async function refreshAfterWork() {
+  async function refreshAfterWork(stage) {
     const d = await api(`/api/jobs/${id}/plan`);
     const planChanged = d.mtime && d.mtime !== S.mtime;
+    const fromTemplate = ["template_render", "render_template"].includes(stage);
     S.assembledAt = d.assembled;
+    if (planChanged && S.dirty && fromTemplate) {
+      // the template render rewrote the clips and frame size; edits made meanwhile stay reachable through Undo
+      clearTimeout(saveTimer);
+      S.dirty = false;
+      setSaveLabel("Saved");
+    }
     if (planChanged && !S.dirty) {
-      S.undo.push(clone(S.plan || {}));
+      const hadPlan = !!S.plan;
+      if (hadPlan) {
+        const prev = clone(S.plan);
+        // the template video was replaced in place, so an Undo keeps the new frame size that fits it
+        if (fromTemplate && prev.output && d.plan?.output) {
+          for (const k of ["width", "height"]) if (d.plan.output[k] != null) prev.output[k] = d.plan.output[k];
+        }
+        S.undo.push(prev);
+        if (S.undo.length > 100) S.undo.shift();
+      }
       S.plan = d.plan; S.mtime = d.mtime; S.snapshot = clone(S.plan);
-      log("timeline updated by Claude - Undo restores your previous version", "me");
+      if (!hadPlan) log(fromTemplate ? "timeline ready - the template has rendered" : "timeline ready", "me");
+      else if (fromTemplate) log("timeline updated from the template - Undo brings back your earlier timeline edits, not the old template text (change that with Re-render template)", "me");
+      else log("timeline updated by Claude - Undo restores your previous version", "me");
     }
     video.dataset.src = "";
     await loadLib();
@@ -872,14 +1028,16 @@ export async function showStudio(id, { api, esc, fileUrl }) {
     document.body.classList.remove("studio-on");
     return () => {};
   }
+  if (isTpl()) resetTplDraft();
   setStatus();
   renderLib();
   renderInspector();
   setVideoSource();
   if (S.plan) drawAll();
   loadPeaks();
+  if (isTpl()) loadTemplate();
   for (const m of S.chat || []) log(m.role === "user" ? `You: ${m.text}` : m.text, m.role === "user" ? "me" : "cl");
-  if (!S.plan) log("No timeline yet - it appears here as soon as Claude finishes the plan stage.");
+  if (!S.plan) log(isTpl() ? "No timeline yet - it appears here as soon as the template has rendered." : "No timeline yet - it appears here as soon as Claude finishes the plan stage.");
   S.es = new EventSource(`/api/jobs/${id}/events`);
   let replay = true;
   setTimeout(() => (replay = false), 400);

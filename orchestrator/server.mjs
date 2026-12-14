@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { HOST, PORT, UI_DIR, STYLES_DIR, ROOT, PY } from "./config.mjs";
 import { newJobId, createJobFolders, jobDir, readJob, writeJob, listJobs, publicJob, subscribe, recentEvents } from "./jobs.mjs";
+import { listTemplates, readTemplate, templateDir, templateDefaults, checkTemplateRequest, parseObject } from "./jobs.mjs";
 import { startJob, approve, revise, cancel, resume, markInterrupted } from "./pipeline.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { mountStudio } from "./studio.mjs";
@@ -56,9 +57,10 @@ app.post(
   upload.fields([{ name: "media", maxCount: 150 }, { name: "music", maxCount: 1 }, { name: "reference", maxCount: 40 }]),
   (req, res) => {
     const b = req.body || {};
-    let options = {};
-    try { options = JSON.parse(b.options || "{}"); } catch {}
+    const parsedOptions = parseObject(b.options, "options"); // multipart sends a JSON string, JSON bodies an object
+    const options = parsedOptions.value || {}; // video/photo jobs stay lenient: bad options mean defaults
     if (req.musicFile) options.music = req.musicFile;
+    if (b.type === "template") return createTemplateJob(req, res, b, options, parsedOptions.error);
     const media = req.files?.media || [];
     if (!media.length) {
       fs.rmSync(jobDir(req.jobId), { recursive: true, force: true });
@@ -81,6 +83,40 @@ app.post(
     res.json(publicJob(job));
   }
 );
+
+// Template job: no media needed (uploads are optional), no reference, no Claude.
+function createTemplateJob(req, res, b, options, optionsError) {
+  const fail = (msg) => {
+    fs.rmSync(jobDir(req.jobId), { recursive: true, force: true });
+    res.status(400).json({ error: msg });
+  };
+  if (optionsError) return fail(optionsError);
+  if (Array.isArray(b.template)) return fail("Send one template id in template, not a list.");
+  if (typeof b.template !== "string" || !b.template.trim()) return fail("Pick a template: send its id in template.");
+  const tpl = readTemplate(b.template.trim());
+  if (!tpl) return fail(`Unknown template "${b.template.slice(0, 60)}".`);
+  // one aspect for the job: options.aspect, else props.aspect, else the template default (props.aspect = options.aspect)
+  const checked = checkTemplateRequest(tpl, { props: b.props, aspect: options.aspect });
+  if (checked.error) return fail(checked.error);
+  const aspect = { aspect: checked.aspect };
+  const job = writeJob({
+    id: req.jobId,
+    type: "template",
+    template: tpl.id,
+    title: String(b.title || "").trim().slice(0, 80) || String(checked.props.title || "").slice(0, 80) || tpl.name,
+    brief: String(b.brief || "").slice(0, 4000),
+    referenceUrl: null,
+    props: checked.props,
+    options: { ...options, no_reference: true, aspect: aspect.aspect },
+    status: "created",
+    createdAt: new Date().toISOString(),
+    history: [],
+    feedback: [],
+    cost_usd: 0,
+  });
+  startJob(job.id);
+  res.json(publicJob(job));
+}
 
 const getJobOr404 = (req, res) => {
   try {
@@ -111,6 +147,7 @@ app.post("/api/jobs/:id/revise", (req, res) => {
   if (!j) return;
   const text = String(req.body?.feedback || "").trim();
   if (!text) return res.status(400).json({ error: "feedback is empty" });
+  if (j.type === "template") return res.status(409).json({ error: "Template jobs are edited in the studio." });
   if (!["awaiting_approval", "done", "failed", "interrupted"].includes(j.status)) return res.status(409).json({ error: `job is ${j.status}` });
   revise(j.id, text.slice(0, 4000));
   res.json({ ok: true });
@@ -160,6 +197,28 @@ app.get("/api/styles/:name/sheet", (req, res) => {
   const p = path.join(STYLES_DIR, name, "ref_contact_sheet.jpg");
   if (!fs.existsSync(p)) return res.sendStatus(404);
   res.sendFile(p);
+});
+
+// ---------- templates ----------
+app.get("/api/templates", (req, res) => res.json(listTemplates()));
+
+app.get("/api/templates/:id", (req, res) => {
+  const t = readTemplate(req.params.id);
+  if (!t) return res.status(404).json({ error: "no such template" });
+  res.json({ ...t, defaults: templateDefaults(t.id) });
+});
+
+// Any file inside one template folder (previews, posters, fonts for text measuring). Range works via sendFile.
+app.get("/api/templates/:id/file/*", (req, res) => {
+  const base = readTemplate(req.params.id) && templateDir(req.params.id);
+  if (!base) return res.sendStatus(404);
+  const p = path.resolve(base, String(req.params[0] || ""));
+  if (!p.startsWith(base + path.sep) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) return res.sendStatus(404);
+  // symlinks must not lead out of the folder either
+  const real = fs.realpathSync(p);
+  const realBase = fs.realpathSync(base);
+  if (!real.startsWith(realBase + path.sep)) return res.sendStatus(404);
+  res.sendFile(path.relative(base, p), { root: base, headers: { "Cache-Control": "no-cache" } });
 });
 
 // Files inside a job folder only (supports Range for video scrubbing).

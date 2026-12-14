@@ -14,8 +14,9 @@ set of photos), using Claude Code as the editor and a local web UI as the contro
    │ 4. render    → subagent  video-editor   → LUT grade, captions, music, final.mp4
    │ 5. review    → subagent  qc-reviewer    → review.json (PASS, or fixes → video-editor, max 2 rounds)
    │ Studio       → timeline editing + "Ask Claude" → edit-planner / motion-designer / sound-designer
+   │ Templates    → prepare → render_template (local, no Claude) → Studio
    ▼
- tools/ (Python + FFmpeg): analyze_reference · index_footage · beats · make_lut · render_edl · make_captions · make_title · make_sfx · peaks · photo_style · qc
+ tools/ (Python + FFmpeg): analyze_reference · index_footage · beats · make_lut · render_edl · make_captions · make_title · make_sfx · peaks · photo_style · qc · render_template
 ```
 
 Photos follow the same path with the `photo-editor` subagent (look match → one-photo preview → approve → batch).
@@ -62,7 +63,7 @@ reel yourself and upload the file.
 
 ## The Studio (timeline editor)
 
-**Open in studio** on any video edit (or tick *No reference* on a new edit to go straight there).
+**Open in studio** on any video or template edit (or tick *No reference* on a new edit to go straight there).
 
 ```
 ┌ Library ┐┌──────── Preview (rough cut / final) ─────────┐┌ Inspector ┐
@@ -80,6 +81,42 @@ reel yourself and upload the file.
   and keep your manual changes. Undo restores your version if you don't like theirs.
 - Built-in assets: `tools/make_title.py` (animated transparent titles) and `tools/make_sfx.py` (royalty-free whoosh,
   pop, impact, riser… made from maths). Add-ons like HyperFrames render richer graphics onto the GRAPHICS track.
+
+## Templates
+
+A template is an original, ready-made motion design in `templates/<id>/` (a HyperFrames composition) with a few
+editable fields: title, tagline, end line, accent colour, plus a choice of 9:16, 16:9 or 1:1. You type your text and get
+a finished video with music and sound effects. Template jobs render **locally** with `tools/render_template.py`: no
+reference, no Claude call, no token cost.
+
+- The job page shows **Prepare → Render template → Studio → Done** and opens the studio when the render is ready.
+- In the studio, select nothing and the inspector shows **Template text**: the fields (with characters left), the
+  accent colour and the format. **Re-render template** renders again with the new text and keeps your music, SFX,
+  text, graphics and look edits. Then **Render final** as usual.
+- Media uploads are optional for a template job; anything you add shows up in the studio library.
+- For now a template job is created through the API (below). The new-edit form has no template picker yet.
+- The format lives in `options.aspect` (`9:16`, `16:9` or `1:1`). The server copies it into `props.aspect`, which is
+  what the renderer reads, so the two always match.
+
+API:
+```bash
+curl -s 127.0.0.1:4777/api/templates                      # catalogue, with preview_url / poster_url / strip_url
+curl -s -X POST 127.0.0.1:4777/api/jobs -H 'Content-Type: application/json' \
+  -d '{"type":"template","template":"magic-school","title":"Launch intro",
+       "props":{"title":"Night Market","tagline":"Fridays from 7 pm"},"options":{"aspect":"9:16"}}'
+```
+| Endpoint | Does |
+|---|---|
+| `GET /api/templates`, `GET /api/templates/<id>` | catalogue read from `templates/*/template.json` (fields, aspects, duration, gallery URLs) |
+| `GET /api/templates/<id>/file/<path>` | any file inside the template folder (previews, fonts); supports Range |
+| `POST /api/jobs` with `type: "template"` | JSON or multipart; `props` are merged over `props.default.json` and checked against the field limits (unknown keys are refused); `options.aspect` sets the format |
+| `POST /api/jobs/<id>/template-render` | `{props, aspect}` → local re-render with `--keep-edits` (the studio button) |
+
+**Adding a template**: follow `.claude/skills/video-templates/SKILL.md` - folder layout, `template.json` +
+`props.schema.json` + `props.default.json`, OFL/Apache fonts with their licence files, deterministic rendering (seeded
+randomness only), 9:16 safe zones with reflow for 16:9 and 1:1, text fitted to at most two lines, original design and
+music only. Each template commits small **gallery assets**: `preview.mp4` (6 s, 540 px wide, muted loop),
+`poster.jpg` and `strip.jpg` (4 frames). Full renders live in `workspace/` and are never committed.
 
 ## Using it straight from Claude Code (no UI)
 
@@ -114,6 +151,7 @@ cd styleforge && claude
 | `.claude/skills/photo-style` | photo plan schema + batch commands |
 | `.claude/skills/qc-check` | QC numbers and thresholds |
 | `.claude/skills/style-library` | saving/reusing styles |
+| `.claude/skills/video-templates` | adding a ready-made template: format, fonts and licences, determinism, safe zones, gallery assets |
 | `.claude/skills/timeline-edit` | how studio lanes map to the plan; editing without undoing the user's changes |
 | `.claude/skills/motion-graphics` | built-in title renderer + hand-off to HyperFrames/Remotion/motion skills |
 | `.claude/skills/sound-design` | SFX kit + placement and level rules |
@@ -166,13 +204,14 @@ Third-party skills run code on your machine - read their SKILL.md/scripts before
 | `SF_PY` | `.venv` python | Python command |
 | `SF_WHISPER_MODEL` | small | `base` (fast) … `large-v3` (accurate, best for Hindi/Hinglish) |
 | `SF_YTDLP_COOKIES_BROWSER` | – | e.g. `chrome`, for links that need a login |
+| `SF_TEMPLATES_DIR` | `templates/` | folder of ready-made templates (point it elsewhere for tests) |
 
 ## Usage and cost
 
 Each stage is a headless Claude Code run. Signed in with your Claude plan, Agent SDK runs draw on your
 plan's usage limits; with `ANTHROPIC_API_KEY` set they bill to the API. The UI shows the estimated cost per job.
-The measuring/rendering steps run locally and use no tokens. Tip: `SF_MODEL=sonnet` for cheaper plan/render
-stages once you trust the flow.
+The measuring/rendering steps run locally and use no tokens, and so do template jobs from start to finish.
+Tip: `SF_MODEL=sonnet` for cheaper plan/render stages once you trust the flow.
 
 ## Safety
 

@@ -28,7 +28,16 @@ const STAGES = {
     ["photo_review", "QC", "qc-reviewer"],
     ["done", "Done", ""],
   ],
+  template: [
+    ["prepare", "Prepare", "your text and media"],
+    ["render_template", "Render template", "local, no Claude"],
+    ["approval", "Studio", "polish and render"],
+    ["done", "Done", ""],
+  ],
 };
+const TYPE_TEXT = { video: "Video", photo: "Photos", template: "Template" };
+// Pipeline stages after which a watched template job jumps straight into the studio.
+const TEMPLATE_AUTO_STUDIO = ["prepare", "render_template", "template_render"];
 const STATUS_TEXT = {
   created: "Starting", queued: "Waiting in queue", running: "Working", awaiting_approval: "Needs your OK",
   done: "Done", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted",
@@ -76,7 +85,7 @@ function renderSide() {
   nav.innerHTML = jobs.map((j) => `
     <a class="job-link" href="#/job/${j.id}" ${current?.id === j.id ? 'aria-current="page"' : ""}>
       <span class="dot ${j.status}"></span><span class="t">${esc(j.title)}</span>
-      <span class="s">${j.type === "photo" ? "Photos" : "Video"} · ${STATUS_TEXT[j.status] || j.status}</span>
+      <span class="s">${TYPE_TEXT[j.type] || "Video"} · ${STATUS_TEXT[j.status] || j.status}</span>
     </a>`).join("");
 }
 
@@ -159,6 +168,7 @@ function strip(job) {
   const cur = job.status === "done" ? "done" : job.status === "awaiting_approval" ? "approval" : job.stage || "prepare";
   let idx = order.indexOf(cur);
   if (["fix", "photo_fix"].includes(cur)) idx = order.indexOf(job.type === "photo" ? "photo_review" : "review");
+  if (job.type === "template" && idx < 0) idx = order.indexOf("approval"); // studio actions (re-render, final render)
   return `<div class="strip" role="list" aria-label="Progress">` + stages.map(([k, name, who], i) => {
     let cls = "";
     if (i < idx || job.status === "done") cls = "done";
@@ -173,14 +183,21 @@ async function renderJob(job) {
   const logScroll = keepLog ? keepLog.innerHTML : "";
   const running = ["running", "queued", "created"].includes(job.status);
   const canResume = ["failed", "interrupted", "cancelled"].includes(job.status);
+  const isTpl = job.type === "template";
   const [planMd, styleMd, reviewTxt] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review")]);
+  if (location.hash.match(/^#\/job\/([\w-]+)/)?.[1] !== job.id) return; // navigated away (e.g. into the studio) meanwhile
   let review = null;
   try { review = reviewTxt ? JSON.parse(reviewTxt) : null; } catch {}
 
   const videos = job.outputs.filter((o) => /\.(mp4|mov|webm)$/i.test(o));
   const images = job.outputs.filter((o) => /\.(jpe?g|png|webp)$/i.test(o));
 
-  const approval = job.status === "awaiting_approval" ? `
+  const approval = job.status === "awaiting_approval" && isTpl ? `
+    <section class="panel approval" aria-labelledby="apH">
+      <h2 id="apH">Template rendered</h2>
+      <p class="hint">Open it in the studio to change the text, timing, music and sound, then render the final there. Mark it done when you are happy with it.</p>
+      <div class="approve-row"><button class="btn" id="approveBtn">Mark done</button></div>
+    </section>` : job.status === "awaiting_approval" ? `
     <section class="panel approval" aria-labelledby="apH">
       <h2 id="apH">Check the plan before rendering</h2>
       <p class="hint">${job.type === "photo" ? "One photo has been styled as a preview." : "Stills below show the look at key moments of a rough cut."} Approve to render, or describe what to change.</p>
@@ -199,7 +216,7 @@ async function renderJob(job) {
         <a class="dl" href="${fileUrl(job.id, v, 1)}">Download ${esc(v.split("/").pop())}</a>`).join("")}
       ${images.length ? `<div class="outputs">${images.map((p) => `<figure><img class="shot" loading="lazy" src="${fileUrl(job.id, p)}&v=${job.updatedAt}" alt="${esc(p)}"/><figcaption><a href="${fileUrl(job.id, p, 1)}">Download</a></figcaption></figure>`).join("")}</div>` : ""}
       ${img(job, "before_after", "Before and after")}
-      ${job.status === "done" ? `<div class="approve-row"><textarea id="fbText" rows="2" placeholder="Want changes? Describe them and Claude will re-plan."></textarea><button class="btn" id="reviseBtn">Re-plan with changes</button></div>` : ""}
+      ${job.status === "done" && !isTpl ? `<div class="approve-row"><textarea id="fbText" rows="2" placeholder="Want changes? Describe them and Claude will re-plan."></textarea><button class="btn" id="reviseBtn">Re-plan with changes</button></div>` : ""}
     </section>` : "";
 
   const qc = review ? `
@@ -230,20 +247,20 @@ async function renderJob(job) {
       <header class="job-head">
         <div>
           <h1>${esc(job.title)} <span class="status ${job.status}">${STATUS_TEXT[job.status] || job.status}</span></h1>
-          <div class="meta">${job.type === "photo" ? "Photo look" : "Video edit"} · ${new Date(job.createdAt).toLocaleString()}${job.cost_usd ? ` · Claude usage $${job.cost_usd.toFixed(2)}` : ""}${job.referenceUrl ? ` · <a href="${esc(job.referenceUrl)}" target="_blank" rel="noreferrer">reference</a>` : ""}</div>
+          <div class="meta">${isTpl ? `Template: ${esc(job.template || "")}` : job.type === "photo" ? "Photo look" : "Video edit"} · ${new Date(job.createdAt).toLocaleString()}${job.cost_usd ? ` · Claude usage $${job.cost_usd.toFixed(2)}` : isTpl ? " · rendered locally, no Claude usage" : ""}${job.referenceUrl ? ` · <a href="${esc(job.referenceUrl)}" target="_blank" rel="noreferrer">reference</a>` : ""}</div>
           ${job.error ? `<p class="form-error">${esc(job.error)}</p>` : ""}
         </div>
         <div class="actions">
           ${running ? `<button class="btn warn" id="cancelBtn">Stop</button>` : ""}
           ${canResume ? `<button class="btn primary" id="resumeBtn">Resume from ${esc(job.stage || "start")}</button>` : ""}
-          ${job.type === "video" && job.artifacts.edit_plan ? `<a class="btn primary" href="#/studio/${job.id}">Open in studio</a>` : ""}
+          ${(job.type === "video" || isTpl) && job.artifacts.edit_plan ? `<a class="btn primary" href="#/studio/${job.id}">Open in studio</a>` : ""}
           ${job.artifacts.style_profile ? `<button class="btn" id="saveStyleBtn">Save style</button>` : ""}
         </div>
       </header>
       ${strip(job)}
       <div class="grid">
         <div class="col">${approval}${output}${qc}${style}${plan}${footage}</div>
-        <aside class="panel log" aria-label="Live log"><h2>What Claude is doing</h2><div class="log-body" id="logBody" aria-live="polite">${logScroll}</div></aside>
+        <aside class="panel log" aria-label="Live log"><h2>${isTpl ? "Log" : "What Claude is doing"}</h2><div class="log-body" id="logBody" aria-live="polite">${logScroll}</div></aside>
       </div>
     </section>`;
   bindJobActions(job);
@@ -288,6 +305,10 @@ function logLine(ev) {
     case "result": d.textContent = `${ev.stage} finished${ev.cost_usd != null ? ` ($${Number(ev.cost_usd).toFixed(3)}, ${ev.turns} turns)` : ""}`; break;
     case "session": d.textContent = `Claude session started (${ev.model || "default model"})`; break;
     case "error": d.textContent = `Error: ${ev.text}`; break;
+    case "progress":
+      d.textContent = `${typeof ev.pct === "number" && Number.isFinite(ev.pct) ? `${Math.round(ev.pct)}% · ` : ""}${ev.text || ev.step || ""}`;
+      d.dataset.step = String(ev.step ?? "");
+      break;
     default: d.textContent = ev.text || ev.type;
   }
   return d;
@@ -314,6 +335,12 @@ async function showJob(id) {
       const sig = JSON.stringify(j.artifacts) + j.outputs.join();
       const idx = jobs.findIndex((x) => x.id === j.id);
       if (idx >= 0) { jobs[idx] = j; renderSide(); }
+      // A template job finished rendering while you watch: polish it in the studio.
+      if (j.type === "template" && j.status !== lastStatus && ["awaiting_approval", "done"].includes(j.status) && TEMPLATE_AUTO_STUDIO.includes(job.stage)) {
+        clearTimeout(pending);
+        if (current?.id === id) location.hash = `#/studio/${id}`;
+        return;
+      }
       if (j.status !== lastStatus || sig !== lastArtifacts || j.stage !== job.stage) {
         lastStatus = j.status; lastArtifacts = sig; job = j;
         clearTimeout(pending);
@@ -324,7 +351,9 @@ async function showJob(id) {
     const lb = $("#logBody");
     if (!lb) return;
     const stick = lb.scrollHeight - lb.scrollTop - lb.clientHeight < 40;
-    lb.append(logLine(ev));
+    const last = lb.lastElementChild;
+    if (ev.type === "progress" && ev.step && last?.classList.contains("progress") && last.dataset.step === String(ev.step)) last.replaceWith(logLine(ev));
+    else lb.append(logLine(ev));
     if (stick) lb.scrollTop = lb.scrollHeight;
   };
 }

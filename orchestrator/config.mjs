@@ -9,6 +9,8 @@ export const ROOT = path.resolve(here, "..");
 export const TOOLS = path.join(ROOT, "tools");
 export const JOBS_DIR = path.join(ROOT, "workspace", "jobs");
 export const STYLES_DIR = path.join(ROOT, "styles");
+// Ready-made templates (templates/<id>/template.json). SF_TEMPLATES_DIR points tests at a fake catalogue.
+export const TEMPLATES_DIR = process.env.SF_TEMPLATES_DIR ? path.resolve(process.env.SF_TEMPLATES_DIR) : path.join(ROOT, "templates");
 export const UI_DIR = path.join(ROOT, "ui");
 export const HOST = "127.0.0.1"; // local only - never bind to 0.0.0.0
 export const PORT = Number(process.env.SF_PORT || 4777);
