@@ -110,6 +110,7 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
 | wave 1 `orch-core` (T03 live budget test; 41 init-only checks at $0) | $0.24 | $0.24 |
 | wave 1 `assets`, `render-qc` | $0 | $0.24 |
 | wave 2 `orch-flow` (T05 live repair test) | $0.28 | $0.52 |
+| lead: mid-course gym-01 eval (critic off), job 20261215-020156-f65c | $1.16 (plan $0.81, sound $0.35) | $1.68 |
 
 ## Resume here
 
@@ -121,6 +122,9 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
   already exist). Idle agents: orch-core, assets.
 - Lane branches live in the parent repo `/Users/arpitverma/Desktop/videoedit/.git`: fetch with
   `git fetch /Users/arpitverma/Desktop/videoedit lane/<name>:lane/<name>`.
-- Job-session usage: $0.52 of $25.
+- Job-session usage: $1.68 of $25.
+- Mid-course gym-01 eval (f4b3e6d, critic off): $1.16 vs $3.58, 203 s vs 831 s, 3 skills/session vs 87, 3 denials vs 17
+  (policy refinements sent to `director`), 16.2 MB vs 340.9 MB, QC 21 shots = plan, 21.33 s. Report:
+  `evals/reports/2026-12-16/gym-01.md`.
 - How to resume: read this file, `git log --oneline feature/research-upgrades`, fetch any finished `lane/*` from the
   parent repo, merge, `scripts/check.sh`, push, continue the lane plan.
