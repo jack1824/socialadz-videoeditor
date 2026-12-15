@@ -332,6 +332,48 @@ function expandWord(w, vars) {
   return s;
 }
 
+// first plain word of a segment after the keywords that only open a block ("do", "then", ...)
+function leadWord(seg) {
+  for (const w of seg.words || []) {
+    const k = plainWord(w);
+    if (["do", "then", "else", "elif", "{", "!"].includes(k)) continue;
+    return k;
+  }
+  return null;
+}
+
+const LOOP_MAX = 64;
+// `for NAME in w1 w2 ...` whose words are plain literals (no $, globs, braces, ~, $(..) or backticks): {name, values}
+function literalLoop(seg) {
+  const words = (seg.words || []).slice();
+  while (words.length && ["do", "then", "else", "elif", "{", "!"].includes(plainWord(words[0]))) words.shift();
+  if (plainWord(words[0]) !== "for" || plainWord(words[2]) !== "in") return null;
+  const name = plainWord(words[1]);
+  if (!name || !/^[A-Za-z_]\w*$/.test(name) || seg.subs?.length || seg.redirs?.length) return null;
+  const list = words.slice(3);
+  if (list.length > LOOP_MAX) return null;
+  const values = [];
+  for (const w of list) {
+    if (w.glob || w.brace || w.tilde || !w.parts.every((p) => "lit" in p)) return null;
+    values.push(w.parts.map((p) => p.lit).join(""));
+  }
+  return { name, values };
+}
+
+// index of the segment holding the `done` that closes the loop opened at items[i] (-1 if none)
+function loopEnd(items, i) {
+  let depth = 0;
+  for (let k = i; k < items.length; k++) {
+    const it = items[k];
+    if (it.type === "sep") continue;
+    const lead = leadWord(it);
+    if (["for", "while", "until"].includes(lead)) depth++;
+    if (plainWord(it.words?.[0]) === "done" || (it.words || []).some((w, n) => n > 0 && plainWord(w) === "done" && plainWord(it.words[n - 1]) === "done")) depth--;
+    if (depth === 0) return k;
+  }
+  return -1;
+}
+
 function resolveFrom(cwd, p) {
   if (p == null) return null;
   if (path.isAbsolute(p)) return path.resolve(p);
@@ -380,13 +422,36 @@ class Checker {
       if (!(e instanceof ParseError)) throw e;
       return `could not check this command (${e.message}); split it into simpler commands`;
     }
-    const st = { cwd, vars: new Map(vars) };
+    return this.items(items, { cwd, vars: new Map(vars) }, depth);
+  }
+
+  // Check parsed items in order. `for NAME in <literal words>; do ...; done` is checked once per word with NAME
+  // bound to it (so `ffmpeg ... out_$t.jpg` is a known path); any other loop keeps NAME unknown, as before.
+  items(items, st, depth) {
     const stack = [];
-    for (const it of items) {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
       if (it.type === "sep") {
         if (it.op === "(") stack.push(st.cwd);
         else if (it.op === ")") st.cwd = stack.length ? stack.pop() : st.cwd;
         continue;
+      }
+      const loop = literalLoop(it);
+      if (loop) {
+        const end = loopEnd(items, i);
+        if (end > i) {
+          for (const sub of it.subs) {
+            const d = this.bash(sub, st.cwd, st.vars, depth + 1);
+            if (d) return `in $(...): ${d}`;
+          }
+          for (const v of loop.values) {
+            const d = this.items(items.slice(i + 1, end + 1), { cwd: st.cwd, vars: new Map(st.vars).set(loop.name, v) }, depth);
+            if (d) return d;
+          }
+          st.vars.set(loop.name, loop.values.length ? loop.values[loop.values.length - 1] : null);
+          i = end;
+          continue;
+        }
       }
       const deny = this.segment(it, st, depth);
       if (deny) return deny;
@@ -808,20 +873,112 @@ function callArgs(src, open) {
   return { pos, kw, close };
 }
 
-// literal value of a python expression: 'str', "str", r'str', sys.argv[k], os.path.join(lits...)
-function pyLiteral(expr, argv) {
-  if (expr == null) return null;
+const closeAt = (e, i) => { try { return findClose(e, i); } catch { return -1; } };
+
+// split a python expression on a top-level operator character (outside strings and brackets)
+function splitTop(e, sep) {
+  const out = [];
+  let depth = 0, cur = "";
+  for (let i = 0; i < e.length; i++) {
+    const c = e[i];
+    if (c === "'" || c === '"') {
+      let j = i + 1;
+      while (j < e.length && e[j] !== c) j += e[j] === "\\" ? 2 : 1;
+      cur += e.slice(i, j + 1);
+      i = j;
+      continue;
+    }
+    if ("([{".includes(c)) depth++;
+    if (")]}".includes(c)) depth--;
+    if (c === sep && depth === 0) { out.push(cur); cur = ""; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+// literal value of a python expression: 'str', "str", r'str', sys.argv[k], os.path.join(...), a + b + ... of those,
+// f'...{expr}...' with resolvable fields, and names assigned exactly once from such an expression (`names`).
+// null when any part cannot be resolved.
+function pyLiteral(expr, argv, names = new Map(), depth = 0) {
+  if (expr == null || depth > 8) return null;
   const e = expr.trim();
+  const sub = (x) => pyLiteral(x, argv, names, depth + 1);
   let m = e.match(/^[rRbBuU]{0,2}(['"])([^'"\\]*)\1$/);
   if (m) return m[2];
+  m = e.match(/^\((.*)\)$/s);
+  if (m && splitTop(e, ",").length === 1 && closeAt(e, 1) === e.length - 1) return sub(m[1]);
   m = e.match(/^sys\.argv\[(\d+)\]$/);
   if (m) return argv[Number(m[1])] ?? null;
   m = e.match(/^os\.path\.join\(([\s\S]*)\)$/);
-  if (m) {
-    const parts = callArgs(e, e.indexOf("(")).pos.map((p) => pyLiteral(p, argv));
-    return parts.every((p) => p != null) ? path.join(...parts) : null;
+  if (m && closeAt(e, e.indexOf("(") + 1) === e.length - 1) {
+    const parts = callArgs(e, e.indexOf("(")).pos.map(sub);
+    return parts.length && parts.every((p) => p != null) ? path.join(...parts) : null;
   }
+  m = e.match(/^[fF][rR]?(['"])([^'"\\]*)\1$/);
+  if (m) {
+    let out = "";
+    const body = m[2];
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === "{" && body[i + 1] === "{") { out += "{"; i++; continue; }
+      if (body[i] === "}" && body[i + 1] === "}") { out += "}"; i++; continue; }
+      if (body[i] === "{") {
+        const j = body.indexOf("}", i);
+        if (j < 0) return null;
+        const field = body.slice(i + 1, j);
+        if (/[!:=]/.test(field)) return null; // conversions / format specs: not resolved
+        const v = sub(field);
+        if (v == null) return null;
+        out += v;
+        i = j;
+        continue;
+      }
+      out += body[i];
+    }
+    return out;
+  }
+  const plus = splitTop(e, "+");
+  if (plus.length > 1) {
+    const parts = plus.map(sub);
+    return parts.every((p) => p != null) ? parts.join("") : null;
+  }
+  if (/^[A-Za-z_]\w*$/.test(e) && names.has(e)) return names.get(e) == null ? null : sub(names.get(e));
   return null;
+}
+
+// NAME = <expression> statements of a python snippet; a name bound more than once (or by for/with/augmented/tuple
+// assignment, def, class, import) maps to null, so it is never resolved.
+function pyNames(src) {
+  const names = new Map();
+  const stmts = [];
+  let cur = "", depth = 0;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === "'" || c === '"') {
+      const q = src.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+      let j = i + q.length;
+      while (j < src.length && !src.startsWith(q, j)) j += src[j] === "\\" ? 2 : 1;
+      cur += src.slice(i, j + q.length);
+      i = j + q.length - 1;
+      continue;
+    }
+    if (c === "#") { const j = src.indexOf("\n", i); i = (j < 0 ? src.length : j) - 1; continue; }
+    if ("([{".includes(c)) depth++;
+    if (")]}".includes(c)) depth--;
+    if ((c === "\n" || c === ";") && depth <= 0) { stmts.push(cur); cur = ""; continue; }
+    cur += c;
+  }
+  stmts.push(cur);
+  const bind = (n, v) => names.set(n, names.has(n) ? null : v);
+  for (const st of stmts) {
+    const t = st.trim();
+    let m = t.match(/^([A-Za-z_]\w*)\s*=(?!=)\s*([\s\S]+)$/);
+    if (m) { bind(m[1], m[2]); continue; }
+    for (const mm of t.matchAll(/^(?:for|async\s+for)\s+([\w\s,()]+?)\s+in\b|\bas\s+([A-Za-z_]\w*)|^([A-Za-z_]\w*)\s*(?:[-+*/%&|^@]|\/\/|\*\*|<<|>>)=|^(?:def|class)\s+([A-Za-z_]\w*)|^([\w\s,()]+?)\s*=(?!=)/g)) {
+      for (const g of mm.slice(1)) if (g) for (const n of g.split(/[\s,()]+/).filter(Boolean)) names.set(n, null);
+    }
+  }
+  return names;
 }
 
 const OPENERS = /^(open|io\.open|codecs\.open|gzip\.open|bz2\.open|lzma\.open|wave\.open|aifc\.open|tarfile\.open|zipfile\.ZipFile|Image\.open)$/;
@@ -833,8 +990,9 @@ const COPIERS = /^shutil\.(copy|copy2|copyfile|copytree|copymode|copystat)$/;
 export function checkPythonCode(code, { cwd, jobDir, argv = [], relJob = "the job folder" }) {
   const bare = codeOnly(String(code || ""));
   for (const [re, msg] of PY_DENY) if (re.test(bare)) return msg;
+  const names = pyNames(String(code || ""));
   const target = (expr, what) => {
-    const t = pyLiteral(expr, argv);
+    const t = pyLiteral(expr, argv, names);
     if (t == null) return `python ${what} must use a literal path inside ${relJob}/ (e.g. open('${relJob}/work/x.json','w')); or use the Write tool`;
     const abs = path.isAbsolute(t) ? path.resolve(t) : cwd ? path.resolve(cwd, t) : null;
     if (abs && inside(abs, jobDir)) return null;
@@ -861,7 +1019,7 @@ export function checkPythonCode(code, { cwd, jobDir, argv = [], relJob = "the jo
     if (opener || last === "open") {
       const modeExpr = opener ? a.pos[1] ?? a.kw.mode : a.pos[0] ?? a.kw.mode;
       if (modeExpr == null) continue;
-      const mode = pyLiteral(modeExpr, argv);
+      const mode = pyLiteral(modeExpr, argv, names);
       if (mode == null) return "python open() needs a literal mode ('r', 'w', ...)";
       if (!/[wax+]/.test(mode)) continue;
       d = opener ? target(a.pos[0] ?? a.kw.file, "open() for writing") : receiverTarget(src, bare, m.index, argv, target, ".open() for writing", isMethodOnExpr ? null : name);

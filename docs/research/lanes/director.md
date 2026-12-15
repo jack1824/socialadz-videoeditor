@@ -240,3 +240,33 @@ evals-brand's follow-ups #1-#4 describe (commit "T10: ... on tools/brand.py").
   font uploads through `POST /api/brand/logo|font` (licence file required for fonts), then PUT with the new paths.
 - evals-brand FU5/FU6 (render-media/render-adv: `tools/make_captions.py` brand caption defaults + libass `fontsdir`;
   `render_edl.py` brand loudness default and logo bug) are tool changes outside this lane.
+
+---
+
+## T02 follow-up: fewer false denials (from the first gym-01 eval of the merged pipeline)
+
+The lead's eval (MAIN job `20261215-020156-f65c`, report `evals/reports/2026-12-16/gym-01.md`) had 3 denials (target
+<= 2): (1) plan: `cd <job> && mkdir -p work/peek && for t in 5.0 6.5 7.0 7.4 7.7; do ffmpeg ... work/peek/f_$t.jpg; done`
+("ffmpeg output must be a plain path ... not a variable"); (2) sound: `J=<job>; python - "$J" <<'EOF' ...
+p=sys.argv[1]+"/plan/edit_plan.json" ... open(p,"w")` ("must use a literal path"); (3) plan: `rm -r <job>/work/peek`
+(correct).
+
+**What changed**
+- `orchestrator/policy.mjs`:
+  - `for NAME in <words>; do ...; done` whose words are plain literals (no `$`, globs, braces, `~`, `$(..)` or
+    backticks; at most 64) is checked once per word with NAME bound to it, nested loops and `done > file` included;
+    after the loop NAME holds the last word. Any other loop keeps NAME unknown, so it is refused as before.
+  - python write targets: `sys.argv[n] + "..."` (any top-level `+` of resolvable parts), f-strings whose fields
+    resolve (no `!r`/`:fmt`), `os.path.join(...)` of those, parenthesised expressions, and names bound exactly once
+    by `NAME = <expr>`. A name bound twice, or by `for`/`with ... as`/augmented/tuple assignment/def/class, stays
+    unresolved; unresolvable targets are refused exactly as before.
+- `.claude/agents/edit-planner.md`, `sound-designer.md`: "never delete files (the policy refuses it); leave temp
+  files in `<job>/work/`. Write plan edits with the Edit/Write tools ... rather than Python one-liners."
+- `orchestrator/policy.test.mjs` +2 tests (the two eval commands verbatim; nested loops; `done > file`; quoted words;
+  one bad value refuses the loop; non-literal lists refused; `rm` inside loops refused; python concat / f-string /
+  join / once-assigned names allowed; reassigned name, `..`, `input()`, loop variable, missing argv, `!r`, a literal
+  outside the job refused).
+
+**Result**: replaying the three eval commands: (1) allowed, (2) allowed, (3) still refused ("deleting files is not
+allowed"), and the agents are now told not to try it. Expected denials on the gym re-run: 0-1.
+`node --test orchestrator/policy.test.mjs`: 10/10; `scripts/check.sh`: pass. Claude usage $0.

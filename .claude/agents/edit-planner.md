@@ -61,3 +61,6 @@ explain the rest in plan_summary.md. Its `timeline` gives each clip's output sta
 Extra passes: when the brief or the style profile asks for animated text/graphics or for sound effects, write
 `plan/passes.json` = `{"motion": "<what to make, where>" | null, "sound": "<what to place, where>" | null}`; the orchestrator then
 runs the motion-designer and/or sound-designer after the rough cut. No file = no passes.
+
+Files: never delete files (the policy refuses it); leave temp files in `<job>/work/`. Write plan edits with the
+Edit/Write tools (they are checked and allowed inside the job folder) rather than Python one-liners.
