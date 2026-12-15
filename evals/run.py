@@ -5,9 +5,10 @@ For each case (evals/cases/<case>/case.json) the harness
   1. prints a Claude cost estimate; a case that runs Claude needs --yes (cases with "claude": false never do),
   2. starts the server on a private port (default 4796, never 4777) or uses --base-url,
   3. creates the job through POST /api/jobs (uploads the case's input files, or fixtures it generates with ffmpeg),
-  4. polls the job; whenever it waits at ANY gate (status "awaiting_*") it calls the matching approve endpoint,
-     found in orchestrator/*.mjs (user decision Q11 allows auto-approval for eval runs); unknown gate/stage names
-     fall back to POST /api/jobs/<id>/approve,
+  4. polls the job; whenever it waits at ANY gate (status "awaiting_*": the footage gate at stage "preflight",
+     the plan/rough-cut gate at "approval", later the brief gate) it calls the matching approve endpoint, found in
+     orchestrator/*.mjs (user decision Q11 allows auto-approval for eval runs); unknown gate/stage names fall back
+     to POST /api/jobs/<id>/approve. --preflight-gate off skips the footage gate instead,
   5. stops with a clear report on error, cancel, timeout, or when the job's Claude spend passes the per-job cap
      (default $6, Q2; the server it starts also gets SF_BUDGET_JOB = the cap),
   6. collects per-stage usage (job.json usage[], T03), events (sessions, skills, denials, tools), outputs and
@@ -239,8 +240,9 @@ def port_open(port: int) -> bool:
 class Server:
     """The orchestrator on a private port, started and stopped by the harness (or an existing one via --base-url)."""
 
-    def __init__(self, base_url: str | None, port: int, job_cap: float, log_path: Path):
+    def __init__(self, base_url: str | None, port: int, job_cap: float, log_path: Path, env: dict | None = None):
         self.proc: subprocess.Popen | None = None
+        self.extra_env = dict(env or {})
         self.log_path = log_path
         self.port = port
         self.job_cap = job_cap
@@ -267,7 +269,7 @@ class Server:
         if port_open(self.port):
             raise SystemExit(f"port {self.port} is already in use: stop that process or pass --base-url "
                              f"http://127.0.0.1:{self.port} to use the server running there")
-        env = {**os.environ, "SF_PORT": str(self.port), "SF_BUDGET_JOB": f"{self.job_cap:g}"}
+        env = {**os.environ, "SF_PORT": str(self.port), "SF_BUDGET_JOB": f"{self.job_cap:g}", **self.extra_env}
         if (ROOT / "bin").exists():
             env["PATH"] = f"{ROOT / 'bin'}{os.pathsep}{env.get('PATH', '')}"
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -644,8 +646,10 @@ def markdown(rep: dict) -> str:
 
 
 # ---------------------------------------------------------------- one case
-def create_job(client: Client, case: dict, inputs: dict, title_suffix: str) -> str:
-    job = case["job"]
+def create_job(client: Client, case: dict, inputs: dict, title_suffix: str, preflight_gate: str = "approve") -> str:
+    job = dict(case["job"])
+    if preflight_gate == "off" and job["type"] == "video":  # pipeline: options.preflight_gate === false skips the gate
+        job["options"] = {**(job.get("options") or {}), "preflight_gate": False}
     title = (job.get("title") or case["id"]) + title_suffix
     if job["type"] == "template":
         payload = {"type": "template", "template": job["template"], "title": title, "props": job.get("props") or {},
@@ -694,7 +698,7 @@ def run_case(case: dict, server: Server, args, day: str) -> dict:
             inputs = case_inputs(case, fixtures)
         except SystemExit as e:  # missing footage or a broken fixture: report it, go on with the next case
             raise Stop("inputs", str(e)) from None
-        job_id = create_job(client, case, inputs, f" [eval {day}]")
+        job_id = create_job(client, case, inputs, f" [eval {day}]", args.preflight_gate)
         log(f"{case['id']}: job {job_id} created ({len(inputs['media'])} file(s) uploaded)")
         routes = discover_routes()
         res = drive(client, job_id, routes=routes, cap=cap, timeout_s=timeout_s, poll_s=args.poll,
@@ -711,6 +715,8 @@ def run_case(case: dict, server: Server, args, day: str) -> dict:
         "case": case["id"], "harness_version": HARNESS_VERSION, "run_at": t_start.isoformat(timespec="seconds"),
         "git": git_info(), "server": {"base_url": server.base, "started_by_harness": not server.external},
         "case_spec": {k: v for k, v in case.items() if not k.startswith("_")},
+        "flags": {"preflight_gate": args.preflight_gate, "critic": args.critic, "job_cap_usd": cap,
+                  "forecast": args.forecast, "qc_by_harness": not args.no_qc},
         "baseline_file": base_rel, "estimate_usd": estimate_usd(case, baseline),
         "run": run, "grades": grades, "verdict": graders.verdict(grades, run),
         "improvements": graders.improvements(run, baseline),
@@ -780,6 +786,11 @@ def main(argv=None):
     ap.add_argument("--poll", type=float, default=2.0, help="seconds between job polls")
     ap.add_argument("--keep-job", action="store_true", help="keep the job folder (default: delete it)")
     ap.add_argument("--job-name", help="keep the job and rename it to this id (one case only)")
+    ap.add_argument("--preflight-gate", choices=["approve", "off"], default="approve",
+                    help="footage gate (T09): approve it like any gate (default), or switch it off (SF_PREFLIGHT_GATE=off "
+                         "for the server the harness starts + job option preflight_gate: false)")
+    ap.add_argument("--critic", choices=["on", "off"], default="on",
+                    help="off: start the server with SF_CRITIC=off (no Claude review after QC); needs the harness's own server")
     ap.add_argument("--no-qc", action="store_true", help="do not run tools/qc.py when the pipeline did not")
     ap.add_argument("--rubric", action="store_true", help="add the T13 rubric grader (a stub: UNKNOWN)")
     ap.add_argument("--save-baseline", action="store_true", help="write evals/baseline/<case>.json from a passing run")
@@ -822,7 +833,14 @@ def main(argv=None):
     if args.dry_run or not plan:
         return 2 if refused else 0
 
-    server = Server(args.base_url, args.port, args.job_cap, REPORTS / day / "logs" / "server.log")
+    env = {}
+    if args.preflight_gate == "off":
+        env["SF_PREFLIGHT_GATE"] = "off"
+    if args.critic == "off":
+        if args.base_url:
+            ap.error("--critic off needs the harness's own server (it sets SF_CRITIC=off); drop --base-url")
+        env["SF_CRITIC"] = "off"
+    server = Server(args.base_url, args.port, args.job_cap, REPORTS / day / "logs" / "server.log", env)
     reports = []
     spent = 0.0
     stopping = {"flag": False}

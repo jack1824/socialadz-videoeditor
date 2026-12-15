@@ -79,6 +79,8 @@ class GateTest(unittest.TestCase):
     def test_approves_every_gate_including_unknown_stages(self):
         c = FakeClient([
             {"status": "running", "stage": "prepare"},
+            {"status": "awaiting_approval", "stage": "preflight"},   # T09 footage gate
+            {"status": "running", "stage": "analyze"},
             {"status": "awaiting_approval", "stage": "brief"},
             {"status": "running", "stage": "plan", "cost_usd": 1.0},
             {"status": "awaiting_approval", "stage": "approval", "cost_usd": 2.0},
@@ -88,9 +90,9 @@ class GateTest(unittest.TestCase):
         ])
         res = drive(c, routes=["/api/jobs/:id/approve", "/api/jobs/:id/brief/approve"])
         self.assertIsNone(res["stopped"])
-        self.assertEqual([g["gate"] for g in res["gates"]], ["brief", "approval", "some_new_gate"])
-        self.assertEqual([p for p, _ in c.posts], ["/api/jobs/J1/brief/approve", "/api/jobs/J1/approve",
-                                                   "/api/jobs/J1/approve"])
+        self.assertEqual([g["gate"] for g in res["gates"]], ["preflight", "brief", "approval", "some_new_gate"])
+        self.assertEqual([p for p, _ in c.posts], ["/api/jobs/J1/approve", "/api/jobs/J1/brief/approve",
+                                                   "/api/jobs/J1/approve", "/api/jobs/J1/approve"])
         self.assertEqual(res["job"]["status"], "done")
 
     def test_cost_cap_cancels(self):
@@ -149,6 +151,20 @@ class CaseTest(unittest.TestCase):
             harness.Server(None, 4777, 6, Path(tempfile.gettempdir()) / "x.log")
         with self.assertRaises(SystemExit):
             harness.Server("http://127.0.0.1:4777", 4796, 6, Path(tempfile.gettempdir()) / "x.log")
+
+    def test_preflight_gate_off_sets_the_job_option(self):
+        sent = {}
+
+        class C(harness.Client):
+            def post_multipart(self, path, fields, files):
+                sent.update(fields)
+                return 200, {"id": "J9"}
+
+        case = harness.load_case("studio-only")
+        jid = harness.create_job(C("http://127.0.0.1:1"), {**case, "job": {**case["job"], "options": {"aspect": "9:16"}}},
+                                 {"media": [Path(__file__)], "music": None, "reference": []}, "", "off")
+        self.assertEqual(jid, "J9")
+        self.assertIs(json.loads(sent["options"])["preflight_gate"], False)
 
     def test_fixtures_are_generated(self):
         with tempfile.TemporaryDirectory() as d:
@@ -219,6 +235,10 @@ class GraderTest(unittest.TestCase):
         self.assertEqual(imp["output_bytes"]["baseline"], 340864247)
         self.assertTrue(imp["output_bytes"]["improved"])
         self.assertAlmostEqual(imp["render_stage_cost_usd"]["baseline"], 0.6485)
+        r2 = run_record(usage={"total_cost_usd": 3.4, "by_stage": {"plan": {"cost_usd": 3.0}, "finish": {"cost_usd": 0},
+                                                                   "repair": {"cost_usd": 0.4}}})
+        self.assertEqual(graders.render_cost(r2), (0.0, 0.4))
+        self.assertEqual(graders.improvements(r2, self.base)["render_plus_repair_usd"]["now"], 0.4)
         self.assertEqual(imp["render_stage_cost_usd"]["now"], 0.0)
         self.assertTrue(imp["qc_shots"]["improved"])
 

@@ -23,7 +23,8 @@ Graders:
   skills_per_session  every Claude session loads <= case.expect.skills_per_session_max skills (8), no plugin skills
   output_bytes      final file <= the platform profile's file cap and <= case.expect.output_bytes_max
   video_bitrate     average video bitrate <= the profile's export cap for the fps (2% tolerance, as QC)
-  render_cost       Claude cost of the render stage = case.expect.render_stage_cost_usd (0 after T05)
+  render_cost       Claude cost of rendering (stages render/fix/finish) = case.expect.render_stage_cost_usd
+                    (0 after T05: finish is deterministic; a Claude repair is reported in the note)
   claude_free       cases marked claude: false ran no Claude session and cost $0
   rubric            T13 rubric critic: optional, a stub that returns "unknown"
 """
@@ -214,14 +215,23 @@ def g_output(run: dict, case: dict, baseline=None) -> list[dict]:
     return res
 
 
+RENDER_STAGES = ("render", "fix", "finish")  # T05: render/fix were Claude stages; finish is the deterministic render
+
+
+def render_cost(run: dict) -> tuple[float, float]:
+    """(Claude cost of rendering, Claude cost of repairs). After T05 rendering is free; a repair runs only when the
+    deterministic finish or QC fails."""
+    by = run.get("usage", {}).get("by_stage") or {}
+    c = sum(_num((by.get(s) or {}).get("cost_usd")) or 0.0 for s in RENDER_STAGES)
+    return round(c, 4), round(_num((by.get("repair") or {}).get("cost_usd")) or 0.0, 4)
+
+
 def g_render_cost(run: dict, case: dict, baseline=None) -> list[dict]:
     want = _num((case.get("expect") or {}).get("render_stage_cost_usd"))
-    by = run.get("usage", {}).get("by_stage") or {}
     base = _num(((_bm(baseline).get("stages") or {}).get("render") or {}).get("cost_usd"))
     if want is None:
         return []
-    c = _num((by.get("render") or {}).get("cost_usd")) or 0.0
-    repair = _num((by.get("repair") or {}).get("cost_usd")) or 0.0
+    c, repair = render_cost(run)
     rendered = run.get("job", {}).get("status") == "done"
     status = ("pass" if c <= want + 1e-9 else "fail") if rendered or c else "skip"
     return [grade("render_cost", status, round(c, 4), want, base,
@@ -288,14 +298,17 @@ def improvements(run: dict, baseline: dict | None) -> dict:
         base_skills = max(((s or {}).get("skills_loaded") or 0 for s in (bm.get("stages") or {}).values()), default=None)
     now_skills = max(((s.get("skills_count") or 0) for s in run.get("sessions") or []), default=None)
     render_base = ((bm.get("stages") or {}).get("render") or {}).get("cost_usd")
-    render_now = ((run.get("usage", {}).get("by_stage") or {}).get("render") or {}).get("cost_usd", 0.0)
+    render_now, repair_now = render_cost(run)
     return {
         "skills_loaded_per_session": row("T01", "most skills loaded by one Claude session", base_skills, now_skills),
         "denials": row("T02", "policy denials in the whole job", bm.get("total_denials"),
                        run.get("denials", {}).get("total")),
         "output_bytes": row("T04", "final.mp4 bytes", (bm.get("output") or {}).get("bytes"),
                             (run.get("output") or {}).get("bytes")),
-        "render_stage_cost_usd": row("T05", "Claude cost of the render stage", render_base, render_now),
+        "render_stage_cost_usd": row("T05", "Claude cost of rendering (baseline: render stage; now: finish)",
+                                     render_base, render_now),
+        "render_plus_repair_usd": row("T05", "rendering + repair Claude cost", render_base,
+                                      round(render_now + repair_now, 4)),
         "total_cost_usd": row("all", "Claude cost of the whole job", bm.get("total_cost_usd"),
                               run.get("usage", {}).get("total_cost_usd")),
         "qc_shots": row("T07", "QC shot count (baseline: detected by QC v1; now: from the timeline)",

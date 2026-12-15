@@ -38,7 +38,11 @@ export PATH="$PWD/bin:$PATH"
 - Gates: whenever the job's status starts with `awaiting` the harness calls the approve route for that gate. Routes
   are read from `orchestrator/*.mjs` (`app.post("/api/jobs/:id/...approve...")`): a route naming the gate
   (`.../brief/approve`, `.../approve-brief`), else one with `:gate`, else `/api/jobs/:id/approve`. Unknown gate or
-  stage names use the generic route. Auto-approval is allowed for eval runs only (user decision Q11).
+  stage names use the generic route. Auto-approval is allowed for eval runs only (user decision Q11). The video flow
+  (T05/T06/T09) waits at the footage gate (`awaiting_approval`, stage `preflight`) when preflight has warnings (gym-01
+  does) and at the plan/rough-cut gate (stage `approval`); both are approved. `--preflight-gate off` skips the
+  footage gate instead (`SF_PREFLIGHT_GATE=off` for the harness's server + job option `preflight_gate: false`, which
+  also works with `--base-url`). `--critic off` starts the server with `SF_CRITIC=off` (no Claude review after QC).
 - Stops (reported, never silent): `cost_cap` (the job's `cost_usd` passed the cap, default $6 = Q2; the job is
   cancelled), `cost_forecast` (before approving a gate: spend + the expected cost of the stages still to come from
   `case.forecast_usd` > cap; the job is left waiting; `--no-forecast` turns this off), `timeout` (`case.timeout_s`,
@@ -66,7 +70,8 @@ status, qc_passed + one `qc.<check>` per QC v2 hard check, qc.shots_vs_plan, len
 platform, captions, cost (<= `expect.max_cost_usd`, default the $6 cap; per stage vs baseline: warn), duration (warn
 when 1.5x slower than the baseline; fail past `expect.max_wall_seconds`), denials (<= `expect.denials_max`),
 skills_per_session (<= 8) + plugin_skills (0), output_bytes (<= the profile's file cap and `expect.output_bytes_max`),
-video_bitrate (<= the profile's cap), render_cost (= `expect.render_stage_cost_usd`, 0 after T05), claude_free
+video_bitrate (<= the profile's cap), render_cost (Claude cost of the stages render/fix/finish =
+`expect.render_stage_cost_usd`, 0 after T05; a `repair` run is shown in the note and in `render_plus_repair_usd`), claude_free
 (`claude: false` cases), rubric (`--rubric`: the T13 critic is not built; always UNKNOWN, never a pass).
 
 ## Cases
