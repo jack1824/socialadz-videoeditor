@@ -9,6 +9,8 @@ budget for this lane: $3.00 (one critic run for T13, one brief run for T11; stag
 |---|---|---|---|
 | T13 | init-only: `doctor.mjs --sessions review plan repair` + a tool-list probe of the review session | 4 | $0.00 |
 | T13 | the one live critic run on a gym copy (`zz-test-director-critic`), cap $1 | 1 | $0.7851 |
+| T11 | init-only: `doctor.mjs --sessions brief review` | 2 | $0.00 |
+| T11 | the one live brief run on a fresh gym copy (`zz-test-director-brief`), cap $1 | 1 | $0.5668 |
 
 ---
 
@@ -100,3 +102,91 @@ budget for this lane: $3.00 (one critic run for T13, one brief run for T11; stag
   `POST /api/jobs/<id>/notes/<nid> {status}`.
 - `evals/` (T24 / evals lane): calibration set (5 user-scored renders on the same rubric) and per-dimension agreement;
   the harness can read `qc/review.json` `dimensions` and `qc/notes.json`.
+
+---
+
+## T11: Creative brief stage and an early approval gate
+
+**What changed**
+- `.claude/agents/creative-director.md` (new): Opus 5.5, effort high, tools Read/Glob/Grep (no Bash, no writing),
+  skills creative-brief + platform-profiles. Reads job.json, preflight.json, the footage index and every contact sheet,
+  transcripts, the style profile, the platform profile and `brand/brand.json`; coverage first (never invents footage),
+  exactly 3 hooks from real footage, one message, one CTA, an honest length (Q14), a shot list for the gaps.
+- `.claude/skills/creative-brief/SKILL.md` (new): fields, coverage method, the honest-length rule, hook patterns
+  (labelled as practitioner patterns), CTA, the three official inspiration libraries as links (never fetched).
+- `orchestrator/schemas/creative_brief.json` (new): audit 5.1 fields + `summary` and `length {requested_seconds,
+  recommended_seconds, reason}`; `hooks` exactly 3 (`h1`-`h3`), one `cta`, beats with `gap`/`gap_note`, coverage, shot
+  list (<= 12), risks.
+- `orchestrator/stages.mjs`: `brief` = creative-director top-level, effort high, $1 cap, output `creative_brief`, no
+  Bash/Write/Edit/Agent. `doctor.mjs` checks the new agent's model pin too.
+- `orchestrator/pipeline.mjs`: video `pre` = `prepare, preflight, analyze, brief, plan, ...`.
+  - `brief` writes `plan/creative_brief.json` (`approved: false`) + `plan/shot_list.md` from the structured result,
+    then **gate 1** (`stage: brief`, `awaiting_approval`, approval event `gate: "brief"`).
+  - With the brief on, the footage gate does not stop the job (gate 1 shows the warnings and offers Add footage); with
+    `options.brief: false` or `SF_BRIEF=off` the flow is the T09 one (footage gate, no brief).
+  - `approve(id, {brief: {chosen_hook, hooks: {h1..h3}, cta_line, recommended_seconds}})` saves the user's pick and text
+    edits (`applyBriefChoices`, cleaned and bounded), `approved: true`, then plans; `{skip_brief: true}` marks it
+    `skipped` and plans from the text; footage added at the gate (input signature changed) -> preflight + brief again.
+  - `revise()` at gate 1 = rewrite the brief with the note (another brief run).
+  - plan prompt carries the approved brief (`briefBlock`: message, chosen hook, "Plan 21.5 s, not 30 s" with the
+    reason, beats with footage or GAP, CTA, text, music, the shot list rule); `validate_plan.py` gets
+    `--target-seconds <recommended>` so the plan check measures against the honest length.
+- `orchestrator/prompts.mjs`: `brief` prompt; `briefBlock`. `orchestrator/server.mjs`: `POST /approve` passes the gate-1
+  body. `orchestrator/config.mjs`: `BRIEF_ENABLED` (`SF_BRIEF`). `orchestrator/jobs.mjs`: artifacts `creative_brief`,
+  `shot_list`.
+- `.claude/agents/edit-planner.md`: follows the approved brief (hook, beats, CTA, recommended length) and explains
+  departures in plan_summary.md; a skipped brief is ignored.
+- UI: strip frame "Brief (creative-director)"; gate-1 panel "Creative brief: pick how it opens": summary, length (asked
+  vs recommended + reason), 3 hook cards to pick from, outline table (footage or **Gap**), CTA, "What your footage
+  doesn't show", "Film these" table, risks, links to TikTok Creative Center / Meta Ad Library / Google Ads Transparency
+  Center, buttons Approve brief and plan / Edit text (unlocks hook lines, CTA, length) / Add footage / Skip brief,
+  checkbox "Skip the brief for new edits" (localStorage), and "Rewrite the brief" from a note. After the gate a
+  collapsible "Shots to film (from the brief)". New edit: switch "Creative brief first" (default on; sends
+  `options.brief: false` when off), plus the Q7 terms note under the reference link.
+- Tests (`director.test.mjs` +3): schema (3 hooks, one CTA, choices applied, read-only high-effort session); gate 1 end
+  to end with stand-ins (brief after preflight, no footage gate, files written, approve with h2 + edited line + 21 s ->
+  plan prompt "Hook (h2)", "Plan 21 s, not 30 s", validate with `--target-seconds 21`); Skip, rewrite-from-note, and
+  `brief: false` -> footage gate. `flow.test.mjs`: T09 fixtures set `brief: false`.
+
+**Acceptance tests**
+- "On gym-01 the brief lists the chalk, plates and deadlift beats as gaps and proposes a shot list": PASS. Fresh gym job
+  (`zz-test-director-brief`: the eval case's inputs + job.json) through `startJob()`: prepare, preflight, analyze
+  (skipped, no reference), brief, gate 1 after 104 s. One brief session: claude-opus-5-5, effort high, 13 turns, 90 s,
+  **$0.5668** (cap $1), 0 denials (it read the index, preflight.json, all 4 contact sheets, data/platforms.json and
+  looked for brand/brand.json). The brief:
+  - Hooks (all visual, the brief forbids text): h1 plate rack -> camera drop onto the barbell (e.mp4 @ 0.0-0.8,
+    7.3-8.0); h2 start on the payoff, the shirtless photo with a punch-in; **h3 (chosen)** the bicep flex in the mirror
+    under the spotlights (b.mp4 @ 2.0-3.0), punched in on a bass hit.
+  - Length: asked 30 s, **recommended 21.5 s** ("21.47 s of video ... 30 s would repeat most shots 2-3 times").
+  - Beats: hook 1.5 s, setting 4.5 s, build 7 s, slow-motion turn 6 s, end hold 2.5 s (each with footage refs; stand-ins
+    noted).
+  - CTA: "Follow for the full session." at 19 s, in the post caption (no on-screen text, per the brief).
+  - Gaps: chalk on palms, plates loaded onto a barbell, sweat under the spotlights, deadlift / barbell row / dips,
+    low-angle tracking and real whip-pans, final heavy rep with sweat, racking the weight, 8.5 s to reach 30 s, grain off.
+  - Shot list (8): chalk close-up, plate onto sleeve + collar, low-angle deadlift, barbell row with a whip-pan, dips
+    from below, low-angle walk-up, final rep in slow motion, racking then stillness; each with how to film (vertical,
+    60 fps / slow-mo, light) and "send as files, not over WhatsApp".
+  - Risks: soft 2.26x footage, very dark shadows, grain conflict, identifiable people (consent), posters in mirrors.
+- "creative_brief.json validates against its schema and contains exactly 3 hook options and one CTA": PASS (validated by
+  Claude Code's outputFormat and again by `schema.mjs`; 3 hooks, one `cta`).
+- "Approving the brief starts planning; 'Skip' goes straight to planning as today": PASS with stand-ins
+  (`director.test.mjs` 8, 9); not run live (a plan stage is ~$2.50; the lead's gym re-edit runs it).
+- Gate 1 on the job page: test server on port 4797; screenshot
+  /private/tmp/claude-501/s/336442741185/scratchpad/orchflow/director-brief-gate.png (scratch, not committed).
+- `node --test orchestrator/director.test.mjs`: 9/9; `scripts/check.sh`: pass.
+
+**Deviations**
+- The director returns the brief as structured output and the orchestrator writes the files (the spec's agent had
+  Write); `shot_list.md` is generated from the JSON so the two never disagree.
+- One gate before planning: with the brief on, the footage gate (T09) does not stop the job; its warnings are on the
+  gate-1 screen (collapsible "Footage check" opened there) and "Add footage" re-runs preflight + brief.
+- "Skip brief next time" is a browser preference (localStorage) that sets `options.brief: false` on new edits; there is
+  no server-side default other than `SF_BRIEF`.
+- Gym hooks have no text lines because the user's brief says "no text overlays"; the CTA therefore lives in the post
+  caption. That is the director following the brief, not a schema gap.
+
+**Follow-ups (files I don't own)**
+- `evals/` (T24 harness): approve at `stage == "brief"` too (`POST /approve {}` keeps the director's pick; or create
+  jobs with `options.brief: false` to keep the pre-T11 flow); record the brief's `length.recommended_seconds` and gaps.
+- `tools/validate_plan.py` (render lanes, optional): read `plan/creative_brief.json` (`approved` and not `skipped`)
+  `length.recommended_seconds` as the target when `--target-seconds` is not given, for interactive runs.

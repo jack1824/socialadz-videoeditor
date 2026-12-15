@@ -53,7 +53,7 @@ export async function checkStageSessions(stages, { maxSkills = 8 } = {}) {
     if (i.plugin_skills?.length) problems.push(`plugin skills: ${i.plugin_skills.join(", ")}`);
     if (i.mcp_servers?.length) problems.push(`MCP servers: ${i.mcp_servers.join(", ")}`);
     if (r.result?.num_turns) problems.push(`${r.result.num_turns} model turn(s) ran`);
-    const project = Object.entries(i.agent_models || {}).filter(([n]) => /^(style-analyst|edit-planner|motion-designer|sound-designer|video-editor|qc-reviewer|photo-editor)$/.test(n));
+    const project = Object.entries(i.agent_models || {}).filter(([n]) => /^(style-analyst|creative-director|edit-planner|motion-designer|sound-designer|video-editor|qc-reviewer|photo-editor)$/.test(n));
     const notPinned = project.filter(([, m]) => m !== i.model).map(([n, m]) => `${n}=${m}`);
     if (notPinned.length) problems.push(`agents not on ${i.model}: ${notPinned.join(", ")}`);
     const { stageAgent } = await import("./stages.mjs");

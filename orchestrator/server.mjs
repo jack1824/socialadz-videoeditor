@@ -143,7 +143,9 @@ app.post("/api/jobs/:id/approve", (req, res) => {
   const j = getJobOr404(req, res);
   if (!j) return;
   if (j.status !== "awaiting_approval") return res.status(409).json({ error: `job is ${j.status}` });
-  approve(j.id);
+  // at gate 1 the body carries the user's brief choices: {brief: {chosen_hook, hooks: {h1..h3}, cta_line, recommended_seconds}, skip_brief}
+  const b = req.body && typeof req.body === "object" ? req.body : {};
+  approve(j.id, { brief: b.brief && typeof b.brief === "object" ? b.brief : undefined, skip_brief: b.skip_brief === true });
   res.json({ ok: true });
 });
 

@@ -31,8 +31,8 @@ const READ_ONLY = ["Bash", "Write", "Edit", "NotebookEdit"]; // judges and direc
 
 export const STAGES = {
   analyze: { agents: ["style-analyst"], skills: ["analyze-reference"], effort: "medium", budget: "analyze" },
-  // T11 (creative brief) is not wired yet; the row exists so its budget and effort live in one place.
-  brief: { agents: [], skills: [], effort: "high", budget: "brief" },
+  // T11: the creative-director writes the creative brief (structured output -> plan/creative_brief.json) before planning.
+  brief: { agents: ["creative-director"], skills: ["creative-brief", "platform-profiles"], effort: "high", budget: "brief", topLevel: true, output: "creative_brief", disallow: READ_ONLY },
   // Plan, motion and sound run their specialist as the session itself (T06). The planner ends with tools/validate_plan.py;
   // the orchestrator renders the rough cut, stills and animatic after it (render_edl.py is refused in these stages).
   // motion / sound run only when the planner asks for them in plan/passes.json.

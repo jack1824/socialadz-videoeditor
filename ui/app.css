@@ -513,11 +513,21 @@ dialog.tpl-dlg[open] { display: flex; flex-direction: column; }
 
 /* T13: critic rubric and time-coded notes on the job page; T09 footage check list */
 .review .verdict.UNKNOWN { color: var(--muted); }
-.review table.rubric { border-collapse: collapse; font-size: .85rem; margin: 8px 0 12px; width: 100%; }
-.review table.rubric th, .review table.rubric td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+table.rubric { border-collapse: collapse; font-size: .85rem; margin: 8px 0 12px; width: 100%; }
+table.rubric th, table.rubric td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+table.rubric th { color: var(--muted); font-weight: 600; }
 .review table.rubric td:first-child { white-space: nowrap; }
 ul.notes { list-style: none; padding: 0; margin: 6px 0 10px; display: grid; gap: 6px; }
 ul.notes li { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--panel2); font-size: .9rem; }
 ul.notes li .btn { margin-left: 8px; padding: 2px 10px; font-size: .8rem; }
 form.note-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: .88rem; }
 ul.preflight li strong { color: var(--warn); }
+
+/* T11: gate 1 (creative brief) */
+.brief-gate h3 { margin: 14px 0 6px; font-size: .95rem; }
+.brief-gate .hooks { display: grid; gap: 8px; }
+.brief-gate .hook-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--panel2); cursor: pointer; }
+.brief-gate .hook-opt:has(input:checked) { border-color: var(--warn); }
+.brief-gate .hook-opt small { color: var(--muted); }
+.brief-gate input.bg-line { width: 100%; min-width: 14em; font-weight: 600; }
+.brief-gate input[readonly] { background: transparent; border-color: transparent; color: inherit; }

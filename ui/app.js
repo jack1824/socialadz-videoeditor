@@ -15,6 +15,7 @@ const STAGES = {
     ["prepare", "Measure", "reference + your clips"],
     ["preflight", "Footage check", "local, no Claude"],
     ["analyze", "Read style", "style-analyst"],
+    ["brief", "Brief", "creative-director"],
     ["plan", "Plan cuts", "edit-planner"],
     ["rough_cut", "Rough cut", "local + passes"],
     ["approval", "Your OK", "approve or change"],
@@ -294,6 +295,11 @@ function postForm(url, fd, onProgress) {
   });
 }
 
+// T11: whether new edits start with the creative brief (gate 1). Default on (Q6); "Skip brief next time" turns it off.
+const SKIP_BRIEF = "sf-skip-brief";
+const skipBriefPref = () => { try { return localStorage.getItem(SKIP_BRIEF) === "1"; } catch { return false; } };
+const setSkipBriefPref = (on) => { try { on ? localStorage.setItem(SKIP_BRIEF, "1") : localStorage.removeItem(SKIP_BRIEF); } catch {} };
+
 let newPage = null; // file bins of the open New edit page (object URLs are released when it is left)
 
 const ASPECT_TEXT = { "9:16": "9:16 vertical", "4:5": "4:5 feed", "1:1": "1:1 square", "16:9": "16:9 landscape", match: "Match reference" };
@@ -315,6 +321,11 @@ async function showNew(opts = {}) {
   main.append($("#tpl-new").content.cloneNode(true));
   const form = $("#newForm");
   const F = form.elements;
+  // "Skip brief next time" (gate 1) is remembered here; the switch on this page sets it too
+  if (F.creative_brief) {
+    F.creative_brief.checked = !skipBriefPref();
+    F.creative_brief.addEventListener("change", () => setSkipBriefPref(!F.creative_brief.checked));
+  }
   const page = main.querySelector(".page.new");
   const studioFirst = opts.start === "studio";
   if (["reel", "saved", "none"].includes(opts.ref)) form.querySelector(`input[name="ref"][value="${opts.ref}"]`).checked = true;
@@ -525,6 +536,7 @@ async function showNew(opts = {}) {
     if (r === "none") options.no_reference = true;
     if (t === "video") {
       options.captions = F.captions.checked;
+      if (F.creative_brief && !F.creative_brief.checked) options.brief = false; // T11: plan straight from the text
       options.analyze_reference_speech = F.analyze_reference_speech.checked;
       if (seconds()) options.target_seconds = seconds();
     }
@@ -844,7 +856,7 @@ function strip(job) {
   const flow = flowOf(job);
   const stages = STAGES[flow];
   const order = stages.map((s) => s[0]);
-  const gate = job.status === "awaiting_approval" ? (job.stage === "preflight" ? "preflight" : "approval") : null; // the gate the job waits at
+  const gate = job.status === "awaiting_approval" ? (["preflight", "brief"].includes(job.stage) ? job.stage : "approval") : null; // the gate the job waits at
   const cur = job.status === "done" ? "done" : gate || stripStage(job) || "prepare";
   let idx = order.indexOf(cur);
   if (["template", "studio"].includes(flow) && idx < 0) idx = order.indexOf("approval"); // studio actions (re-render, final render)
@@ -881,6 +893,50 @@ function notesBlock(job, notes) {
     ${accepted ? `<div class="approve-row"><button class="btn primary" id="replanNotesBtn"${busy ? " disabled" : ""}>Re-plan with ${accepted} accepted note${accepted > 1 ? "s" : ""}</button></div>` : ""}`;
 }
 
+// Gate 1 (T11): the creative brief - pick one of three hooks, check the outline, CTA, coverage gaps and the shots to
+// film, then approve (with text edits), add footage, rewrite it from a note, or skip it.
+const INSPIRATION = [["TikTok Creative Center", "https://ads.tiktok.com/business/creativecenter"], ["Meta Ad Library", "https://www.facebook.com/ads/library/"],
+  ["Google Ads Transparency Center", "https://adstransparency.google.com/"]];
+function briefGate(job, b) {
+  const L = b.length || {};
+  const row = (cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+  return `
+    <section class="panel approval brief-gate" aria-labelledby="bgH">
+      <h2 id="bgH">Creative brief: pick how it opens</h2>
+      <p class="hint">Written from your brief and the clips the creative director looked at. Nothing is planned yet.</p>
+      <div class="md">${md(b.summary || "")}</div>
+      <h3>Length</h3>
+      <p>${L.requested_seconds ? `You asked for ${esc(L.requested_seconds)} s. ` : ""}Recommended:
+        <input id="bgLen" type="number" min="1" max="600" step="0.5" value="${esc(L.recommended_seconds ?? "")}" aria-label="Length in seconds" style="width:5em" readonly /> s</p>
+      ${L.reason ? `<p class="hint">${esc(L.reason)}</p>` : ""}
+      <h3>Hook: the first 1-2 seconds</h3>
+      <div class="hooks" role="radiogroup" aria-label="Hook">${(b.hooks || []).map((h) => `
+        <label class="hook-opt"><input type="radio" name="bgHook" value="${esc(h.id)}"${h.id === b.chosen_hook ? " checked" : ""} />
+          <span><input class="bg-line" data-hook="${esc(h.id)}" value="${esc(h.line)}" placeholder="(no text: a visual hook)" aria-label="Hook ${esc(h.id)} line" readonly />
+          <br />${esc(h.visual)} <small>- ${esc(h.why)}${h.footage_refs?.length ? ` [${esc(h.footage_refs.join("; "))}]` : ""}</small></span></label>`).join("")}</div>
+      <h3>Outline</h3>
+      <table class="rubric"><thead><tr><th>#</th><th>Seconds</th><th>Beat</th><th>Footage</th></tr></thead><tbody>
+        ${(b.beats || []).map((x, i) => row([i + 1, esc(x.seconds), esc(x.purpose), x.gap ? `<strong>Gap:</strong> ${esc(x.gap_note)}` : esc((x.footage_refs || []).join("; "))])).join("")}</tbody></table>
+      <h3>Call to action</h3>
+      <p><input id="bgCta" value="${esc(b.cta?.line || "")}" aria-label="Call to action" style="min-width:18em" readonly /> <small>at ${esc(b.cta?.at_seconds)} s</small></p>
+      ${b.cta?.how ? `<p class="hint">${esc(b.cta.how)}</p>` : ""}
+      ${b.coverage?.gaps?.length ? `<h3>What your footage doesn't show</h3><ul class="preflight">${b.coverage.gaps.map((g) => `<li><strong>${esc(g.beat)}:</strong> ${esc(g.missing)}</li>`).join("")}</ul>` : `<p class="hint">Your footage covers every beat.</p>`}
+      ${b.shot_list?.length ? `<h3>Film these</h3><table class="rubric"><thead><tr><th>Shot</th><th>Fills</th><th>How to film</th></tr></thead><tbody>${b.shot_list.map((x) => row([`${esc(x.shot)}${x.seconds ? ` <small>(${esc(x.seconds)} s)</small>` : ""}`, esc(x.why), esc(x.how_to_film)])).join("")}</tbody></table>` : ""}
+      ${b.risks?.length ? `<details><summary>Risks</summary><ul>${b.risks.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : ""}
+      <p class="hint">Formats in your niche, to look at (not copy): ${INSPIRATION.map(([n, u]) => `<a href="${u}" target="_blank" rel="noreferrer">${n}</a>`).join(" · ")}</p>
+      <div class="approve-row">
+        <button class="btn final" id="briefApproveBtn">Approve brief and plan</button>
+        <button class="btn" id="briefEditBtn" type="button">Edit text</button>
+        <button class="btn" id="addFootageBtn" type="button">Add footage</button>
+        <input type="file" id="addFootageInput" multiple accept="video/*,image/*" hidden />
+        <button class="btn" id="briefSkipBtn">Skip brief</button>
+      </div>
+      <label class="check"><input type="checkbox" id="skipBriefNext"${skipBriefPref() ? " checked" : ""} /> <span>Skip the brief for new edits</span></label>
+      <p class="hint" id="addFootageMsg" aria-live="polite"></p>
+      <div class="approve-row"><textarea id="fbText" rows="2" aria-label="What to change in the brief" placeholder="Or say what to change, e.g. make it 20 s and open on the flex"></textarea><button class="btn" id="reviseBtn">Rewrite the brief</button></div>
+    </section>`;
+}
+
 // Footage preflight (T09, tools/preflight.py): warnings ("warn") first, then notes ("info").
 const pfWarn = (job) => (job.preflight?.warnings || []).filter((w) => w.severity === "warn");
 function preflightList(job) {
@@ -904,7 +960,7 @@ function preflightPanel(job) {
     </section>`;
   const n = pfWarn(job).length, notes = (job.preflight.warnings || []).length - n;
   return `
-    <section class="panel"><details${n && ["running", "queued"].includes(job.status) && ["preflight", "analyze", "plan"].includes(job.stage) ? " open" : ""}>
+    <section class="panel"><details${n && (["running", "queued"].includes(job.status) && ["preflight", "analyze", "brief", "plan"].includes(job.stage) || (job.status === "awaiting_approval" && job.stage === "brief")) ? " open" : ""}>
       <summary>Footage check: ${n ? `${n} warning${n > 1 ? "s" : ""}` : "no problems"}${notes ? `, ${notes} note${notes > 1 ? "s" : ""}` : ""}</summary>
       ${preflightList(job)}</details></section>`;
 }
@@ -918,8 +974,12 @@ async function renderJob(job) {
   const isTpl = job.type === "template";
   const starter = isStarter(job);
   const local = isTpl || starter; // no Claude anywhere in these flows
-  const [planMd, styleMd, reviewTxt, notes] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review"),
-    job.type === "video" && !isStarter(job) ? api(`/api/jobs/${job.id}/notes`).then((r) => r.notes || []).catch(() => []) : Promise.resolve([])]);
+  const [planMd, styleMd, reviewTxt, notes, briefTxt, shotMd] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review"),
+    job.type === "video" && !isStarter(job) ? api(`/api/jobs/${job.id}/notes`).then((r) => r.notes || []).catch(() => []) : Promise.resolve([]),
+    fetchText(job, "creative_brief"), fetchText(job, "shot_list")]);
+  let cbrief = null;
+  try { cbrief = briefTxt ? JSON.parse(briefTxt) : null; } catch {}
+  const atBrief = job.status === "awaiting_approval" && job.stage === "brief";
   if (location.hash.match(/^#\/job\/([\w-]+)/)?.[1] !== job.id) return; // navigated away (e.g. into the studio) meanwhile
   let review = null;
   try { review = reviewTxt ? JSON.parse(reviewTxt) : null; } catch {}
@@ -1009,7 +1069,7 @@ async function renderJob(job) {
       </header>
       ${strip(job)}
       <div class="grid">
-        <div class="col">${runPanel}${job.stage === "preflight" && job.status === "awaiting_approval" ? "" : approval}${preflightPanel(job)}${output}${qc}${style}${plan}${footage}</div>
+        <div class="col">${runPanel}${atBrief && cbrief ? briefGate(job, cbrief) : ""}${["preflight", "brief"].includes(job.stage) && job.status === "awaiting_approval" ? "" : approval}${preflightPanel(job)}${output}${qc}${!atBrief && shotMd && cbrief?.shot_list?.length ? `<section class="panel"><details><summary>Shots to film (from the brief)</summary><div class="md">${md(shotMd)}</div></details></section>` : ""}${style}${plan}${footage}</div>
         <aside class="panel log" aria-label="Live log"><h2>${local ? "Log" : "What Claude is doing"}</h2><div class="log-body" id="logBody" aria-live="polite">${logScroll}</div></aside>
       </div>
     </section>`;
@@ -1042,6 +1102,19 @@ function bindJobActions(job) {
       renderJob(await api(`/api/jobs/${job.id}`));
     } catch (err) { alert(err.message); }
   });
+  // gate 1 (T11)
+  guard($("#briefApproveBtn"), () => {
+    const hooks = {};
+    document.querySelectorAll(".bg-line").forEach((i) => { hooks[i.dataset.hook] = i.value; });
+    return post("approve", { brief: { chosen_hook: document.querySelector('input[name="bgHook"]:checked')?.value, hooks,
+      cta_line: $("#bgCta")?.value, recommended_seconds: Number($("#bgLen")?.value) || undefined } });
+  });
+  guard($("#briefSkipBtn"), () => post("approve", { skip_brief: true }));
+  $("#briefEditBtn")?.addEventListener("click", () => {
+    document.querySelectorAll(".bg-line, #bgCta, #bgLen").forEach((i) => i.removeAttribute("readonly"));
+    document.querySelector(".bg-line")?.focus();
+  });
+  $("#skipBriefNext")?.addEventListener("change", (e) => setSkipBriefPref(e.target.checked));
   guard($("#replanNotesBtn"), () => post("revise", { feedback: "Apply the accepted time-coded notes (qc/notes.json)." }));
   // preflight gate: "Add more footage" uploads into the job's input/ (studio library endpoint); "Continue" then
   // indexes and checks the footage again before any Claude stage
@@ -1061,6 +1134,8 @@ function bindJobActions(job) {
         msg.textContent = `Added ${r.added?.length || files.length} file${files.length > 1 ? "s" : ""}. Press Continue to check your footage again.`;
         const ab = $("#approveBtn");
         if (ab) ab.textContent = "Check again and continue";
+        const bb = $("#briefApproveBtn");
+        if (bb) bb.textContent = "Check the new footage and rewrite the brief";
       } catch (e) { msg.textContent = `Upload failed: ${e.message}`; }
       addBtn.disabled = false;
       addIn.value = "";

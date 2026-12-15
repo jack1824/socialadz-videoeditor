@@ -208,3 +208,146 @@ test("after QC the critic gets separate frames; its structured review is qc/revi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------- T11: creative brief + gate 1 ----------
+const { startJob, applyBriefChoices, shotListMd, briefEnabled, preflightGate } = pipeline;
+const BRIEF = (over = {}) => ({
+  summary: "A 22 s mood cut; open on the flex.",
+  goal: "Show the gym's atmosphere", audience: "local lifters", single_message: "Train in the dark iron room", platform: "reels",
+  length: { requested_seconds: 30, recommended_seconds: 22, reason: "21.5 s of clips; 30 s would reuse most shots 2-3 times" },
+  hooks: [
+    { id: "h1", line: "", visual: "flex close-up", why: "a body in the first frame", footage_refs: ["b.mp4 @ 0.0-1.25"] },
+    { id: "h2", line: "5 AM. Nobody here.", visual: "dark rack", why: "mood", footage_refs: ["e.mp4 @ 0.2-1.7"] },
+    { id: "h3", line: "", visual: "barbell drop", why: "sound hit", footage_refs: ["e.mp4 @ 7.0-7.9"] },
+  ],
+  chosen_hook: "h1",
+  beats: [
+    { id: "b1", purpose: "hook", seconds: 2, footage_refs: ["b.mp4 @ 0.0-1.25"], gap: false, gap_note: "" },
+    { id: "b2", purpose: "chalk on palms", seconds: 2, footage_refs: [], gap: true, gap_note: "no chalk shot" },
+  ],
+  on_screen_text: [], vo_script: "",
+  cta: { line: "Follow for the 5 AM crew", at_seconds: 20, how: "on-screen text, last 2 s" },
+  music_need: "your own licensed track; none uploaded",
+  coverage: { covered: ["dark gym", "flex"], gaps: [{ beat: "b2", missing: "chalk on palms" }, { beat: "b3", missing: "deadlift" }] },
+  shot_list: [{ shot: "chalk on palms, close", why: "b2", how_to_film: "phone vertical, side light, 3 s", seconds: 3 }],
+  risks: [],
+  ...over,
+});
+
+test("creative brief schema: exactly 3 hooks, one CTA, honest length; shot list markdown; user choices applied", () => {
+  const s = loadSchema("creative_brief");
+  assert.deepEqual(validate(s, BRIEF()), []);
+  assert.match(validate(s, BRIEF({ hooks: BRIEF().hooks.slice(0, 2) })).join(), /hooks: fewer than 3 items/);
+  const noCta = BRIEF();
+  delete noCta.cta;
+  assert.match(validate(s, noCta).join(), /missing "cta"/);
+  assert.match(validate(s, BRIEF({ chosen_hook: "h4" })).join(), /chosen_hook: must be one of/);
+  const md = shotListMd(BRIEF());
+  assert.match(md, /Recommended length now: 22 s \(asked: 30 s\)/);
+  assert.match(md, /\| 1 \| chalk on palms, close \| 3 s \| b2 \|/);
+  const b = applyBriefChoices(BRIEF(), { chosen_hook: "h2", hooks: { h2: "  5 AM.   Still nobody. " }, cta_line: "Join us", recommended_seconds: 20, extra: 1 });
+  assert.equal(b.chosen_hook, "h2");
+  assert.equal(b.hooks[1].line, "5 AM. Still nobody.");
+  assert.equal(b.cta.line, "Join us");
+  assert.equal(b.length.recommended_seconds, 20);
+  assert.equal(applyBriefChoices(BRIEF(), { chosen_hook: "zz", recommended_seconds: 9999 }).chosen_hook, "h1");
+  assert.equal(stageAgent("brief"), "creative-director");
+  const q = stageQueryOptions({ jobDir: path.join(JOBS_DIR, "zz-test-dir-opts"), stage: "brief" });
+  assert.equal(q.effort, "high");
+  for (const t of ["Bash", "Write", "Edit", "Agent"]) assert.ok(q.disallowedTools.includes(t), t);
+});
+
+function freshJob(id, options = {}) {
+  const dir = path.join(JOBS_DIR, id);
+  fs.rmSync(dir, { recursive: true, force: true });
+  for (const s of ["input", "reference", "analysis", "plan", "work", "output", "qc", "logs"]) fs.mkdirSync(path.join(dir, s), { recursive: true });
+  const r = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=4", "-f", "lavfi", "-i", "sine=f=440:d=4",
+    "-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", path.join(dir, "input", "a.mp4")]);
+  assert.equal(r.status, 0, String(r.stderr));
+  writeJob({ id, type: "video", title: id, brief: "a 30-second gym reel", options: { aspect: "9:16", no_reference: true, ...options },
+    status: "created", createdAt: new Date().toISOString(), history: [], feedback: [], cost_usd: 0 });
+  return dir;
+}
+const standIn = (dir, calls) => async ({ stage, prompt }) => {
+  calls.push({ stage, prompt });
+  if (stage === "brief") return { text: "brief", cost: 0, usage: null, structured: BRIEF() };
+  if (stage === "plan") {
+    fs.writeFileSync(path.join(dir, "plan", "edit_plan.json"), JSON.stringify({ output: { width: 180, height: 320, fps: 30, preset: "ultrafast" },
+      clips: [{ src: "input/a.mp4", in: 0, out: 3.5, note: "hook" }], captions: { enabled: false } }));
+  }
+  return { text: `${stage} ok`, cost: 0, usage: null, structured: { summary: `${stage} ok`, files_written: [], assumptions: [], warnings: [] } };
+};
+
+test("gate 1: the brief runs after preflight (no separate footage gate), the job waits; approving with a hook pick plans the brief's honest length", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
+  const id = "zz-test-dir-brief";
+  const dir = freshJob(id);
+  const calls = [];
+  setClaudeRunner(standIn(dir, calls));
+  try {
+    startJob(id);
+    let j = await waitFor(id, ["awaiting_approval", "failed"]);
+    assert.equal(j.stage, "brief", j.error);
+    assert.ok(briefEnabled(j) && !preflightGate(j), "the footage warnings wait on gate 1 instead");
+    assert.deepEqual(calls.map((c) => c.stage), ["brief"]);
+    assert.match(calls[0].prompt, /Footage check before planning/);
+    assert.match(calls[0].prompt, /Exactly 3 hooks/);
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, "plan", "creative_brief.json"), "utf8"));
+    assert.equal(saved.approved, false);
+    assert.ok(fs.readFileSync(path.join(dir, "plan", "shot_list.md"), "utf8").includes("chalk on palms"));
+
+    approve(id, { brief: { chosen_hook: "h2", hooks: { h2: "5 AM. Still nobody." }, recommended_seconds: 21 } });
+    await new Promise((r) => setTimeout(r, 300));
+    j = await waitFor(id, ["awaiting_approval", "failed"]);
+    assert.equal(j.stage, "approval", j.error);
+    const plan = calls.find((c) => c.stage === "plan").prompt;
+    assert.match(plan, /APPROVED CREATIVE BRIEF/);
+    assert.match(plan, /Hook \(h2\): "5 AM\. Still nobody\." - dark rack/);
+    assert.match(plan, /Length: 21 s \(the user asked for 30 s; 21\.5 s of clips[^)]*\)\. Plan 21 s, not 30 s/);
+    const ev = fs.readFileSync(path.join(dir, "logs", "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.ok(ev.some((e) => e.type === "tool" && e.name === "validate_plan.py" && /--target-seconds 21/.test(e.detail)), "validated against the brief's length");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "plan", "creative_brief.json"), "utf8")).approved, true);
+  } finally {
+    setClaudeRunner(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gate 1: Skip plans from the text; a note rewrites the brief; brief: false keeps the old flow with the footage gate", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
+  const id = "zz-test-dir-brief2";
+  const dir = freshJob(id);
+  const calls = [];
+  setClaudeRunner(standIn(dir, calls));
+  try {
+    startJob(id);
+    let j = await waitFor(id, ["awaiting_approval", "failed"]);
+    assert.equal(j.stage, "brief");
+    revise(id, "make it 15 s");
+    await new Promise((r) => setTimeout(r, 300));
+    j = await waitFor(id, ["awaiting_approval", "failed"]);
+    assert.equal(j.stage, "brief");
+    assert.deepEqual(calls.map((c) => c.stage), ["brief", "brief"]);
+    assert.match(calls[1].prompt, /USER FEEDBACK TO APPLY[\s\S]*make it 15 s/);
+    approve(id, { skip_brief: true });
+    await new Promise((r) => setTimeout(r, 300));
+    j = await waitFor(id, ["awaiting_approval", "failed"]);
+    assert.equal(j.stage, "approval", j.error);
+    assert.ok(!/APPROVED CREATIVE BRIEF/.test(calls.find((c) => c.stage === "plan").prompt));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "plan", "creative_brief.json"), "utf8")).skipped, true);
+  } finally {
+    setClaudeRunner(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const id2 = "zz-test-dir-nobrief";
+  const dir2 = freshJob(id2, { brief: false });
+  const calls2 = [];
+  setClaudeRunner(standIn(dir2, calls2));
+  try {
+    startJob(id2);
+    const j = await waitFor(id2, ["awaiting_approval", "failed"]);
+    assert.equal(j.stage, "preflight", "without the brief, footage warnings stop at the footage gate as before");
+    assert.deepEqual(calls2, []);
+  } finally {
+    setClaudeRunner(null);
+    fs.rmSync(dir2, { recursive: true, force: true });
+  }
+});

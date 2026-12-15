@@ -180,7 +180,7 @@ test("plan, motion and sound run their specialist as the session; render_edl is 
   }
   assert.deepEqual(STAGES.plan.skills, ["plan-edit", "timeline-edit", "color-match", "platform-profiles"]);
   for (const stage of Object.keys(STAGES)) assert.ok(!stageSkillUniverse(stage).includes("sound-effects"), stage);
-  assert.equal(FLOW.video.pre.join(","), "prepare,preflight,analyze,plan,rough_cut,motion,sound,preview");
+  assert.equal(FLOW.video.pre.join(","), "prepare,preflight,analyze,brief,plan,rough_cut,motion,sound,preview");
 });
 
 test("still times: hook, end, each transition type once, texts; 4-6 of them", () => {
@@ -318,7 +318,8 @@ function freshJob(id, options = {}) {
   fs.rmSync(dir, { recursive: true, force: true });
   for (const s of ["input", "reference", "analysis", "plan", "work", "output", "qc", "logs"]) fs.mkdirSync(path.join(dir, s), { recursive: true });
   smallClip(path.join(dir, "input", "a.mp4"));
-  writeJob({ id, type: "video", title: id, brief: "a 30-second gym reel", options: { aspect: "9:16", no_reference: true, ...options },
+  // brief: false - these T09 tests check the footage gate, which only stops jobs that skip the creative brief (T11)
+  writeJob({ id, type: "video", title: id, brief: "a 30-second gym reel", options: { aspect: "9:16", no_reference: true, brief: false, ...options },
     status: "created", createdAt: new Date().toISOString(), history: [], feedback: [], cost_usd: 0 });
   return dir;
 }

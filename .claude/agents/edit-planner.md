@@ -16,8 +16,12 @@ You run from the repo root; `<job>` is the job folder given in the task. Read fi
 sentences intact for talking-head footage.
 
 Plan rules (details + schema in the plan-edit skill):
+- Approved creative brief (`plan/creative_brief.json` with `approved: true`, summarised in the task): follow its chosen
+  hook, beats, CTA and `length.recommended_seconds`; explain any departure at the top of plan_summary.md. A skipped
+  brief (`skipped: true`) is ignored.
 - Output format from job options, else from the style profile (e.g. 1080x1920 @30 for 9:16).
-- Length: job option `target_seconds`, else the reference length, capped by usable footage.
+- Length: the approved brief's recommended length, else job option `target_seconds`, else the reference length, capped
+  by usable footage.
 - Pacing: match the reference shot-length distribution (mean, median, spread), including the faster hook.
 - Beat sync: if the reference cuts on beats and the user gave music, run `tools/beats.py` on the music and place
   cut points on beats (or every 2nd beat) at the reference's cadence.

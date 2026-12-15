@@ -46,6 +46,26 @@ export const notesBlock = (notes) =>
       "Change only what the notes ask (and the feedback above); put the ids you dealt with in notes_addressed and explain any you could not apply in plan_summary.md.\n"
     : "";
 
+// The approved creative brief (T11) for the planner: follow it, explain departures; its honest length wins (Q14).
+export const briefBlock = (b, rel) => {
+  if (!b) return "";
+  const hook = (b.hooks || []).find((h) => h.id === b.chosen_hook) || b.hooks?.[0] || {};
+  const beats = (b.beats || []).map((x) => `  - ${x.id} ${x.seconds} s ${x.purpose}${x.gap ? ` (GAP: ${x.gap_note})` : x.footage_refs?.length ? ` [${x.footage_refs.join("; ")}]` : ""}`);
+  const req = b.length?.requested_seconds;
+  return [
+    `APPROVED CREATIVE BRIEF (${rel}/plan/creative_brief.json; the user approved it): follow it, and explain any departure in plan_summary.md.`,
+    `- Message: ${b.single_message}`,
+    `- Hook (${b.chosen_hook}): ${hook.line ? `"${hook.line}" - ` : ""}${hook.visual}${hook.footage_refs?.length ? ` [${hook.footage_refs.join("; ")}]` : ""}`,
+    `- Length: ${b.length?.recommended_seconds} s${req && req !== b.length?.recommended_seconds ? ` (the user asked for ${req} s; ${b.length?.reason}). Plan ${b.length?.recommended_seconds} s, not ${req} s` : ""}.`,
+    `- Beats:\n${beats.join("\n")}`,
+    `- CTA: "${b.cta?.line}" at ${b.cta?.at_seconds} s (${b.cta?.how})`,
+    b.on_screen_text?.length ? `- On-screen text: ${b.on_screen_text.join(" | ")}` : "- On-screen text: none planned",
+    b.vo_script ? `- Voice-over script: ${b.vo_script}` : "",
+    `- Music: ${b.music_need}`,
+    b.shot_list?.length ? `- Gaps are listed in plan/shot_list.md for the user to film; do not fake them, keep the summary's "shots to film" list in step with it.` : "",
+  ].filter(Boolean).join("\n") + "\n";
+};
+
 // The approved creative brief, when the job has one (T11), for stages that judge or follow it.
 const fs_brief = (rel) => `, and the approved creative brief ${rel}/plan/creative_brief.json if it exists (judge hook, cta and brief_match against it; without it, against the user's brief above)`;
 
@@ -78,10 +98,24 @@ Deterministic measurements are already done: ${rel}/analysis/metrics.json, ref_c
 The subagent must write ${rel}/analysis/style_profile.json (schema in the analyze-reference skill) and style_profile.md.` +
     finish(`${rel}/analysis/style_profile.json and style_profile.md`),
 
+  // T11: the creative-director (top-level, read-only) returns the brief as structured output; gate 1 follows.
+  brief: (job, rel) => `Job folder: ${rel}
+${brief(job)}
+${preflightNote(job)}
+Write the creative brief for this edit before any cut is planned (you are the creative-director; your role is above; the
+creative-brief skill has the method).
+Read: ${rel}/job.json, ${rel}/analysis/preflight.json, ${rel}/analysis/footage/footage_index.json, and LOOK at every
+${rel}/analysis/footage/*_sheet.jpg (and transcripts there if any); ${rel}/analysis/style_profile.json if it exists; the job's
+profile in data/platforms.json (length_notes, cta_notes, music_rule); brand/brand.json if it exists.
+Exactly 3 hooks from footage you saw, one CTA, every beat of the user's brief covered (footage_refs = file @ source seconds) or a
+gap, a shot list for the gaps, and an honest recommended length with the reason (shorter than asked when the footage is short).
+You do not write files: return the brief as your structured result. The orchestrator saves it as ${rel}/plan/creative_brief.json
+and ${rel}/plan/shot_list.md, and the user approves it (or picks another hook, edits text, adds footage or skips it) before planning.`,
+
   // Top-level edit-planner (T06): plans and validates; the orchestrator renders the rough cut, stills and animatic.
   plan: (job, rel, ctx = {}) => `Job folder: ${rel}
 ${brief(job)}
-${preflightNote(job)}${notesBlock(ctx.notes)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
+${preflightNote(job)}${briefBlock(ctx.brief, rel)}${notesBlock(ctx.notes)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
 Write ${rel}/plan/edit_plan.json and ${rel}/plan/plan_summary.md (you are the edit-planner; your role is above).
 Inputs: ${rel}/analysis/style_profile.json and metrics.json (when there is a reference), ${rel}/analysis/footage/footage_index.json
 and the footage contact sheets.
