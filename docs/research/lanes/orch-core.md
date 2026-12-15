@@ -10,7 +10,8 @@ Branch `lane/orch-core`, from `2d4c329` (T00). Claude job-session budget for thi
 | T02 | init-only sessions with the policy hook registered (`doctor.mjs --sessions plan studio`) | 2 | $0.00 |
 | T03 | init-only: `doctor.mjs --sessions` (13 stages) + 1 agent-model check | 14 | $0.00 |
 | T03 | the one live run: plan stage, `SF_BUDGET_PLAN=0.02` (stopped with `error_max_budget_usd`) | 1 | $0.2423 |
-| **Total** | | | **$0.2423** of $0.50 |
+| T12 | init-only: `doctor.mjs --sessions plan photo_plan` after the settings change | 2 | $0.00 |
+| **Total** | 41 init-only sessions ($0, 0 model turns) + 1 live run | 42 | **$0.2423** of $0.50 |
 
 ---
 
