@@ -1,0 +1,77 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[{"id":"name","type":"string","label":"Name","default":"","maxLength":30},{"id":"tagline","type":"string","label":"Tagline","default":"","maxLength":48},{"id":"cta","type":"string","label":"Call to action","default":"","maxLength":32},{"id":"handle","type":"string","label":"Handle","default":"","maxLength":30},{"id":"accent","type":"color","label":"Accent colour","default":""}]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Brand end card</title>
+    <!-- Bundled locally so renders never need the network. -->
+    <script src="vendor/gsap.min.js"></script>
+    <!-- Props for this render (text, brand colours, fonts copied into brand/, safe zone). A renderer overwrites
+         props.js in its copy of the template (see README.md). -->
+    <script src="props.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+      #root { position: relative; width: 100%; height: 100%; overflow: hidden; background: #0a1234; }
+      #card { position: absolute; inset: 0; }
+      #bg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+      .el { position: absolute; left: 0; top: 0; white-space: pre; text-align: center; will-change: transform, opacity; opacity: 0; }
+      #mark { border-radius: 50%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+      #mark img { width: 100%; height: 100%; object-fit: contain; }
+      #ring { position: absolute; left: 0; top: 0; overflow: visible; opacity: 0; }
+      #rule { height: 2px; transform-origin: 50% 50%; }
+      #cta { border-radius: 999px; overflow: hidden; }
+      #shine { position: absolute; top: 0; height: 100%; width: 40%; opacity: 0;
+        background: linear-gradient(100deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.45) 50%, rgba(255,255,255,0) 100%); }
+    </style>
+  </head>
+  <body>
+    <!--
+      Brand end card - default 4 s (props.seconds, 2-6 s), one timeline:
+        0.00-0.60  background glow grows, slow drifting light motes (seeded)
+        0.15-0.75  logo (or the name's first letter in a ring) scales in, ring draws
+        0.35-0.95  name rises in (heading font)
+        0.70-1.10  accent rule draws out from the centre
+        0.80-1.30  tagline fades up (body font)
+        1.00-1.50  call-to-action pill pops in (body font on the accent colour), shine sweep at 1.6-2.2 s
+        1.30-1.70  handle fades up
+        D-0.45-D   text fades out to the plain brand background
+      All text and the logo sit inside props.safe_zone (fractions of the frame; the renderer passes the job's
+      platform profile zone). The frame size comes from #root data-width / data-height.
+    -->
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="4"
+      data-fps="30"
+      data-width="1080" data-height="1920"
+    >
+      <div id="card" data-layout-allow-overflow data-layout-allow-overlap>
+        <canvas id="bg"></canvas>
+        <svg id="ring"><circle id="ring-c" fill="none"></circle></svg>
+        <div id="mark" class="el"><span id="mark-t"></span></div>
+        <div id="name" class="el"></div>
+        <div id="rule" class="el"></div>
+        <div id="tagline" class="el"></div>
+        <div id="cta" class="el"><span id="cta-t"></span><div id="shine"></div></div>
+        <div id="handle" class="el"></div>
+      </div>
+    </div>
+
+    <script src="src/end-card.js"></script>
+    <script>
+      // One paused timeline: a clock tween drives render(t) (HyperFrames also sends hf-seek, handled in the script).
+      window.EndCard.ready.then(function (ec) {
+        var clock = { t: 0 };
+        var tl = gsap.timeline({ paused: true });
+        tl.to(clock, { t: ec.duration, duration: ec.duration, ease: "none", onUpdate: function () { ec.render(clock.t); } }, 0);
+        ec.render(0);
+        window.__timelines = window.__timelines || {};
+        window.__timelines["main"] = tl;
+      });
+    </script>
+  </body>
+</html>

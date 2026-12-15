@@ -1,0 +1,75 @@
+{
+  "id": "photos-only-01",
+  "description": "Photos only: a short slideshow Reel from five stills (push-ins, beat-matched cuts), no video clips.",
+  "claude": true,
+  "estimate_usd": 3.0,
+  "forecast_usd": {
+    "plan": 2.5,
+    "repair": 0.75,
+    "review": 1.0
+  },
+  "timeout_s": 3600,
+  "job": {
+    "type": "video",
+    "title": "Photos only",
+    "brief": "A 15-20 s Reel from these photos: gentle push-ins, one photo per beat, a clean end card feel on the last photo.",
+    "options": {
+      "aspect": "9:16",
+      "no_reference": true,
+      "captions": false
+    }
+  },
+  "inputs": {
+    "generate": [
+      {
+        "name": "p1.png",
+        "kind": "image",
+        "size": "1080x1350",
+        "pattern": "smptehdbars"
+      },
+      {
+        "name": "p2.png",
+        "kind": "image",
+        "size": "1350x1080",
+        "pattern": "testsrc2"
+      },
+      {
+        "name": "p3.png",
+        "kind": "image",
+        "size": "1080x1080",
+        "pattern": "mandelbrot"
+      },
+      {
+        "name": "p4.png",
+        "kind": "image",
+        "size": "1080x1920",
+        "pattern": "rgbtestsrc"
+      },
+      {
+        "name": "p5.png",
+        "kind": "image",
+        "size": "1920x1080",
+        "pattern": "pal75bars"
+      }
+    ],
+    "note": "Generated stills prove the mechanics only; for a meaningful edit put real photos under input/ and add \"dir\": \"input\"."
+  },
+  "expect": {
+    "status": "done",
+    "length_s": [
+      12,
+      25
+    ],
+    "platform": "reels",
+    "max_cost_usd": 6,
+    "denials_max": 2,
+    "skills_per_session_max": 8,
+    "output_bytes_max": 60000000,
+    "render_stage_cost_usd": 0,
+    "frame": [
+      1080,
+      1920
+    ]
+  },
+  "why": "No-video path: stills with motion, mixed photo sizes."
+}

@@ -93,15 +93,27 @@ Notes for renderers:
 
 ## Layout and safe zones
 
-Text stays inside **y 0.12-0.80** of the height with **side margins of at least 8%** in every aspect. Positions come
-from the per-aspect table `LAYOUTS` in `src/magic-school.js` (fractions of W and H):
+Text stays inside **y 0.10-0.78** of the height and **x 0.10-0.90** of the width in every aspect: the organic Reels /
+Shorts / TikTok zone in `data/platforms.json` (profiles `reels`, `shorts`, `tiktok`, the default for template jobs).
+`template.json` declares it as `"safe_zone": {"top": 0.1, "bottom": 0.22, "left": 0.1, "right": 0.1}`, and
+`tools/render_template.py` warns when a job's profile is stricter. The paid-ads zone (`*_ad` profiles: y 0.14-0.65)
+is **not** met: the end line sits at y 0.68 and the parchment and seal reach y 0.64, so an ad job gets that warning
+(an intro of this length is not an ad format). Measured text boxes (default text, `window.__magicSchool`, fractions):
+
+| Aspect | Title | Tagline | End line | Parchment | Seal |
+| --- | --- | --- | --- | --- | --- |
+| 9:16 | x 0.10-0.90, y 0.35-0.41 | y 0.51-0.55 | x 0.12-0.88, y 0.66-0.70 | y 0.47-0.60 | x 0.75-0.87, y 0.57-0.64 |
+| 16:9 | x 0.27-0.73, y 0.21-0.33 | y 0.51-0.57 | x 0.34-0.67, y 0.72-0.78 (was 0.73-0.79 before 2026-12-16) | y 0.46-0.66 | y 0.60-0.72 |
+| 1:1 | x 0.10-0.90, y 0.21-0.32 | y 0.46-0.51 | x 0.19-0.81, y 0.71-0.77 | y 0.41-0.60 | y 0.54-0.66 |
+
+Positions come from the per-aspect table `LAYOUTS` in `src/magic-school.js` (fractions of W and H):
 
 | Element | 9:16 (1080x1920) | 16:9 (1920x1080) | 1:1 (1080x1080) |
 | --- | --- | --- | --- |
 | Title centre y, fit width, size max / min | 0.38, 0.80, 150 / 60 px | 0.272, 0.62, 124 / 52 px | 0.265, 0.80, 118 / 48 px |
 | Parchment top, height, width | 0.474, 0.13, 0.80 | 0.455, 0.20, 0.45 | 0.405, 0.19, 0.72 |
 | Tagline fit width, size max / min | 0.64, 58 / 30 px | 0.40, 56 / 28 px | 0.58, 50 / 26 px |
-| End line centre y, fit width, size max / min | 0.68, 0.76, 78 / 34 px | 0.76, 0.56, 60 / 28 px | 0.74, 0.74, 60 / 28 px |
+| End line centre y, fit width, size max / min | 0.68, 0.76, 78 / 34 px | 0.745, 0.56, 60 / 28 px | 0.74, 0.74, 60 / 28 px |
 
 The castle, candles and moon reflow too: the castle is scaled per aspect and sits low, candles are placed by a seeded
 search that keeps them clear of the text boxes, the parchment rollers, the moon and the end line's full-width band

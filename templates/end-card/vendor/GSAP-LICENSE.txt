@@ -1,0 +1,7 @@
+gsap.min.js - GSAP 3.14.2, unmodified, from the "gsap" npm package (https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js).
+
+Copyright (c) 2008-2025, GreenSock. All rights reserved.
+Licence: GreenSock's standard "no charge" license - https://gsap.com/standard-license
+(the package ships no separate licence file; its package.json and README point to the URL above).
+
+Bundled so that renders of this template never need the network.

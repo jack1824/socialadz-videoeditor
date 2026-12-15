@@ -1,0 +1,97 @@
+{
+  "id": "end-card",
+  "name": "Brand end card",
+  "description": "A short outro in your brand kit: logo (or your name's first letter in a ring), name, tagline, a call-to-action button and your handle over your brand colours, inside the platform safe zone.",
+  "duration": 4,
+  "fps": 30,
+  "aspects": [
+    "9:16",
+    "16:9",
+    "1:1"
+  ],
+  "default_aspect": "9:16",
+  "tags": [
+    "outro",
+    "end card",
+    "call to action",
+    "brand",
+    "logo"
+  ],
+  "preview": "preview.mp4",
+  "poster": "poster.jpg",
+  "strip": "strip.jpg",
+  "engine": {
+    "name": "hyperframes",
+    "version": "0.8.159"
+  },
+  "brand": true,
+  "safe_zone": "profile",
+  "duration_prop": "seconds",
+  "duration_range": [
+    2,
+    6
+  ],
+  "fields": [
+    {
+      "key": "name",
+      "label": "Name (empty: brand kit)",
+      "type": "text",
+      "max": 30,
+      "required": false,
+      "fit": {
+        "width": 0.8,
+        "max_lines": 2,
+        "min_px": 54,
+        "max_px": 108,
+        "tracking": 0.04
+      }
+    },
+    {
+      "key": "tagline",
+      "label": "Tagline (empty: brand kit)",
+      "type": "text",
+      "max": 48,
+      "required": false,
+      "fit": {
+        "width": 0.72,
+        "max_lines": 2,
+        "min_px": 28,
+        "max_px": 43,
+        "tracking": 0.01
+      }
+    },
+    {
+      "key": "cta",
+      "label": "Call to action (empty: brand kit)",
+      "type": "text",
+      "max": 32,
+      "required": false,
+      "fit": {
+        "width": 0.58,
+        "max_lines": 1,
+        "min_px": 32,
+        "max_px": 52,
+        "tracking": 0.02
+      }
+    },
+    {
+      "key": "handle",
+      "label": "Handle (empty: brand kit)",
+      "type": "text",
+      "max": 30,
+      "required": false,
+      "fit": {
+        "width": 0.8,
+        "max_lines": 1,
+        "min_px": 24,
+        "max_px": 37,
+        "tracking": 0.03
+      }
+    },
+    {
+      "key": "accent",
+      "label": "Accent colour (empty: brand kit)",
+      "type": "color"
+    }
+  ]
+}

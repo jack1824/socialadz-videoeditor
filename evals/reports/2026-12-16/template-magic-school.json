@@ -1,0 +1,440 @@
+{
+  "case": "template-magic-school",
+  "harness_version": 1,
+  "run_at": "2026-12-16T01:53:50+05:30",
+  "git": {
+    "commit": "17801e0",
+    "branch": "lane/evals-brand",
+    "dirty": true
+  },
+  "server": {
+    "base_url": "http://127.0.0.1:4796",
+    "started_by_harness": true
+  },
+  "case_spec": {
+    "id": "template-magic-school",
+    "description": "Template job, magic-school intro at 9:16 with the default text: local HyperFrames render, no Claude ($0).",
+    "claude": false,
+    "timeout_s": 900,
+    "job": {
+      "type": "template",
+      "template": "magic-school",
+      "title": "Magic intro",
+      "props": {
+        "title": "StyleForge",
+        "tagline": "Where every edit casts a spell",
+        "end_line": "Follow for more",
+        "accent": "#E8B85A"
+      },
+      "options": {
+        "aspect": "9:16"
+      }
+    },
+    "expect": {
+      "status": "done",
+      "length_s": [
+        14.9,
+        15.1
+      ],
+      "platform": "reels",
+      "max_cost_usd": 0,
+      "denials_max": 0,
+      "output_bytes_max": 60000000,
+      "frame": [
+        1080,
+        1920
+      ],
+      "max_wall_seconds": 900
+    },
+    "why": "Template jobs must stay Claude-free, byte-reproducible and inside the platform caps."
+  },
+  "flags": {
+    "preflight_gate": "approve",
+    "critic": "on",
+    "job_cap_usd": 6.0,
+    "forecast": true,
+    "qc_by_harness": true
+  },
+  "baseline_file": null,
+  "estimate_usd": 0.0,
+  "run": {
+    "job_id": "20261215-015350-cceb",
+    "job": {
+      "id": "20261215-015350-cceb",
+      "type": "template",
+      "status": "done",
+      "stage": "done",
+      "error": null,
+      "cost_usd": 0,
+      "options": {
+        "aspect": "9:16",
+        "no_reference": true
+      },
+      "template": "magic-school",
+      "dir": "workspace/jobs/20261215-015350-cceb",
+      "deleted": true
+    },
+    "gates": [
+      {
+        "gate": "approval",
+        "stage": "approval",
+        "status": "awaiting_approval",
+        "endpoint": "/api/jobs/:id/approve",
+        "http": 200,
+        "at_s": 40.2,
+        "cost_usd_before": 0.0
+      }
+    ],
+    "stopped": null,
+    "wall_seconds": 42.2,
+    "stage_seconds": {
+      "prepare": 0.0,
+      "render_template": 39.1
+    },
+    "usage": {
+      "runs": 0,
+      "by_stage": {},
+      "source": "events",
+      "total_cost_usd": 0
+    },
+    "sessions": [],
+    "denials": {
+      "total": 0,
+      "by_stage": {},
+      "items": []
+    },
+    "tools": {
+      "skill_calls": 0,
+      "render_edl_runs": 0,
+      "by_name": {
+        "render_template.py": 1,
+        "peaks.py": 1
+      }
+    },
+    "outputs": [
+      {
+        "path": "output/final.mp4",
+        "bytes": 8033773,
+        "mb": 8.03,
+        "duration_s": 15.0,
+        "width": 1080,
+        "height": 1920,
+        "fps": 30.0,
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        "video_mbps": 4.08,
+        "avg_mbps": 4.28
+      }
+    ],
+    "output": {
+      "path": "output/final.mp4",
+      "bytes": 8033773,
+      "mb": 8.03,
+      "duration_s": 15.0,
+      "width": 1080,
+      "height": 1920,
+      "fps": 30.0,
+      "video_codec": "h264",
+      "audio_codec": "aac",
+      "video_mbps": 4.08,
+      "avg_mbps": 4.28
+    },
+    "plan": {
+      "clips": 1,
+      "captions_enabled": false,
+      "texts": 0,
+      "overlays": 0,
+      "sfx": 4,
+      "music": true,
+      "platform": null
+    },
+    "platform": {
+      "id": "reels",
+      "resolved_from": "default",
+      "max_file_bytes": 300000000,
+      "bitrate_cap_mbps": 12.0
+    },
+    "qc_run": {
+      "ran": true,
+      "seconds": 1.5,
+      "exit": 0
+    },
+    "qc": {
+      "qc_version": 2,
+      "passed": true,
+      "shots_detected": 1,
+      "cuts_detected": 0,
+      "shots_planned": 1,
+      "cut_agreement": null,
+      "loudness_lufs": -14.0,
+      "true_peak_dbtp": -1.6,
+      "duration_s": 15.0,
+      "file_mb": 8.03,
+      "file_bytes": 8033773,
+      "video_mbps": 4.08,
+      "platform": "reels",
+      "checks": {
+        "frame_size": true,
+        "fps": true,
+        "duration": true,
+        "timeline_current": true,
+        "platform": true,
+        "loudness": true,
+        "true_peak": true,
+        "black_frames": true,
+        "freeze_frames": true,
+        "not_silent": true
+      },
+      "issues": [],
+      "notes_count": 2
+    },
+    "metrics": {
+      "job": "workspace/jobs/20261215-015350-cceb",
+      "status": "done",
+      "stages_run": [
+        "prepare",
+        "render_template"
+      ],
+      "stages": {
+        "prepare": {
+          "cost_usd": 0.0,
+          "turns": 0,
+          "duration_ms": 0,
+          "denials": 0,
+          "tool_calls": 0,
+          "skill_calls": 0,
+          "sessions": 0
+        },
+        "render_template": {
+          "cost_usd": 0.0,
+          "turns": 0,
+          "duration_ms": 0,
+          "denials": 0,
+          "tool_calls": 2,
+          "skill_calls": 0,
+          "sessions": 0
+        }
+      },
+      "total_cost_usd": 0.0,
+      "total_denials": 0,
+      "total_skill_calls": 0,
+      "render_edl_invocations": 0,
+      "tool_counts": {
+        "render_template.py": 1,
+        "peaks.py": 1
+      },
+      "plan_clip_count": 1,
+      "skills_loaded_max": null,
+      "plugin_skills_max": null,
+      "usage": null,
+      "stage_seconds": {
+        "prepare": 0.0,
+        "render_template": 39.1
+      },
+      "output": {
+        "bytes": 8033773,
+        "duration_s": 15.0,
+        "bitrate_mbps": 4.28
+      },
+      "qc": {
+        "qc_version": 2,
+        "passed": true,
+        "shots_detected": 1,
+        "cuts_detected": 0,
+        "shots_planned": 1,
+        "cut_agreement": null,
+        "loudness_lufs": -14.0,
+        "true_peak_dbtp": -1.6,
+        "duration_s": 15.0,
+        "file_mb": 8.03,
+        "file_bytes": 8033773,
+        "video_mbps": 4.08,
+        "platform": "reels",
+        "checks": {
+          "frame_size": true,
+          "fps": true,
+          "duration": true,
+          "timeline_current": true,
+          "platform": true,
+          "loudness": true,
+          "true_peak": true,
+          "black_frames": true,
+          "freeze_frames": true,
+          "not_silent": true
+        },
+        "issues": [],
+        "notes_count": 2
+      }
+    },
+    "notes": [],
+    "job_cap_usd": 6.0,
+    "rubric_requested": false
+  },
+  "grades": [
+    {
+      "grader": "status",
+      "status": "pass",
+      "value": "done",
+      "expected": "done"
+    },
+    {
+      "grader": "qc_passed",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.black_frames",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.duration",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.fps",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.frame_size",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.freeze_frames",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.loudness",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.not_silent",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.platform",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.timeline_current",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.true_peak",
+      "status": "pass",
+      "value": true,
+      "expected": true
+    },
+    {
+      "grader": "qc.shots_vs_plan",
+      "status": "pass",
+      "value": 1,
+      "expected": 1,
+      "note": "QC shot count (timeline) vs plan clips; the baseline value is what QC v1 detected",
+      "task": "T07"
+    },
+    {
+      "grader": "length",
+      "status": "pass",
+      "value": 15.0,
+      "expected": [
+        14.9,
+        15.1
+      ]
+    },
+    {
+      "grader": "frame",
+      "status": "pass",
+      "value": [
+        1080,
+        1920
+      ],
+      "expected": [
+        1080,
+        1920
+      ]
+    },
+    {
+      "grader": "platform",
+      "status": "pass",
+      "value": "reels",
+      "expected": "reels",
+      "task": "T08"
+    },
+    {
+      "grader": "cost",
+      "status": "pass",
+      "value": 0.0,
+      "expected": "<= 0"
+    },
+    {
+      "grader": "duration",
+      "status": "pass",
+      "value": 42.2,
+      "expected": "<= 900",
+      "note": "no baseline"
+    },
+    {
+      "grader": "denials",
+      "status": "pass",
+      "value": 0,
+      "expected": "<= 0",
+      "task": "T02"
+    },
+    {
+      "grader": "skills_per_session",
+      "status": "skip",
+      "value": null,
+      "expected": "<= 8",
+      "note": "no Claude session",
+      "task": "T01"
+    },
+    {
+      "grader": "output_bytes",
+      "status": "pass",
+      "value": 8033773,
+      "expected": "<= 60000000",
+      "note": "profile reels cap 300000000",
+      "task": "T04"
+    },
+    {
+      "grader": "video_bitrate",
+      "status": "pass",
+      "value": 4.08,
+      "expected": "<= 12",
+      "task": "T04"
+    },
+    {
+      "grader": "claude_free",
+      "status": "pass",
+      "value": {
+        "sessions": 0,
+        "cost_usd": 0.0
+      },
+      "expected": {
+        "sessions": 0,
+        "cost_usd": 0
+      }
+    }
+  ],
+  "verdict": "pass",
+  "improvements": {}
+}

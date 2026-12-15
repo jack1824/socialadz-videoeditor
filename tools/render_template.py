@@ -19,6 +19,21 @@ fractions) with that profile and warns when the profile is stricter.
 Aspect: --aspect, else job.json options.aspect (the app's format setting), else props.aspect, else the template's
 default_aspect. The props written to the copy always carry the aspect that was rendered.
 
+Brand-aware templates (template.json "brand": true, e.g. end-card, lower-third; T10): every empty text/colour prop
+takes the brand kit's value (brand/brand.json through tools/brand.py; no brand file or SF_BRAND=none: the template's
+own fallbacks). The renderer also adds, after the props are checked:
+  fonts      the brand's heading/body font files, copied into <copy>/brand/fonts/ (url, family, weight)
+  logo       the brand logo copied to <copy>/brand/ ("" = none: the template draws a monogram)
+  safe_zone  the job's platform profile zone (template.json "safe_zone": "profile"): the layout fits inside it
+  backdrop   "brand" (full frame) or "none" (transparent, --overlay)
+template.json "duration_prop" (e.g. "seconds", inside "duration_range") sets the length: the root's data-duration
+in the copy is rewritten. Same props + same brand files + same profile = the same frames.
+
+--overlay OUT.webm: render the template with a transparent background (HyperFrames --format webm, VP9 + alpha) into
+the job (e.g. <job>/work/graphics/lower_third.webm) and stop; the result has a plan.overlays entry to paste.
+--clip OUT.mp4: render the scene (brand backdrop) into the job's work/ (e.g. an end card for the last clip of an edit)
+and stop; the result has a plan.clips entry. Both leave plan/ and output/ alone. --prepare-only stops after the copy.
+
 --keep-edits: when <job>/plan/edit_plan.json exists, keep everything in it (audio, sfx, texts, overlays, captions,
 look, grade) and refresh only the clips and the output size. Clips that use the template scene are re-pointed at the
 new scene and clamped to its length; other clips are kept while their file exists; if no scene clip is left, the
@@ -28,6 +43,8 @@ Usage:
   python3 tools/render_template.py --template magic-school --job JOB --props JOB/work/tpl_props.json
   python3 tools/render_template.py --template magic-school --job JOB --props '{"title": "My channel"}' [--keep-edits]
   python3 tools/render_template.py ... --scene-only     (stop after work/scenes/main.mp4; for template checks)
+  python3 tools/render_template.py --template lower-third --job JOB --props '{"name": "Ana Ruiz", "role": "Coach"}' \
+      --overlay JOB/work/graphics/lower_third.webm
 """
 from __future__ import annotations
 
@@ -47,6 +64,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from common import die, loudness_lufs, media_info, ok, write_json  # noqa: E402
 import platforms  # noqa: E402
+import brand as brandkit  # noqa: E402
 
 TOOLS = Path(__file__).resolve().parent
 REPO = TOOLS.parent
@@ -56,6 +74,8 @@ SCENE_REL = "work/scenes/main.mp4"
 HEX = re.compile(r"^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})$")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 SIZE_ATTR = re.compile(r'data-width="\d+" data-height="\d+"')
+DUR_ATTR = 'data-duration="{}"'
+
 # Files of the template folder a render does not need (gallery assets, docs, HyperFrames state of the source).
 COPY_IGNORE = shutil.ignore_patterns("README.md", "preview.mp4", "poster.jpg", "strip.jpg", ".hyperframes",
                                      "renders", ".DS_Store", "*.log")
@@ -88,6 +108,24 @@ SOUNDTRACKS = {
         ],
         "audio": {"music_start": 0, "music_gain_db": 0, "keep_clip_audio": False, "clip_audio_gain_db": 0,
                   "duck_music_under_speech": False, "fade_out": 0.4, "target_lufs": -14},
+    },
+    # Brand templates: two quiet make_sfx accents on fixed picture moments, no music (the edit they close usually
+    # has its own). Times are for the default 4 s card; they do not stretch with "seconds".
+    "end-card": {
+        "ref_duration": 4.0, "scale": False,
+        "sfx_kit": ["whoosh_short", "pop"],
+        "sfx": [{"src": "work/sfx/whoosh_short.wav", "start": 0.3, "gain_db": -14, "note": "Name rises in"},
+                {"src": "work/sfx/pop.wav", "start": 1.02, "gain_db": -12, "note": "Call-to-action button pops in"}],
+        "audio": {"music_start": 0, "keep_clip_audio": False, "duck_music_under_speech": False, "fade_out": 0.3,
+                  "target_lufs": -14},
+    },
+    "lower-third": {
+        "ref_duration": 4.0, "scale": False,
+        "sfx_kit": ["whoosh_short", "click"],
+        "sfx": [{"src": "work/sfx/whoosh_short.wav", "start": 0.05, "gain_db": -16, "note": "Bar slides in"},
+                {"src": "work/sfx/click.wav", "start": 0.42, "gain_db": -18, "note": "Name lands"}],
+        "audio": {"music_start": 0, "keep_clip_audio": False, "duck_music_under_speech": False, "fade_out": 0.3,
+                  "target_lufs": -14},
     },
 }
 SYNC_JS = re.compile(r"^\s*window\.__SF_SYNC\s*=\s*(\{.*\})\s*;?\s*$", re.M)
@@ -223,6 +261,9 @@ def validate_props(tpl: dict, schema: dict, defaults: dict, raw: dict) -> tuple[
             if k in colours:
                 if not v:
                     v = str(spec.get("default") or defaults.get(k) or "")
+                if not v and spec.get("pattern") and re.search(spec["pattern"], ""):
+                    props[k] = ""  # optional colour left empty: the template uses its own fallback
+                    continue
                 if not HEX.match(v):
                     errors.append(f"{label} must be a colour like #E8B85A.")
                     continue
@@ -294,7 +335,8 @@ def safe_rmtree(path: Path, inside: Path):
         shutil.rmtree(path)
 
 
-def prepare_copy(src: Path, dst: Path, job: Path, props: dict, aspect: str):
+def prepare_copy(src: Path, dst: Path, job: Path, props: dict, aspect: str, duration: tuple[float, float] | None = None,
+                 assets: list[tuple[Path, str]] | None = None):
     # HyperFrames keeps only small state in a project (.hyperframes/: history id, lock); there is no render cache
     # worth keeping, and a stale lock could block the next render, so every run starts from a clean copy.
     # The caches that matter (npx package, headless browser) live outside the job and are reused automatically.
@@ -309,7 +351,17 @@ def prepare_copy(src: Path, dst: Path, job: Path, props: dict, aspect: str):
     if len(SIZE_ATTR.findall(html)) != 1:
         die('template index.html must contain data-width="..." data-height="..." exactly once')
     w, h = SIZES[aspect]
-    idx.write_text(SIZE_ATTR.sub(f'data-width="{w}" data-height="{h}"', html), encoding="utf-8")
+    html = SIZE_ATTR.sub(f'data-width="{w}" data-height="{h}"', html)
+    if duration and duration[0] != duration[1]:  # template.json duration_prop: every full-length data-duration
+        old = DUR_ATTR.format(f"{duration[0]:g}")
+        if old not in html:
+            die(f'template index.html has no {old} to change the length with')
+        html = html.replace(old, DUR_ATTR.format(f"{duration[1]:g}"))
+    idx.write_text(html, encoding="utf-8")
+    for srcf, rel in assets or []:  # brand fonts and logo, copied into the render copy
+        d = dst / rel
+        d.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(srcf, d)
 
 
 # ---------------------------------------------------------------- 3. scene (HyperFrames)
@@ -319,7 +371,7 @@ HF_TEXT = {"compile": "Compiling the template", "extract_video": "Preparing medi
 
 
 def render_scene(copy: Path, out: Path, version: str, fps: int, env: dict, log: Path, lo: float, hi: float,
-                 timeout: int = 1200):
+                 timeout: int = 1200, fmt: str = "mp4"):
     """npx -y hyperframes@<version> render <copy> (README recipe, without --quiet so progress can be streamed)."""
     global _child
     npx = shutil.which("npx", path=env["PATH"])
@@ -328,11 +380,11 @@ def render_scene(copy: Path, out: Path, version: str, fps: int, env: dict, log: 
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         die(f"template engine version must be pinned (x.y.z), got {version!r}")
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_name(out.stem + ".rendering.mp4")  # the previous scene stays usable if this render fails
+    tmp = out.with_name(out.stem + f".rendering.{fmt}")  # the previous scene stays usable if this render fails
     if tmp.exists():
         tmp.unlink()
     cmd = [npx, "-y", f"hyperframes@{version}", "render", str(copy), "--output", str(tmp),
-           "--quality", "high", "--fps", str(fps), "--strict"]
+           "--quality", "high", "--fps", str(fps), "--strict"] + (["--format", fmt] if fmt != "mp4" else [])
     tail: list[str] = []
     last = (None, -1)
     timed_out = threading.Event()
@@ -475,8 +527,10 @@ def resolve_sfx(sound: dict, sync: dict) -> list[dict]:
     return cues
 
 
-def resolve_music(sound: dict, sync: dict) -> dict:
+def resolve_music(sound: dict, sync: dict) -> dict | None:
     """The music spec with its accent times (template timeline) resolved from the sync points."""
+    if not sound.get("music"):
+        return None
     music = {k: v for k, v in sound["music"].items() if k != "accents_at"}
     music["accents"] = [round(sync_time(sync, at, sound), 3) for at in sound["music"].get("accents_at") or []]
     return music
@@ -549,8 +603,9 @@ def build_plan(job: Path, tpl: dict, aspect: str, fps: int, duration: float, sou
              "target_lufs": -14}
     sfx = []
     if sound:
-        k = duration / float(sound["music"].get("ref_duration") or duration)
-        audio = {"music": sound["music"]["out"], **sound["audio"]}
+        ref = sound.get("ref_duration") or (sound.get("music") or {}).get("ref_duration") or duration
+        k = duration / float(ref) if sound.get("scale", True) else 1.0
+        audio = {**({"music": sound["music"]["out"]} if sound.get("music") else {}), **sound["audio"]}
         sfx = [{**s, "start": round(float(s["start"]) * k, 3)} for s in sound["sfx"] if float(s["start"]) * k < duration]
     plan = {
         "output": {"width": w, "height": h, "fps": fps, "path": "output/final.mp4", "crf": 18, "preset": "veryfast"},
@@ -565,6 +620,69 @@ def build_plan(job: Path, tpl: dict, aspect: str, fps: int, duration: float, sou
     return plan, False, 0
 
 
+# ---------------------------------------------------------------- brand-aware templates (T10)
+def load_brand(job: Path) -> tuple[dict | None, str | None]:
+    """The brand kit with the job's platform overrides merged; (None, None) without a brand file."""
+    try:
+        prof = platforms.resolve(job, None)
+        b = brandkit.load(platform=prof["id"])
+    except brandkit.BrandError as e:
+        die(f"brand kit: {e}")
+    return b, (b or {}).get("_file")
+
+
+def brand_fill(tpl_id: str, raw: dict, defaults: dict, b: dict | None) -> tuple[dict, list[str]]:
+    """Props with every empty text/colour/number taken from the brand kit (explicit job values win)."""
+    bp = brandkit.template_props(b, tpl_id)
+    out = dict(raw)
+    filled = []
+    for k, v in bp.items():
+        if k.startswith("_"):
+            continue
+        cur = out.get(k, defaults.get(k))
+        # the server stores every prop merged over props.default.json, so a length equal to the template default
+        # counts as "not chosen" and the brand's length applies
+        if cur is None or cur == "" or (k == "seconds" and raw.get(k) in (None, defaults.get(k))):
+            out[k] = v
+            filled.append(k)
+    return out, filled
+
+
+def brand_assets(b: dict | None, tpl_id: str) -> tuple[dict, str, list[tuple[Path, str]]]:
+    """fonts prop, logo prop and the files to copy into the render copy. Without a brand, the placeholder kit's
+    fonts in brand/fonts/ are used when they exist, so the template still renders with real font files."""
+    bp = brandkit.template_props(b, tpl_id) if b else {}
+    fonts = bp.get("_fonts") or brandkit.placeholder_fonts()
+    assets, out = [], {}
+    for role in ("heading", "body"):
+        f = fonts.get(role)
+        if not f or not Path(f["file"]).is_file():
+            continue
+        rel = f"brand/fonts/{role}{Path(f['file']).suffix.lower()}"
+        assets.append((Path(f["file"]), rel))
+        out[role] = {"url": rel, "family": f["family"], "weight": int(f.get("weight") or 400)}
+    logo = ""
+    if bp.get("_logo") and Path(bp["_logo"]).is_file():
+        logo = f"brand/logo{Path(bp['_logo']).suffix.lower()}"
+        assets.append((Path(bp["_logo"]), logo))
+    return out, logo, assets
+
+
+def template_duration(tpl: dict, props: dict) -> float:
+    base = float(tpl.get("duration") or 15)
+    key = tpl.get("duration_prop")
+    if not key or props.get(key) in (None, ""):
+        return base
+    lo, hi = (tpl.get("duration_range") or [base, base])[:2]
+    try:
+        v = round(float(props[key]), 2)
+    except (TypeError, ValueError):
+        die(f"{key} must be a number of seconds")
+    if not float(lo) <= v <= float(hi):
+        die(f"{key} must be between {lo:g} and {hi:g} seconds")
+    return v
+
+
 # ---------------------------------------------------------------- platform safe zone
 def zone_check(tpl: dict, job: Path, plan: dict, aspect: str) -> dict:
     """Compare the safe zone the template says its layout keeps (template.json "safe_zone", fractions) with the job's
@@ -576,7 +694,9 @@ def zone_check(tpl: dict, job: Path, plan: dict, aspect: str) -> dict:
            "profile_zone": {k: pz[k] for k in ("top", "bottom", "left", "right", "basis")},
            "template_zone": tpl.get("safe_zone")}
     tz = tpl.get("safe_zone")
-    if not isinstance(tz, dict):
+    if tz == "profile":  # the layout is computed inside the zone the renderer passes (props.safe_zone)
+        res["template_zone"] = {"follows": "profile", **{k: pz[k] for k in ("top", "bottom", "left", "right")}}
+    elif not isinstance(tz, dict):
         res["warning"] = ("template.json declares no safe_zone: check the template's text against the profile on stills "
                           "(render_edl.py --stage stills --guides)")
     else:
@@ -599,6 +719,10 @@ def main():
     ap.add_argument("--keep-edits", action="store_true", help="keep an existing plan's edits; refresh only clips + output size")
     ap.add_argument("--aspect", default=None, help="override the aspect (9:16, 16:9, 1:1)")
     ap.add_argument("--scene-only", action="store_true", help="stop after work/scenes/main.mp4 (template checks)")
+    ap.add_argument("--prepare-only", action="store_true", help="stop after the render copy in work/tpl (layout checks)")
+    ap.add_argument("--overlay", metavar="OUT.webm", help="brand templates: transparent VP9 WebM into the job, then stop")
+    ap.add_argument("--clip", metavar="OUT.mp4", help="brand templates: the scene as an MP4 inside the job (e.g. an end "
+                                                       "card for the last clip of an edit), then stop; plan untouched")
     a = ap.parse_args()
     t0 = time.time()
     timings: dict = {}
@@ -630,16 +754,39 @@ def main():
     schema = read_json(tdir / "props.schema.json", "props.schema.json")
     defaults = read_json(tdir / "props.default.json", "props.default.json") if (tdir / "props.default.json").exists() else {}
     raw = load_props_arg(a.props)
-    props, ignored = validate_props(tpl, schema, defaults if isinstance(defaults, dict) else {}, raw)
+    defaults = defaults if isinstance(defaults, dict) else {}
+    brand_info = None
+    bk = None
+    if tpl.get("brand"):  # empty text/colours come from the brand kit
+        bk, bfile = load_brand(job)
+        raw, filled = brand_fill(a.template, raw, defaults, bk)
+        brand_info = {"file": os.path.relpath(bfile, REPO) if bfile else None, "filled": filled,
+                      "warnings": (bk or {}).get("_warnings", [])}
+    props, ignored = validate_props(tpl, schema, defaults, raw)
     aspect, aspect_from = pick_aspect(tpl, job, a.aspect, props)
     if "aspect" in (schema.get("properties") or {}):
         props["aspect"] = aspect
     fps = int(tpl.get("fps") or 30)
-    duration = float(tpl.get("duration") or 15)
+    duration = template_duration(tpl, props)
+    if (a.overlay or a.clip) and not tpl.get("brand"):
+        die("--overlay / --clip are for brand templates (template.json \"brand\": true); use a template job otherwise")
+    if a.overlay and a.clip:
+        die("use --overlay or --clip, not both")
+    copy_props = dict(props)
+    assets: list = []
+    if tpl.get("brand"):
+        fonts, logo, assets = brand_assets(bk, a.template)
+        copy_props.update(fonts=fonts, logo=logo, backdrop="none" if a.overlay else "brand")
+        if brand_info is not None:
+            brand_info.update(fonts={r: f["family"] for r, f in fonts.items()}, logo=logo or None)
+    if tpl.get("safe_zone") == "profile":
+        prof = platforms.resolve(job, None)
+        copy_props["safe_zone"] = {k: float(prof["safe_zone"][k]) for k in ("top", "bottom", "left", "right")}
+        copy_props["platform"] = prof["id"]
     engine = tpl.get("engine") or {}
     if engine.get("name", "hyperframes") != "hyperframes":
         die(f"unsupported template engine: {engine.get('name')}")
-    sound = SOUNDTRACKS.get(a.template)
+    sound = None if (a.overlay or a.clip) else SOUNDTRACKS.get(a.template)
     sync: dict = {}
     if sound:  # checked before the scene render, so a broken sync file fails fast
         sync = read_sync(tdir, sound)
@@ -649,8 +796,42 @@ def main():
 
     # 2. copy + inject
     progress("copy", 5, "Preparing a fresh copy of the template")
-    prepare_copy(tdir, copy, job, props, aspect)
+    prepare_copy(tdir, copy, job, copy_props, aspect, (float(tpl.get("duration") or 15), duration), assets)
     t = lap("copy", t)
+    if a.prepare_only:
+        ok(copy=str(copy), aspect=aspect, duration=duration, props=copy_props, ignored_props=ignored, brand=brand_info,
+           prepare_only=True, timings=timings)
+        return
+
+    if a.overlay or a.clip:  # a graphic for an edit (plan.overlays / plan.clips); the job's plan and output untouched
+        w, h = SIZES[aspect]
+        ext = ".webm" if a.overlay else ".mp4"
+        out = Path(a.overlay or a.clip).expanduser()
+        out = (out if out.is_absolute() else Path.cwd() / out).resolve()
+        if job not in out.parents or out.suffix.lower() != ext or out.parent.name in ("output", "plan"):
+            die(f"{'--overlay' if a.overlay else '--clip'} must be a {ext} path inside the job's work/ folder "
+                f"(e.g. <job>/work/graphics/{a.template.replace('-', '_')}{ext})")
+        what = "transparent overlay" if a.overlay else "clip"
+        progress("scene", 8, f"Rendering the {aspect} {what} ({w}x{h})")
+        render_scene(copy, out, str(engine.get("version") or ""), fps, env, job / "work" / "tpl_render.log", 8, 95,
+                     fmt="webm" if a.overlay else "mp4")
+        oi = media_info(out)
+        if (oi.get("width"), oi.get("height")) != (w, h) or abs(float(oi.get("duration") or 0) - duration) > 0.15:
+            die(f"the overlay is {oi.get('width')}x{oi.get('height')} / {oi.get('duration')} s, expected {w}x{h} / {duration} s")
+        rel = os.path.relpath(out, job)
+        timings["total"] = round(time.time() - t0, 2)
+        progress("done", 100, f"{what.capitalize()} ready")
+        name = tpl.get("name") or a.template
+        entry = ({"plan_overlay": {"src": rel, "start": 0.0, "end": round(duration, 3), "x": 0.5, "y": 0.5, "width": 1.0,
+                                   "note": f"{name}: full-frame transparent overlay, already inside the "
+                                           f"{copy_props.get('platform', 'profile')} safe zone; set start/end on the timeline"}}
+                 if a.overlay else
+                 {"plan_clip": {"src": rel, "in": 0, "out": round(duration, 3),
+                                "note": f"{name} (brand kit); its text is baked in: re-render it to change it"}})
+        ok(output=str(out), width=w, height=h, duration=float(oi.get("duration") or duration), fps=oi.get("fps"),
+           aspect=aspect, props=copy_props, ignored_props=ignored, brand=brand_info,
+           safe_zone=copy_props.get("safe_zone"), timings=timings, **entry)
+        return
 
     # 3. scene
     w, h = SIZES[aspect]
@@ -663,16 +844,18 @@ def main():
     if a.scene_only:
         progress("done", 100, "Scene ready")
         ok(output=str(scene), scene=str(scene), duration=scene_dur, width=w, height=h, fps=info.get("fps"),
-           aspect=aspect, aspect_from=aspect_from, props=props, ignored_props=ignored, scene_only=True, timings=timings)
+           aspect=aspect, aspect_from=aspect_from, props=copy_props if tpl.get("brand") else props,
+           ignored_props=ignored, brand=brand_info, scene_only=True, timings=timings)
         return
 
     # 4. music + sfx
     music = None
     sfx_files: list[str] = []
     if sound:
-        progress("music", 72, "Composing the music")
-        music = make_music(job, sound["music"], scene_dur, env)
-        t = lap("music", t)
+        if sound.get("music"):
+            progress("music", 72, "Composing the music")
+            music = make_music(job, sound["music"], scene_dur, env)
+            t = lap("music", t)
         progress("sfx", 76, "Making the sound effects")
         sfx_files = make_sfx(job, sound["sfx_kit"], env)
         t = lap("sfx", t)
@@ -709,8 +892,8 @@ def main():
     timings["total"] = round(time.time() - t0, 2)
     progress("done", 100, "Template video ready")
     ok(output=str(out), duration=fi.get("duration"), width=fi.get("width"), height=fi.get("height"), fps=fi.get("fps"),
-       has_audio=fi.get("has_audio"), loudness_lufs=lufs, aspect=aspect, aspect_from=aspect_from, props=props,
-       ignored_props=ignored, template=a.template, scene=str(scene), scene_duration=scene_dur,
+       has_audio=fi.get("has_audio"), loudness_lufs=lufs, aspect=aspect, aspect_from=aspect_from,
+       props=copy_props if tpl.get("brand") else props, brand=brand_info, ignored_props=ignored, template=a.template, scene=str(scene), scene_duration=scene_dur,
        music=music, sfx=sfx_files, sync=sync, captions=captions, plan=str(job / "plan" / "edit_plan.json"), kept_edits=kept,
        dropped_clips=dropped, safe_zone=zone, file=(fin.get("finish") or {}).get("file"),
        warnings=(fin.get("finish") or {}).get("warnings", []) + ([zone["warning"]] if zone.get("warning") else []),
