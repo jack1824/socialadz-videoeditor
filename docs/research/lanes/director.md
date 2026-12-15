@@ -270,3 +270,22 @@ p=sys.argv[1]+"/plan/edit_plan.json" ... open(p,"w")` ("must use a literal path"
 **Result**: replaying the three eval commands: (1) allowed, (2) allowed, (3) still refused ("deleting files is not
 allowed"), and the agents are now told not to try it. Expected denials on the gym re-run: 0-1.
 `node --test orchestrator/policy.test.mjs`: 10/10; `scripts/check.sh`: pass. Claude usage $0.
+
+---
+
+## Doc and skill follow-ups
+
+| From | Follow-up | Where |
+|---|---|---|
+| orch-flow FU4/FU5 | README env table (`SF_MAX_FIX_ROUNDS` 1, `SF_CRITIC`, `SF_PREFLIGHT_GATE`, `SF_BRIEF`), stage table (repair instead of render/fix; brief, plan, motion/sound, review rows), the flow diagram; CLAUDE.md flow line, who-does-what, layout | `README.md`, `CLAUDE.md` |
+| assets FU6 | README tools list (preflight, make_look, validate_plan, sfx_library, platforms, export_otio) and the music rule (own licensed tracks only, `library/sfx`, `library/music/README.md`) | `README.md` |
+| orch-core | CLAUDE.md: job sessions load only their stage's skills; reachable add-ons (HyperFrames, lower-thirds, animation-principles); jsonq for JSON | `CLAUDE.md` |
+| orch-core | analyze-reference: job sessions cannot run fetch_reference.py / yt-dlp; photo-style: `remove_bg_model` + licence note | skills |
+| evals-brand FU8 | README/CLAUDE.md: brand kit (one file, `tools/brand.py`, brand-kit skill, API), end-card + lower-third templates, eval harness (`evals/run.py`, `evals/README.md`) | `README.md`, `CLAUDE.md` |
+| render-qc FU9 | README template layout line points at the platform safe zone / `data/platforms.json` instead of "9:16 safe zones" | `README.md` |
+| Q7 | short terms note under the reference link (New edit) | `ui/index.html` (in the T11 commit) |
+
+Not done here (wave-4 UI lane, listed for the lead): platform picker + ad checkbox in New edit and the template form
+(render-qc FU3/FU4; the server now validates `options.platform`/`ad` and serves `GET /api/platforms`), the animatic
+`<video>` on the approval panel (orch-flow FU, `job.artifacts.animatic`), the Brand page and template placeholders
+(evals-brand FU7), the studio "Note at playhead" (T13), studio safe-zone guide/caption defaults (render-qc FU8).
