@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "_doc": {
+    "what": "Named colour looks for jobs without a reference. tools/make_look.py turns one into a 33-point .cube LUT with numpy (no third-party LUT files). All parameter sets are StyleForge's own.",
+    "order": "Applied per pixel in display (sRGB 0..1) values, in this order: lift/gamma/gain per channel, contrast curve on luma, saturation.",
+    "lift": "[R, G, B] added to the shadows, fading to 0 at white: x' = gain*x + lift*(1-x). Positive lifts/tints the blacks (matte or tinted shadows).",
+    "gain": "[R, G, B] multiplier, strongest in the highlights. 1 = unchanged.",
+    "gamma": "[R, G, B] mid-tone power: y = x'^(1/gamma). Above 1 brightens the mids, below 1 darkens them.",
+    "contrast": "Slope of the luma curve at `pivot`. Above 1 = an S-curve that keeps pure black and white; below 1 = a matte (flatter) curve that lifts blacks and lowers whites.",
+    "pivot": "Luma (0..1) the contrast curve turns around. Lower pivots keep shadows dark (low-key looks).",
+    "saturation": "Chroma multiplier around Rec.709 luma. 0 = black and white.",
+    "plan_look": "Values to put in plan.look alongside the LUT (render_edl applies them after the LUT). Keep contrast/saturation at 1 here: the LUT already holds them.",
+    "good_for": "Hint for the planner when choosing a look from the brief and the footage."
+  },
+  "default": "clean",
+  "looks": {
+    "clean": {
+      "title": "Clean",
+      "description": "Neutral and tidy: a touch of contrast and colour, no tint. Safe default for products, talking heads and brand ads.",
+      "good_for": ["talking head", "product", "brand ad", "mixed footage"],
+      "lift": [0.0, 0.0, 0.0],
+      "gamma": [1.0, 1.0, 1.0],
+      "gain": [1.0, 1.0, 1.0],
+      "contrast": 1.06,
+      "pivot": 0.45,
+      "saturation": 1.06,
+      "plan_look": {"contrast": 1.0, "saturation": 1.0, "sharpen": 0.2}
+    },
+    "warm-film": {
+      "title": "Warm film",
+      "description": "Warm highlights, softly lifted warm blacks and slightly muted colour, like a print film stock. Add grain.",
+      "good_for": ["lifestyle", "food", "cafe", "travel", "sunset", "nostalgia"],
+      "lift": [0.035, 0.022, 0.0],
+      "gamma": [1.03, 1.0, 0.96],
+      "gain": [1.04, 1.0, 0.9],
+      "contrast": 1.08,
+      "pivot": 0.45,
+      "saturation": 0.88,
+      "plan_look": {"contrast": 1.0, "saturation": 1.0, "grain": 6}
+    },
+    "cool-steel": {
+      "title": "Cool steel",
+      "description": "Cold blue-grey cast, firm contrast and restrained colour. Hard, metallic, serious.",
+      "good_for": ["gym", "sport", "fitness", "tech", "night city", "automotive"],
+      "lift": [0.0, 0.008, 0.03],
+      "gamma": [0.97, 1.0, 1.04],
+      "gain": [0.93, 0.99, 1.06],
+      "contrast": 1.16,
+      "pivot": 0.45,
+      "saturation": 0.78,
+      "plan_look": {"contrast": 1.0, "saturation": 1.0, "sharpen": 0.3}
+    },
+    "teal-warm": {
+      "title": "Teal and warm",
+      "description": "Teal shadows against warm highlights and skin: the blockbuster split, kept moderate so skin stays natural.",
+      "good_for": ["cinematic", "outdoor", "action", "promo", "music"],
+      "lift": [-0.012, 0.02, 0.042],
+      "gamma": [1.0, 1.0, 1.0],
+      "gain": [1.07, 1.0, 0.9],
+      "contrast": 1.12,
+      "pivot": 0.45,
+      "saturation": 1.1,
+      "plan_look": {"contrast": 1.0, "saturation": 1.0}
+    },
+    "moody-low-key": {
+      "title": "Moody low-key",
+      "description": "Dark mids, deep shadows, muted colour and a vignette. Drama and tension; needs well-exposed footage.",
+      "good_for": ["drama", "night", "fashion", "luxury", "intense workout"],
+      "lift": [0.0, 0.0, 0.012],
+      "gamma": [0.86, 0.86, 0.88],
+      "gain": [0.96, 0.96, 0.98],
+      "contrast": 1.22,
+      "pivot": 0.38,
+      "saturation": 0.74,
+      "plan_look": {"contrast": 1.0, "saturation": 1.0, "vignette": true}
+    },
+    "bright-airy": {
+      "title": "Bright airy",
+      "description": "Lifted, light and soft: open mids, gentle matte blacks, slightly cool clean whites, pastel colour.",
+      "good_for": ["wedding", "beauty", "wellness", "home", "daylight interiors", "baby"],
+      "lift": [0.045, 0.045, 0.05],
+      "gamma": [1.16, 1.16, 1.14],
+      "gain": [1.02, 1.03, 1.05],
+      "contrast": 0.92,
+      "pivot": 0.5,
+      "saturation": 0.9,
+      "plan_look": {"contrast": 1.0, "saturation": 1.0}
+    },
+    "black-white": {
+      "title": "Black and white",
+      "description": "Neutral monochrome with a firm S-curve. Timeless; also hides mixed lighting.",
+      "good_for": ["documentary", "portrait", "timeless", "mixed lighting", "gritty"],
+      "lift": [0.0, 0.0, 0.0],
+      "gamma": [1.0, 1.0, 1.0],
+      "gain": [1.0, 1.0, 1.0],
+      "contrast": 1.2,
+      "pivot": 0.45,
+      "saturation": 0.0,
+      "plan_look": {"contrast": 1.0, "saturation": 1.0, "grain": 6}
+    }
+  }
+}
