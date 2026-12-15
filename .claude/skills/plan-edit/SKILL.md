@@ -9,7 +9,8 @@ All paths inside the plan are relative to the job folder; commands run from the 
 
 ```json
 {
-  "output": {"width": 1080, "height": 1920, "fps": 30, "path": "output/final.mp4", "crf": 18, "preset": "veryfast"},
+  "output": {"width": 1080, "height": 1920, "fps": 30, "path": "output/final.mp4", "crf": 18, "preset": "veryfast",
+             "max_bitrate_mbps": 12},
   "clips": [
     {"src": "input/talk.mp4", "in": 12.40, "out": 13.10, "note": "hook: strongest line",
      "speed": 1.0, "focus_x": 0.45, "focus_y": 0.5,
@@ -30,6 +31,8 @@ All paths inside the plan are relative to the job folder; commands run from the 
 ```
 
 Field notes
+- `output.max_bitrate_mbps` caps the exported video bitrate (x264 CRF plus `-maxrate`/`-bufsize`); leave it out for the
+  default (12 at up to 30 fps, 16 above). `0` = no cap (archive masters only, never for upload). `crf` still sets quality.
 - Video clips need `in` + `out` (source seconds, `out` > `in`, inside the clip). Stills need `duration`.
 - Output duration of a clip = (out − in) / speed. Transitions overlap neighbours by `dur`.
 - `transition_in.type`: `cut` or any ffmpeg xfade name: `fade, fadeblack, fadewhite, dissolve, wipeleft/right/up/down,

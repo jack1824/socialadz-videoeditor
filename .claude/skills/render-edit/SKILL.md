@@ -15,6 +15,11 @@ Run from the repo root. `<job>` = the job folder path given in the task (e.g. `w
 | `... --stage finish` | `output/...mp4` — grade, look, overlay graphics, texts, captions, music mix + ducking, SFX, loudness normalisation |
 | `... --stage all` | assemble → captions → finish |
 
+The finished file is H.264 High, yuv420p, a closed 2 s GOP, AAC 48 kHz, `+faststart`, at CRF `output.crf` with the video
+bitrate capped at `output.max_bitrate_mbps` (default 12 Mbps up to 30 fps, 16 above). `finish` returns `file`
+(`bytes`, `mb`, `avg_mbps`, `video_mbps`, `max_bitrate_mbps`, `encode_s`, codecs) and `warnings` (file over 100 MB, video
+bitrate over the cap). Report the size and bitrate to the user; never re-encode the output by hand to shrink it.
+
 Workflow: assemble once → stills → adjust `look`/`texts`/`captions.style`/`focus_x` → stills again → finish once.
 Changing only look/texts/captions/audio needs `finish` only. Changing clips needs `assemble` again.
 
@@ -25,4 +30,6 @@ Errors and fixes
 - `finish failed ... lut3d` → the `.cube` path is wrong or missing; build it (color-match skill) or remove `grade.lut`.
 - `ass`/`subtitles` errors → run `--stage captions` first or disable captions.
 - Text missing → check `start`/`end` against output time (see `<job>/work/timeline.json`), not source time.
+- `warnings` says the file is over 100 MB or over the cap → check `output.max_bitrate_mbps` in the plan (0 or a big
+  number disables the cap). Grain and sharpen on low-resolution footage use up bitrate without adding detail.
 - Music too loud under speech → lower `music_gain_db` (−6 to −10) and keep `duck_music_under_speech: true`.

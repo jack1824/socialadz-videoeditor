@@ -22,6 +22,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -51,7 +52,75 @@ def load_plan(job: Path, plan_path: Path | None) -> dict:
     o.setdefault("path", "output/final.mp4")
     o.setdefault("crf", 18)
     o.setdefault("preset", "veryfast")
+    if o.get("max_bitrate_mbps") is None:
+        o["max_bitrate_mbps"] = default_bitrate_cap(float(o["fps"]))
     return plan
+
+
+# ---------------------------------------------------------------- export encode (bitrate cap, file size)
+BIG_FILE_BYTES = 100_000_000  # finish warns above this even when no platform limit is broken
+
+
+def default_bitrate_cap(fps: float) -> float:
+    """Video bitrate cap in Mbps for 1080p: 12 up to 30 fps, 16 above. An opinion set about 1.5x above YouTube's
+    upload recommendation (8 / 12 Mbps for 1080p SDR at 24-30 / 48-60 fps, [S2]) and well under Instagram's
+    publishing limit (25 Mbps, [S4])."""
+    return 12.0 if fps <= 30.5 else 16.0
+
+
+def vbv_settings(cap_mbps: float, duration: float) -> dict:
+    """x264 VBV numbers that keep the AVERAGE video bitrate at or under cap_mbps (CRF still sets the quality).
+
+    maxrate = 0.97 x cap and bufsize = 2 x maxrate. x264 starts with the buffer vbv-init full (default 0.9), and those
+    bits come on top of maxrate x duration, so a video that sits at the cap the whole time would average above it.
+    vbv-init is scaled with the duration (0.015 per second, between 0.1 and 0.9) so the overshoot stays under 3%:
+    average <= maxrate x (1 + 2 x vbv-init / duration) <= cap for anything 6.7 s or longer."""
+    maxrate = cap_mbps * 0.97
+    init = max(0.1, min(0.9, 0.015 * max(duration, 0.0)))
+    return {"maxrate_kbps": int(maxrate * 1000), "bufsize_kbps": int(2 * maxrate * 1000), "vbv_init": round(init, 3)}
+
+
+def final_video_args(o: dict, duration: float) -> list[str]:
+    """libx264 settings for the delivered file: CRF + bitrate cap, High profile, closed 2 s GOP, yuv420p."""
+    F = float(o["fps"])
+    args = ["-c:v", "libx264", "-preset", str(o["preset"]), "-crf", str(o["crf"])]
+    cap = float(o.get("max_bitrate_mbps") or 0)
+    if cap > 0:  # 0 = no cap (e.g. an archive master); platform exports always have one
+        v = vbv_settings(cap, duration)
+        args += ["-maxrate", f"{v['maxrate_kbps']}k", "-bufsize", f"{v['bufsize_kbps']}k",
+                 "-x264-params", f"vbv-init={v['vbv_init']}"]
+    args += ["-profile:v", "high", "-g", str(max(1, round(F * 2))), "-flags", "+cgop",
+             "-r", str(o["fps"]), "-pix_fmt", "yuv420p"]
+    return args
+
+
+def output_stats(path: Path) -> dict:
+    """Bytes, duration and average bitrates (whole file and video stream) of a finished file."""
+    d = ffprobe(path)
+    fmt = d.get("format") or {}
+    size = int(fmt.get("size") or path.stat().st_size)
+    dur = float(fmt.get("duration") or 0)
+    v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), {})
+    a = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), {})
+    vbr = float(v.get("bit_rate") or 0)
+    abr = float(a.get("bit_rate") or 0)
+    if not vbr and dur:  # some containers carry no per-stream bit_rate: everything but the audio
+        vbr = max(size * 8 / dur - abr, 0)
+    return {"bytes": size, "mb": round(size / 1e6, 2), "duration": round(dur, 3),
+            "avg_mbps": round(size * 8 / dur / 1e6, 2) if dur else None,
+            "video_mbps": round(vbr / 1e6, 2) if vbr else None,
+            "audio_kbps": round(abr / 1e3) if abr else None,
+            "video_codec": v.get("codec_name"), "video_profile": v.get("profile"), "pix_fmt": v.get("pix_fmt"),
+            "audio_codec": a.get("codec_name"), "audio_rate": int(a["sample_rate"]) if a.get("sample_rate") else None}
+
+
+def size_warnings(stats: dict, cap_mbps: float) -> list[str]:
+    w = []
+    if stats["bytes"] > BIG_FILE_BYTES:
+        w.append(f"file is {stats['mb']} MB (over 100 MB)")
+    if cap_mbps and stats.get("video_mbps") and stats["video_mbps"] > cap_mbps:
+        w.append(f"average video bitrate {stats['video_mbps']} Mbps is over the {cap_mbps:g} Mbps cap")
+    return w
 
 
 def rp(job: Path, p: str | None) -> Path | None:
@@ -390,14 +459,20 @@ def finish(job: Path, plan: dict) -> dict:
     out = rp(job, o["path"])
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd += ["-filter_complex", ";".join(fc), "-map", f"[{vlabel}]", "-map", "[aout]", "-t", f"{L:.3f}",
-            "-c:v", "libx264", "-preset", o["preset"], "-crf", str(o["crf"]), "-r", str(o["fps"]), "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out.resolve())]
+            *final_video_args(o, L),
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(out.resolve())]
+    t0 = time.time()
     p = subprocess.run(cmd, cwd=str(job), capture_output=True, text=True)
     if p.returncode != 0:
         die("finish failed:\n" + (p.stderr or "")[-2500:])
+    enc_s = round(time.time() - t0, 1)
     info = media_info(out)
+    stats = output_stats(out)
+    cap = float(o.get("max_bitrate_mbps") or 0)
     return {"output": str(out), "duration": info.get("duration"), "size": f"{info.get('width')}x{info.get('height')}",
-            "loudness": {"target_lufs": target, **loud}}
+            "loudness": {"target_lufs": target, **loud},
+            "file": {**stats, "max_bitrate_mbps": cap or None, "encode_s": enc_s},
+            "warnings": size_warnings(stats, cap)}
 
 
 def stills(job: Path, plan: dict, times: list[float]) -> dict:
