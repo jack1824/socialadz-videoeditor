@@ -45,6 +45,8 @@ Deterministic measurements are already done: ${rel}/analysis/metrics.json, ref_c
 The subagent must write ${rel}/analysis/style_profile.json (schema in the analyze-reference skill) and style_profile.md.` +
     finish(`${rel}/analysis/style_profile.json and style_profile.md`),
 
+  // LUT: the plan stage builds analysis/grade.cube when the plan references it and it is missing (edit-planner.md
+  // says the same); the video-editor reuses it. TODO(T05/T06): build the LUT in the orchestrator before planning.
   plan: (job, rel) => `Job folder: ${rel}
 ${brief(job)}
 ${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}

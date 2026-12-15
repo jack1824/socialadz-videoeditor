@@ -64,14 +64,14 @@ test("stage options pass the SDK skills filter and settings; query options keep 
 
 test("sessionInfo summarises an init message for the job log", () => {
   const i = sessionInfo({
-    model: "claude-opus-5-5", session_id: "s1", skills: ["plan-edit", "remotion:remotion-render"], agents: ["edit-planner", "Explore"],
-    mcp_servers: [{ name: "plugin:playwright:playwright", status: "connected" }], plugins: [{ name: "remotion", path: "/x" }],
+    model: "claude-opus-5-5", session_id: "s1", skills: ["plan-edit", "frontend-design:frontend-design"], agents: ["edit-planner", "Explore"],
+    mcp_servers: [{ name: "plugin:playwright:playwright", status: "connected" }], plugins: [{ name: "frontend-design", path: "/x" }],
   });
   assert.equal(i.skills_count, 2);
-  assert.deepEqual(i.plugin_skills, ["remotion:remotion-render"]);
+  assert.deepEqual(i.plugin_skills, ["frontend-design:frontend-design"]);
   assert.equal(i.agents_count, 2);
   assert.deepEqual(i.mcp_servers, ["plugin:playwright:playwright"]);
-  assert.deepEqual(i.plugins, ["remotion"]);
+  assert.deepEqual(i.plugins, ["frontend-design"]);
 });
 
 test("jobEnv drops a parent Claude Code session's variables but keeps credentials", () => {

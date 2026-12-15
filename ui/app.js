@@ -668,7 +668,7 @@ export function openTemplatePicker({ preselect } = {}) {
         body.innerHTML = `<p class="hint">No templates are installed yet. Templates live in the templates folder of StyleForge.</p>`;
         return;
       }
-      body.innerHTML = `<p class="hint" style="margin-bottom:16px">Ready-made designs rendered on this computer with your text - no Claude usage. Each opens in the studio when it's done.</p>
+      body.innerHTML = `<p class="hint" style="margin-bottom:16px">Ready-made intros and outros to put around your own footage, rendered on this computer with your text - no Claude usage. Each opens in the studio when it's done.</p>
         <ul class="tpl-grid">${list.map(tplCardHTML).join("")}</ul>`;
       bindPreviews(body);
       body.querySelectorAll("[data-use]").forEach((b) => b.addEventListener("click", () => showFields(list.find((t) => t.id === b.dataset.use))));

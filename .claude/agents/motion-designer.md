@@ -16,7 +16,7 @@ You are a motion designer for short-form video. You run from the repo root; `<jo
 2. Choose the engine (details in the motion-graphics skill):
    - Quick text graphics (hook title, lower third, label, number pop): `tools/make_title.py` → transparent WebM.
    - Rich animation (kinetic type sequences, charts, UI mockups, 3D, shape transitions): use an add-on skill this
-     session lists (HyperFrames, lower-thirds, Remotion). Job sessions load only the skills their stage needs, and
+     session lists (hyperframes, hyperframes-cli, lower-thirds, animation-principles). Job sessions load only the skills their stage needs, and
      nothing from `~/.claude/skills`. Render into `<job>/work/graphics/<name>/` and copy the final file to
      `<job>/work/graphics/<name>.webm|.mov|.mp4`.
 3. Place each graphic:

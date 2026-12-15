@@ -48,7 +48,7 @@ const PATTERN_FIRST = new Set(["grep", "egrep", "fgrep", "rg", "jq", "sed", "awk
 // variables that change what a command loads or runs
 const PROTECTED_VARS = /^(PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PYTHONUSERBASE|PYTHONINSPECT|NODE_OPTIONS|NODE_PATH|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|LD_\w+|DYLD_\w+|SF_PY|HOME|SHELL|ZDOTDIR)$/;
 const PY_BIN = /^(python(\d+(\.\d+)?)?|py)$/;
-const NPX_OK = ["hyperframes", "remotion", "@remotion/cli", "iart-motion"];
+const NPX_OK = ["hyperframes", "iart-motion"];
 
 const inside = (p, base) => {
   if (!p || !base) return false;

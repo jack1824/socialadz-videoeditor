@@ -221,3 +221,77 @@ Branch `lane/orch-core`, from `2d4c329` (T00). Claude job-session budget for thi
 **Risks**
 - A budget only stops a session between model calls; one expensive call (or a long subagent run inside one Agent tool
   call) can overshoot the cap. The first call of any stage costs ~$0.24 on this setup (cache write of ~30k tokens).
+
+---
+
+## T12: Clean up dead-weight add-ons, licence traps and doc mismatches
+
+**What changed**
+- `.claude/settings.json`: removed `remotion@remotion` from `enabledPlugins` and the `extraKnownMarketplaces` block (it
+  only held the remotion marketplace). The other 8 dev plugins stay (Q1). Effect on interactive sessions in the repo: the
+  Remotion plugin (14 `remotion:*` skills) is no longer switched on by the project; it stays installed at user scope and can
+  be enabled there (`/plugin`) if wanted. Permissions unchanged. Job sessions: no change (plugins were already off there).
+- `orchestrator/policy.mjs`: npx allowlist is now `hyperframes`, `iart-motion` (`remotion`, `@remotion/cli` removed);
+  test added.
+- `.claude/skills/motion-graphics/SKILL.md`: Remotion row and mention removed; a note that job sessions load only
+  hyperframes/hyperframes-cli/lower-thirds/animation-principles, the other rows are for interactive sessions.
+- `.claude/agents/motion-designer.md`: lists the add-on skills a job session has (no Remotion).
+- `.claude/skills/addon-router/SKILL.md`: rewritten: "Reachable from job sessions" (hyperframes + cli, lower-thirds,
+  animation-principles, make_title, make_sfx, with the stage that loads each) and "Interactive sessions only" (other
+  project add-ons, remotion-video (macOS 15), global ghost-editor / claude-shorts / ffmpeg-skill, vendor-only MotionClone /
+  OpenChatCut, Motion Video Director (no licence)). The `remotion-video` skill stays on disk, in no stage list.
+- `tools/photo_style.py`: `remove_bg` uses `remove_background(rgb, model)` with an explicit `rembg.new_session(model)`
+  (cached) and `remove(..., session=...)`; never rembg's default. `remove_bg_model` (photo plan) must be one of `BG_MODELS`
+  (isnet-general-use [default, Apache-2.0], birefnet-general-lite [MIT], u2net, u2netp, u2net_human_seg, silueta
+  [Apache-2.0]); anything else (e.g. bria-rmbg) stops with a clear error. The model is printed to stderr (the orchestrator
+  turns that into a `tool_log` event) and returned as `remove_bg_model` in the tool's result JSON.
+- `requirements.txt`: upper bounds/pins matching the MAIN `.venv`: numpy<=2.5.5, opencv-python-headless<5.1 and
+  opencv-python<5.1 (scenedetect pulls in the non-headless build), pillow<14, scenedetect<0.8, librosa<1.1,
+  soundfile<0.15, faster-whisper==1.2.1, ctranslate2==4.9.3, onnxruntime==1.32.0, av>=12,<19; yt-dlp unbounded (must stay
+  current). rembg and torch==2.15.0 documented as optional comments (rembg: explicit permissive model, reason given).
+- LUT ownership: `edit-planner.md` no longer says "the video-editor builds it"; now consistent with `prompts.mjs` (plan
+  stage builds `analysis/grade.cube` when the plan references it and it is missing; the video-editor reuses it, and
+  `video-editor.md` step 1 still rebuilds only if missing). TODO notes for T05/T06 (orchestrator builds the LUT) in both.
+- `ui/app.js` (template picker copy only): "Ready-made intros and outros to put around your own footage, rendered on this
+  computer with your text - no Claude usage. ..."
+- `README.md` / `ADDONS.md`: Remotion rows explain macOS 15 and the removal from repo settings; add-on reach in job sessions;
+  pins + the dry-run command; rembg model policy.
+- `tests/test_orch_photo_bg.py` (new, 3 tests; a stand-in `rembg` package on PYTHONPATH records the calls).
+
+**Acceptance tests**
+- `grep -ri remotion orchestrator .claude/agents .claude/skills/motion-graphics`: no output, exit 1 (also checked: MAIN's
+  real `orchestrator/node_modules` has no "remotion" either, so the grep holds after the merge).
+- "A photo job with remove_bg works and the log names the model": rembg is NOT installed in the venv (not installed here:
+  it pulls scikit-image/pymatting and downloads ~180 MB weights on first use; it is optional). Tested with the stand-in
+  package: a `zz-test` photo job with `remove_bg: true` runs `tools/photo_style.py` end to end, writes `a_styled.png`, stderr
+  says `remove_bg: rembg model isnet-general-use (Apache-2.0, ~180 MB)`, the result JSON has `remove_bg_model`, the only
+  `new_session` call is `isnet-general-use`, and `remove()` never runs without a session. `remove_bg_model: "bria-rmbg"`
+  exits 1 with "not allowed". The lead may want one real run after `pip install "rembg>=2.0.60,<3"` (~180 MB model download).
+- "pip install -r requirements.txt --dry-run resolves only macOS <= 14 wheels": `pip install -r requirements.txt --dry-run
+  --ignore-installed --only-binary=:all: --platform macosx_14_0_arm64 --python-version 3.12 --implementation cp --target
+  <scratch> --report <scratch>/report.json` resolved 50 packages, all wheels, highest macOS tag 14.0 (numpy 2.5.5,
+  opencv(-headless) 5.0.0.93, onnxruntime 1.32.0, av 18.1.1, ctranslate2 4.9.3, faster-whisper 1.2.1, scipy 1.18.1: the
+  versions installed in MAIN). Native `pip install -r requirements.txt --dry-run` on this Mac: everything already satisfied.
+  Nothing was installed or downloaded beyond index metadata.
+- `.venv/bin/python -m unittest tests.test_orch_photo_bg`: 3/3; `scripts/check.sh`: pass; `node doctor.mjs --sessions plan
+  photo_plan`: ok, $0.
+
+**Deviations**
+- rembg default model is `isnet-general-use` (Apache-2.0) rather than birefnet-general-lite: smaller download, general
+  objects; birefnet-general-lite (MIT) is allowed via `remove_bg_model`. `birefnet-general` is left out (MIT, but its
+  weights are close to 1 GB, over the 500 MB download limit).
+- The home page's template hint is in `ui/index.html` (not mine): follow-up below.
+
+**Follow-ups (files I don't own)**
+- `ui/index.html` line 51 (home "Pick a start" hint): replace "Templates render on this computer with your text, with no
+  Claude usage." with "Templates are intros and outros around your own footage. They render on this computer with your
+  text, with no Claude usage."
+- `ui/app.js` line ~436 is the New edit page's template description ("A ready-made design rendered on this computer with
+  your text, then opened in the studio."): to match, "A ready-made intro or outro for your own footage, rendered on this
+  computer with your text, then opened in the studio." (outside my one-line T12 allowance).
+- `.claude/skills/photo-style/SKILL.md` line 16/24: add `"remove_bg_model": "isnet-general-use"` to the example and say
+  "`remove_bg: true` writes a transparent PNG with rembg (`pip install "rembg>=2.0.60,<3"`); `remove_bg_model` picks a
+  model with a commercial-use licence from `BG_MODELS` in tools/photo_style.py (default isnet-general-use)".
+- `CLAUDE.md` "Skills in this repo" last sentence: "Third-party video skills ... (HyperFrames, motion skills, ghost-editor, …)
+  are routed by `addon-router`" -> add "job sessions only reach HyperFrames, lower-thirds and animation-principles".
+- `.claude/skills/video-templates/SKILL.md` (render-qc lane): describe templates as intros/outros around original footage.

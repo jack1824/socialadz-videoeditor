@@ -5,11 +5,14 @@ To update one, reinstall it from its source with the command shown.
 
 ## Project skills (`.claude/skills/`)
 
+All of these stay on disk for interactive sessions. Job sessions load only the few their stage needs
+(`orchestrator/stages.mjs`; HyperFrames, lower-thirds and animation-principles are the add-ons among them).
+
 | Skills | Source | Version | Reinstall |
 |---|---|---|---|
 | ffmpeg-usage | ychoi-kr/claude-ffmpeg-skill | see `skills-lock.json` | `npx -y skills add ychoi-kr/claude-ffmpeg-skill -a claude-code --copy -y -s '*'` |
 | hyperframes, hyperframes-cli, hyperframes-registry, media-use, reverse-any-video, style-sampling ("Core Skills") | heygen-com/hyperframes | see `skills-lock.json` | `npx -y skills add heygen-com/hyperframes -a claude-code --copy -y -s hyperframes -s hyperframes-cli -s hyperframes-registry -s media-use -s reverse-any-video -s style-sampling` |
-| animated-infographic, animation-principles, chart-animation, explainer-video, javascript-animation, lower-thirds, motion-art-direction, remotion-video, repo-launch-video, talking-head-b-roll | iart-ai/motion-skills | see `skills-lock.json` | `npx -y skills add iart-ai/motion-skills -a claude-code --copy -y -s '*'` |
+| animated-infographic, animation-principles, chart-animation, explainer-video, javascript-animation, lower-thirds, motion-art-direction, remotion-video (Remotion needs macOS 15: kept on disk, unusable on this Mac, never loaded in job sessions), repo-launch-video, talking-head-b-roll | iart-ai/motion-skills | see `skills-lock.json` | `npx -y skills add iart-ai/motion-skills -a claude-code --copy -y -s '*'` |
 | explainer-default, explainer-engaging, explainer-high-energy, motion-broll, object-separation, sound-effects | Barty-Bart/motion-graphics | see `skills-lock.json` | `npx -y skills add Barty-Bart/motion-graphics -a claude-code --copy -y -s '*'` |
 | threejs-* (13 skills) | cloudai-x/threejs-skills | see `skills-lock.json` | `npx -y skills add cloudai-x/threejs-skills -a claude-code --copy -y -s '*'` |
 
@@ -70,10 +73,18 @@ Fallback without compiling: `brew install micromamba && micromamba create -y -p 
 
 `vendor/user-skills/` and `vendor/ghost-editor/` hold copies only. Claude Code loads those skills from `~/.claude/skills`, not from here.
 
-## Python pin
+## Python pins
 
-`requirements.txt` pins `av<19`. PyAV 19 removed the `metadata_errors` argument of `av.open()`, which faster-whisper 1.2.1
-still passes, so automatic captions failed with a `TypeError`.
+This Mac runs macOS 14.0 and cannot compile, so `requirements.txt` keeps every package on versions with macOS 14.0
+arm64 wheels: upper bounds on numpy, opencv (5.1+ wheels need macOS 15), pillow, librosa, soundfile, scenedetect, and exact
+pins for faster-whisper 1.2.1, ctranslate2 4.9.3 and onnxruntime 1.32.0 (the tested set; torch 2.15.0 is noted as optional).
+`av<19`: PyAV 19 removed the `metadata_errors` argument of `av.open()`, which faster-whisper 1.2.1 still passes, so
+automatic captions failed with a `TypeError`. Check a fresh install without installing anything:
+`.venv/bin/python -m pip install -r requirements.txt --dry-run --ignore-installed --only-binary=:all: --platform macosx_14_0_arm64 --python-version 3.12 --target /tmp/sf-dry`.
+
+rembg (optional, photo background removal) is not in `requirements.txt`. `tools/photo_style.py` always passes an explicit
+model with a commercial-use licence (default `isnet-general-use`, Apache-2.0; `remove_bg_model` in the photo plan picks
+another from its `BG_MODELS` list) and never rembg's default model, which needs a paid licence for commercial use.
 
 ## Python packages added to `.venv` beyond `requirements.txt`
 

@@ -228,6 +228,7 @@ test("deletes, network, privilege and shells stay denied", () => {
   denied("awk 'BEGIN{system(\"rm x\")}'", /awk programs/);
   denied("awk '{print > \"/tmp/x\"}' a", /awk programs/);
   denied("node -e 1", /shells/);
+  denied("npx -y create-video@latest", /npx may only run hyperframes, iart-motion/);
   denied("cat 'unclosed", /could not check/);
   denied("cat <(ls)", /could not check/);
   denied("frobnicate", /command 'frobnicate' is not allowed/);

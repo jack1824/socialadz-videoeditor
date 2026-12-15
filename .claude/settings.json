@@ -29,15 +29,6 @@
     "commit-commands@claude-plugins-official": true,
     "skill-creator@claude-plugins-official": true,
     "pyright-lsp@claude-plugins-official": true,
-    "typescript-lsp@claude-plugins-official": true,
-    "remotion@remotion": true
-  },
-  "extraKnownMarketplaces": {
-    "remotion": {
-      "source": {
-        "source": "github",
-        "repo": "remotion-dev/claude-code-plugin"
-      }
-    }
+    "typescript-lsp@claude-plugins-official": true
   }
 }

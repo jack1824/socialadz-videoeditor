@@ -153,7 +153,7 @@ cd styleforge && claude
 | `.claude/skills/style-library` | saving/reusing styles |
 | `.claude/skills/video-templates` | adding a ready-made template: format, fonts and licences, determinism, safe zones, gallery assets |
 | `.claude/skills/timeline-edit` | how studio lanes map to the plan; editing without undoing the user's changes |
-| `.claude/skills/motion-graphics` | built-in title renderer + hand-off to HyperFrames/Remotion/motion skills |
+| `.claude/skills/motion-graphics` | built-in title renderer + hand-off to HyperFrames/motion skills |
 | `.claude/skills/sound-design` | SFX kit + placement and level rules |
 | `.claude/skills/addon-router` | which installed third-party skill to use for what |
 | `.claude/settings.json` | permissions for interactive use (tools allowed, edits to tools/ and orchestrator/ denied) |
@@ -170,7 +170,9 @@ live in `~/.claude/skills/ghost-editor` because its scripts hardcode that path:
 ./scripts/install-addons.sh ghost-editor claude-shorts   # pick groups
 # Windows: powershell -ExecutionPolicy Bypass -File scripts\install-addons.ps1 recommended
 ```
-The `addon-router` skill tells StyleForge's agents when to use each one; outputs come back onto the studio timeline.
+The `addon-router` skill says which add-on fits which request. Job sessions reach only HyperFrames, lower-thirds and
+animation-principles (each stage loads its own short skill list); the rest are for interactive `claude` sessions.
+Outputs come back onto the studio timeline.
 
 | # (post) | Repo (corrected where the post had a typo) | Group | What it really is |
 |---|---|---|---|
@@ -189,7 +191,7 @@ The `addon-router` skill tells StyleForge's agents when to use each one; outputs
 | 14 | `heygen-com/hyperframes` | hyperframes | HTML/CSS/JS → MP4 motion graphics with agent skills; Node 22.19+ |
 | 15 | `zhuyansen/awesome-claude-video-skills` | awesome | a catalogue (~300 repos), cloned to `vendor/` for browsing |
 | – | `0xsline/OpenChatCut` | openchatcut | separate local NLE with multi-track timeline + agent chat (AGPL-3.0, Node 24) |
-| – | `remotion-dev/skills`, `Comfy-Org/comfy-local-mcp` | manual | Remotion skills (`npx remotion skills add` inside a Remotion project); ComfyUI MCP via `.mcp.json.example` |
+| – | `remotion-dev/skills`, `Comfy-Org/comfy-local-mcp` | manual | Remotion needs macOS 15, so it is not used here (this Mac runs macOS 14.0): the Remotion plugin is no longer enabled in `.claude/settings.json` (it stays installed at user scope) and job sessions cannot run `npx remotion`. ComfyUI MCP via `.mcp.json.example` |
 
 Third-party skills run code on your machine - read their SKILL.md/scripts before first use.
 
