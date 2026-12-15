@@ -39,10 +39,10 @@ At most 3 lanes run at once. Each lane is a general-purpose Opus 5.5 subagent in
 | 1 | `render-qc` | T04, T08, T07 | `tools/{render_edl,make_captions,render_template,qc,platforms}.py`, `data/platforms.json`, `.claude/skills/{plan-edit,render-edit,social-captions,video-templates,qc-check,platform-profiles}/`, `tests/test_render_*.py`, `tests/test_qc*.py`, `tests/test_platforms.py` |
 | 1 | `assets` | T18, T14, T23 | `tools/{make_look,sfx_library,make_sfx,export_otio}.py`, `data/looks.json`, `library/**`, `.claude/skills/{color-match,sound-design}/SKILL.md`, `tests/test_{look,sfx,otio}*.py` |
 | 2 | `orch-flow` | T05, T06, T09 | orchestrator `*.mjs` (not `studio.mjs`/`server.mjs`), `.claude/agents/*.md`, `tools/{validate_plan,preflight,index_footage}.py`, `ui/app.js` (stage strip + preflight warnings) |
-| 2 | `render-media` | T19, T25, T15, T16 | `tools/{render_edl,make_captions,common,make_lut}.py`, `.claude/skills/{plan-edit,render-edit,social-captions}/` |
+| 2 | `render-media` | T25, T15, T16, T17 (tool) | `tools/{render_edl,make_captions,common,make_lut}.py`, `.claude/skills/{plan-edit,render-edit,social-captions}/` |
 | 2 | `evals-brand` | T24, T10 (assets: brand/, templates, brand-kit skill, make_title), T17 (tool) | `evals/**`, `brand/**`, `templates/{end-card,lower-third}/**`, `.claude/skills/brand-kit/`, `tools/{make_title,cleanup_speech,starter_plan}.py` |
 | 3 | `director` | T13, T11, T10 (integration) | orchestrator `*.mjs` incl. `server.mjs`, `studio.mjs`, `orchestrator/schemas/`, `.claude/agents/*.md`, `.claude/skills/{creative-brief,qc-check}/`, `ui/app.js`, `ui/index.html`, `CLAUDE.md`, `README.md` |
-| 3 | `render-adv` | T20, T21, T27, T22 | `tools/{render_edl,index_footage,find_subject,subject_mask,export_versions}.py`, `.claude/skills/{plan-edit,timeline-edit,motion-graphics}/` |
+| 3 | `render-adv` | T19, T20, T27, T21, T22 | `tools/{render_edl,index_footage,find_subject,subject_mask,export_versions}.py`, `.claude/skills/{plan-edit,timeline-edit,motion-graphics}/` |
 | 4 | `ui` | UI wiring for T08-T27 (studio + app) | `ui/**`, `orchestrator/{studio,server}.mjs` |
 | 4 | `vo` | T26 | `tools/draft_vo.py`, `.venv-tts` (not committed), `.claude/skills/creative-brief/SKILL.md` |
 
@@ -62,6 +62,9 @@ critic tests); final eval + gym re-edit <= $12. Lead stops if the running total 
 | T02 | done | 3b0b39a | node tests 8; replay of all 192 gym tool calls: 6 denied vs 17 (2 real `rm`, 4 `exec` workarounds) | policy runs as PreToolUse hook (before allow rules) + canUseTool; stricter: yt-dlp/fetch_reference/MCP from outside .mcp.json denied in jobs; tools/jsonq.py added |
 | T03 | done | 3dc4ec2 | live budget test ($0.24): hook denied /tmp write and cross-job Write; stopped with error_max_budget_usd; usage saved; budget tests 10 | agents `model: claude-opus-5-5` (docs + SDK accept full ids; live init confirmed); effort high for brief/plan/review, medium else; max turns 40; budgets per Q2, env-configurable |
 | T12 | done | 46f0990, 32283a2 | `grep -ri remotion orchestrator .claude/agents .claude/skills/motion-graphics` empty; rembg explicit isnet-general-use (tested with stand-in; rembg not installed); pip dry-run resolves only <= macOS 14 wheels | |
+| T04 | done | 9ba4064 (lane/render-qc, merged b9507ff) | gym re-render 340,864,247 -> 43,424,507 bytes; video 91.5 -> 11.5 Mbps (cap 12); -14.0 LUFS kept; H.264 High, faststart, GOP <= 2 s | triple encode left as is (not in spec) |
+| T08 | done | 9b2a724, fix-up a153029 | data/platforms.json (reels default, reels_ad, shorts(_ad), tiktok(_ad), generic) + tools/platforms.py; captions measured inside the reels_ad zone | lead fix-up: organic profiles use a looser 'house' zone (y 0.10-0.78, x 0.10-0.90); ads keep Meta 14/35/6 % (Q3) |
+| T07 | done | 7606e63 | QC on the old gym render: 32 shots (was 3), fails size/bitrate; reference-leak check flags a graded copy (1.0 / 0.975) and passes an unrelated clip; QC 57 s -> 19.5 s | reuse and upscale are notes, not failures; caption speed fails when >10% of chunks exceed 20 cps |
 
 ## Follow-up registry (changes a lane needed in files it did not own)
 
@@ -74,6 +77,10 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
 | assets | studio Look picker, rights check / 409 on ad export, library SFX in studio, hand-off button | wave 4 `ui` |
 | assets | README tools list + music rules; render-edit skill hand-off line; doctor otio check | wave 3 `director` (README), wave 2 `render-media` (render-edit) , `orch-flow` (doctor) |
 | orch-core | ui/index.html:51 + ui/app.js:436 template wording | wave 4 `ui` |
+| render-qc | motion-designer.md:22 + qc-reviewer.md:17 use platforms.py; prompts brief() names the profile; platform-profiles skill in stage lists | wave 3 `director` |
+| render-qc | ui/index.html + app.js platform/ad picker; server.mjs validate + GET /api/platforms; studio caption/text defaults + safe-zone guide | wave 4 `ui` (server.mjs part: wave 3 `director`) |
+| render-qc | templates/magic-school declare safe_zone and fit the strict zone | wave 2 `evals-brand` |
+| render-qc | evals/metrics.py: read timeline.detected_cuts, file.mb, video_mbps, checks | wave 2 `evals-brand` |
 | orch-core | CLAUDE.md (per-stage skills; reachable add-ons); photo-style, analyze-reference, lower-thirds, video-templates skill notes; jsonq in skills | wave 3 `director` (CLAUDE.md, skills it owns) / lead |
 
 ## Usage so far (job-session Claude usage, Q10)
@@ -86,12 +93,15 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
 
 ## Resume here
 
-- Merged: wave 0 (T00), wave 1 `assets` (T18 T14 T23), `orch-core` (T01 T02 T03 T12). Pushed.
-- In flight: wave 1 `render-qc` (T04 T08 T07).
-- Next: when `render-qc` returns, review + merge, then dispatch wave 2 (`orch-flow` T05 T06 T09, `render-media` T19 T25
-  T15 T16, `evals-brand` T24 T10-assets T17-tool), handing each its follow-ups from the registry above.
-- Lane branches live in the parent repo `/Users/arpitverma/Desktop/videoedit/.git` (the Agent tool's worktrees are made
-  there): fetch with `git fetch /Users/arpitverma/Desktop/videoedit lane/<name>:lane/<name>`.
+- Merged: wave 0 (T00); wave 1 all lanes: `assets` (T18 T14 T23), `orch-core` (T01 T02 T03 T12), `render-qc` (T04 T08 T07)
+  + lead fix-up a153029 (organic safe zone). Pushed.
+- In flight: wave 2 `orch-flow` (T05 T06 T09), `render-media` (T25 T15 T16 T17-tool), `evals-brand` (T24 T10-assets).
+- Lane plan change: T19 moved to wave 3 `render-adv` (it needs T09's index_footage/preflight, owned by `orch-flow` in wave
+  2); T17's tool moved to `render-media` (it needs T16's transcript format). T24's real gym-01 run is done by the lead
+  after wave 2 merges (the pipeline changes in wave 2), so `evals-brand` spends $0.
+- Next: wave 3 `director` (T13 T11 + T10 integration + follow-ups), `render-adv` (T19 T20 T27 T21 T22).
+- Lane branches live in the parent repo `/Users/arpitverma/Desktop/videoedit/.git`: fetch with
+  `git fetch /Users/arpitverma/Desktop/videoedit lane/<name>:lane/<name>`.
 - Job-session usage: $0.24 of $25.
 - How to resume: read this file, `git log --oneline feature/research-upgrades`, fetch any finished `lane/*` from the
   parent repo, merge, `scripts/check.sh`, push, continue the lane plan.
