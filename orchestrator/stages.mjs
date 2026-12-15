@@ -29,20 +29,19 @@ export const STAGES = {
   analyze: { agents: ["style-analyst"], skills: ["analyze-reference"], effort: "medium", budget: "analyze" },
   // T11 (creative brief) is not wired yet; the row exists so its budget and effort live in one place.
   brief: { agents: [], skills: [], effort: "high", budget: "brief" },
-  // The plan stage runs edit-planner, then motion-designer / sound-designer when the style calls for them.
-  plan: {
-    agents: ["edit-planner", "motion-designer", "sound-designer"],
-    skills: ["plan-edit", "timeline-edit", "color-match", "motion-graphics", "sound-design", "hyperframes", "lower-thirds"],
-    effort: "high",
-    budget: "plan",
-  },
+  // Plan, motion and sound run their specialist as the session itself (T06). The planner ends with tools/validate_plan.py;
+  // the orchestrator renders the rough cut, stills and animatic after it (render_edl.py is refused in these stages).
+  // motion / sound run only when the planner asks for them in plan/passes.json.
+  plan: { agents: ["edit-planner"], skills: ["plan-edit", "timeline-edit", "color-match"], effort: "high", budget: "plan", topLevel: true, denyScripts: NO_RENDER },
   motion: {
     agents: ["motion-designer"],
     skills: ["motion-graphics", "timeline-edit", "hyperframes", "hyperframes-cli", "lower-thirds", "animation-principles"],
     effort: "medium",
     budget: "motion",
+    topLevel: true,
+    denyScripts: NO_RENDER,
   },
-  sound: { agents: ["sound-designer"], skills: ["sound-design", "timeline-edit"], effort: "medium", budget: "sound" },
+  sound: { agents: ["sound-designer"], skills: ["sound-design", "timeline-edit"], effort: "medium", budget: "sound", topLevel: true, denyScripts: NO_RENDER },
   // One Claude session when a deterministic step (validation, render, QC hard check) fails; the orchestrator retries once.
   repair: { agents: ["video-editor"], skills: VIDEO_EDITOR_SKILLS, effort: "medium", budget: "repair", topLevel: true, denyScripts: NO_RENDER, maxTurns: 20 },
   review: { agents: ["qc-reviewer"], skills: ["qc-check"], effort: "high", budget: "critic" },

@@ -30,6 +30,6 @@ Do not run `tools/render_edl.py` (the stage refuses it) and do not touch `output
    - captions failed (faster-whisper missing, no speech): set `captions.enabled` to false and note it.
    - technical QC failure (size, fps, duration vs timeline, loudness, black frames): fix the plan value that causes it
      (`output`, `audio.target_lufs`, a `fade_in_black` or a gap); if the plan is right, change nothing and report it.
-3. Check the plan is valid JSON again (`<python> tools/jsonq.py <job>/plan/edit_plan.json --keys`).
+3. Run `<python> tools/validate_plan.py --job <job>` and fix every error it reports (it checks what the render needs).
 
 Reply in at most 5 lines: the cause, what you changed (or why nothing), anything the user should know.

@@ -49,6 +49,10 @@ test("repair runs as the video-editor itself: agent prompt appended, no Agent to
   assert.equal(bashVerdict(cmd, job), null, "other stages may still run it");
   assert.equal(bashVerdict(`.venv/bin/python tools/jsonq.py ${rel}/plan/edit_plan.json --keys`, job, { denyScripts: ["render_edl.py"] }), null);
   assert.equal(typeof makePolicy(job, undefined, { denyScripts: ["render_edl.py"] }).hooks.PreToolUse[0].hooks[0], "function");
+  // look/LUT previews and sheets are writes too: inside the job only
+  assert.equal(bashVerdict(`.venv/bin/python tools/make_look.py --sheet ${rel}/analysis/looks_sheet.jpg --source ${rel}/input`, job), null);
+  assert.match(bashVerdict(`.venv/bin/python tools/make_look.py --sheet /tmp/looks.jpg --source ${rel}/input`, job), /inside the job folder|job folder/);
+  assert.match(bashVerdict(`.venv/bin/python tools/make_lut.py --reference ${rel}/reference --source ${rel}/input --out ${rel}/analysis/g.cube --preview=../x.jpg`, job), /job folder/);
 });
 
 // ---------- tiny synthetic jobs ----------
@@ -157,3 +161,142 @@ test("assemble key: clips and sources matter, sound/text edits do not", () => {
   assert.notEqual(assembleKey(a, dir), assembleKey(c, dir));
   assert.equal(assembledUpToDate(dir, a), false);
 });
+
+// ---------- T06: plan check, rough cut, passes, stills + animatic ----------
+const { pickStillTimes, animaticLabels, passRequest, startJob } = pipeline;
+const { stageSkillUniverse } = await import("./stages.mjs");
+
+test("plan, motion and sound run their specialist as the session; render_edl is refused there; sound-effects is never loaded", () => {
+  const job = path.join(JOBS_DIR, "zz-test-flow-opts");
+  for (const [stage, agent] of [["plan", "edit-planner"], ["motion", "motion-designer"], ["sound", "sound-designer"]]) {
+    assert.equal(stageAgent(stage), agent);
+    const q = stageQueryOptions({ jobDir: job, stage });
+    assert.match(q.systemPrompt.append, new RegExp(`Your role in this stage: ${agent}`));
+    assert.deepEqual(q.disallowedTools, ["Agent", "Task"]);
+    assert.deepEqual(STAGES[stage].denyScripts, ["render_edl.py"]);
+  }
+  assert.deepEqual(STAGES.plan.skills, ["plan-edit", "timeline-edit", "color-match"]);
+  for (const stage of Object.keys(STAGES)) assert.ok(!stageSkillUniverse(stage).includes("sound-effects"), stage);
+  assert.equal(FLOW.video.pre.join(","), "prepare,analyze,plan,rough_cut,motion,sound,preview");
+});
+
+test("still times: hook, end, each transition type once, texts; 4-6 of them", () => {
+  const plan = { clips: [{}, { flash: true }, { transition_in: { type: "smoothleft", dur: 0.15 } }, { transition_in: { type: "smoothleft", dur: 0.15 } }, { transition_in: { type: "dissolve", dur: 0.3 } }, {}],
+    texts: [{ text: "x", start: 8, end: 9 }] };
+  const timeline = { duration: 12, clips: [0, 2, 4, 6, 8, 10].map((s, i) => ({ i, start: s, dur: 2 })) };
+  const t = pickStillTimes(timeline, plan);
+  assert.deepEqual(t, [1, 2.12, 4.08, 8.15, 8.5, 11.7]);
+  assert.ok(pickStillTimes({ duration: 3, clips: [{ start: 0, dur: 3 }] }, { clips: [{}] }).length >= 2);
+  assert.deepEqual(pickStillTimes(null, null), [0.5]);
+  const labels = animaticLabels(timeline, { clips: [{ note: "OPEN dim: steel plate rack under cold top light" }] });
+  assert.equal(labels[0].text, "1 OPEN dim: steel plate r…");
+  assert.equal(labels[1].text.startsWith("2 "), true);
+});
+
+test("passes.json: a string or {what} asks for a pass; null, false or no file does not", () => {
+  const dir = path.join(JOBS_DIR, "zz-test-flow-passes");
+  fs.mkdirSync(path.join(dir, "plan"), { recursive: true });
+  try {
+    assert.equal(passRequest(dir, "motion"), null);
+    fs.writeFileSync(path.join(dir, "plan", "passes.json"), JSON.stringify({ motion: null, sound: "hits on the 3 flashes" }));
+    assert.equal(passRequest(dir, "motion"), null);
+    assert.equal(passRequest(dir, "sound"), "hits on the 3 flashes");
+    fs.writeFileSync(path.join(dir, "plan", "passes.json"), JSON.stringify({ motion: { what: "hook title" }, sound: { needed: false } }));
+    assert.equal(passRequest(dir, "motion"), "hook title");
+    assert.equal(passRequest(dir, "sound"), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function wav(file, secs = 0.3) {
+  const r = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", `sine=f=900:d=${secs}`, file]);
+  assert.equal(r.status, 0, String(r.stderr));
+}
+async function waitGate(id, ms = 120000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    const j = readJob(id);
+    if (["awaiting_approval", "failed", "cancelled"].includes(j.status)) return j;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`job ${id} did not reach a gate`);
+}
+
+test("after planning the orchestrator renders once: assemble + stills, animatic; only requested passes run", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
+  const id = "zz-test-flow-roughcut";
+  const dir = makeJob(id, []);
+  fs.rmSync(path.join(dir, "plan", "edit_plan.json"));
+  updateStatus(id, "created");
+  const calls = [];
+  setClaudeRunner(async ({ stage, prompt }) => {
+    calls.push(stage);
+    if (stage === "plan") {
+      assert.match(prompt, /validate_plan\.py --job workspace\/jobs\/zz-test-flow-roughcut/);
+      assert.match(prompt, /Do NOT run tools\/render_edl\.py/);
+      fs.writeFileSync(path.join(dir, "plan", "edit_plan.json"), JSON.stringify({
+        output: { width: 180, height: 320, fps: 15, preset: "ultrafast" },
+        clips: [{ src: "input/a.mp4", in: 0, out: 0.8, note: "hook" }, { src: "input/a.mp4", in: 0.8, out: 2, note: "end", transition_in: { type: "fade", dur: 0.2 } }],
+        texts: [{ text: "Hi", start: 0.2, end: 0.9, y: 0.3 }], sfx: [], captions: { enabled: false } }));
+      fs.writeFileSync(path.join(dir, "plan", "passes.json"), JSON.stringify({ motion: null, sound: "a pop on the fade" }));
+    }
+    if (stage === "sound") {
+      assert.match(prompt, /a pop on the fade/);
+      wav(path.join(dir, "work", "sfx", "pop.wav"));
+      const p = JSON.parse(fs.readFileSync(path.join(dir, "plan", "edit_plan.json"), "utf8"));
+      p.sfx = [{ src: "work/sfx/pop.wav", start: 0.7, gain_db: -8 }];
+      fs.writeFileSync(path.join(dir, "plan", "edit_plan.json"), JSON.stringify(p));
+    }
+    return { text: `${stage} done`, cost: 0, usage: null };
+  });
+  fs.mkdirSync(path.join(dir, "work", "sfx"), { recursive: true });
+  try {
+    startJob(id, "plan");
+    const j = await waitGate(id);
+    assert.equal(j.status, "awaiting_approval", j.error);
+    assert.deepEqual(calls, ["plan", "sound"], "motion was not requested");
+    const ev = events(dir);
+    const renders = ev.filter((e) => e.type === "tool" && e.name === "render_edl.py");
+    assert.deepEqual(renders.map((e) => e.detail.split("--stage ")[1].split(" ")[0]), ["assemble", "stills"]);
+    assert.ok(renders.every((e) => e.who === "orchestrator"));
+    assert.ok(ev.some((e) => e.type === "info" && /No motion pass requested/.test(e.text)));
+    for (const f of ["work/assembled.mp4", "work/stills/stills_sheet.jpg", "work/animatic.mp4"]) assert.ok(fs.existsSync(path.join(dir, f)), f);
+    assert.equal(j.plan_check.valid, true);
+    assert.ok(!fs.existsSync(path.join(dir, "plan", "passes.json")) || calls.includes("sound"));
+  } finally {
+    setClaudeRunner(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an invalid plan gets one repair (with the validation errors) before the rough cut", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
+  const id = "zz-test-flow-invalid";
+  const dir = makeJob(id, [{ src: "input/a.mp4", in: 0, out: 7.5 }]); // the source is 2 s long
+  updateStatus(id, "created");
+  const calls = [];
+  setClaudeRunner(async ({ stage, prompt }) => {
+    calls.push({ stage, prompt });
+    if (stage === "repair") {
+      const p = path.join(dir, "plan", "edit_plan.json");
+      fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace(/"out":\s*7\.5/, '"out": 1.9'));
+    }
+    return { text: "ok", cost: 0, usage: null };
+  });
+  try {
+    startJob(id, "rough_cut");
+    const j = await waitGate(id);
+    assert.equal(j.status, "awaiting_approval", j.error);
+    assert.deepEqual(calls.map((c) => c.stage), ["repair"]);
+    assert.match(calls[0].prompt, /The edit plan failed validation/);
+    assert.match(calls[0].prompt, /out 7\.5 is past the end of the source/);
+    assert.deepEqual(j.history.map((h) => h.stage), ["rough_cut", "repair", "rough_cut", "motion", "sound", "preview"]);
+  } finally {
+    setClaudeRunner(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function updateStatus(id, status) {
+  const j = readJob(id);
+  writeJob({ ...j, status, stage: null });
+}

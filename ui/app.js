@@ -15,6 +15,7 @@ const STAGES = {
     ["prepare", "Measure", "reference + your clips"],
     ["analyze", "Read style", "style-analyst"],
     ["plan", "Plan cuts", "edit-planner"],
+    ["rough_cut", "Rough cut", "local + passes"],
     ["approval", "Your OK", "approve or change"],
     ["finish", "Render", "local; Claude only repairs"],
     ["qc", "QC", "checks + qc-reviewer"],
@@ -58,11 +59,15 @@ const STAGE_EXTRA = {
   fix: "Fixes", photo_fix: "Fixes", render_preview: "Preview render", render_stills: "Stills", render_finish: "Finish render",
   render_final: "Render final", studio_ask: "Studio change", template_render: "Re-render template",
   render: "Render", review: "Critic", repair: "Repair (Claude)",
+  motion: "Motion pass", sound: "Sound pass", preview: "Stills + animatic",
 };
 // Stages drawn on another stage's frame of the strip: sub-steps, and stage names of jobs made before the
 // deterministic render (render, fix). A repair shows on the step it repairs.
-const STRIP_ALIAS = { review: "qc", fix: "qc", render: "finish", photo_fix: "photo_review" };
-const stripStage = (job) => (job.stage === "repair" ? (job.repair_for === "qc" ? "qc" : job.repair_for || "finish") : STRIP_ALIAS[job.stage] || job.stage);
+const STRIP_ALIAS = { review: "qc", fix: "qc", render: "finish", photo_fix: "photo_review", motion: "rough_cut", sound: "rough_cut", preview: "rough_cut" };
+const stripStage = (job) => {
+  const st = job.stage === "repair" ? job.repair_for || "finish" : job.stage;
+  return STRIP_ALIAS[st] || st;
+};
 function stageName(stage, flow) {
   const hit = (list) => list?.find((s) => s[0] === stage)?.[1];
   return hit(STAGES[flow]) || STAGE_EXTRA[stage] || Object.values(STAGES).map(hit).find(Boolean) || String(stage || "").replace(/_/g, " ");

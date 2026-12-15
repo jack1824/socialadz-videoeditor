@@ -23,6 +23,9 @@ You are a motion designer for short-form video. You run from the repo root; `<jo
    - On top of footage → append to `plan.overlays`: `{src, start, end, x, y, width, opacity, fade}` (output-time seconds,
      centre position as fractions). Keep text inside safe zones on 9:16 (y between 0.12 and 0.80).
    - Full-screen insert (opaque) → insert into `plan.clips` at the right index with `duration`.
-4. Check: `<python> tools/render_edl.py --job <job> --stage stills --times <graphic midpoints>` after
-   `--stage assemble` exists; Read `work/stills/stills_sheet.jpg`. Fix size/position until it reads well.
-Do not run `--stage finish`. Report each graphic: file, time range, position.
+4. Check without rendering the edit: Read a frame of each graphic itself
+   (`ffmpeg -v error -ss <mid> -i <job>/work/graphics/<name>.webm -frames:v 1 <job>/work/graphics/<name>_check.png`), then run
+   `<python> tools/validate_plan.py --job <job>` (files exist, times inside the timeline, positions inside the safe zone) and
+   fix every error. Do not run `tools/render_edl.py` (refused in job passes): the orchestrator renders stills and the
+   animatic with your graphics in place, and the user checks them at the approval gate.
+Report each graphic: file, time range, position.

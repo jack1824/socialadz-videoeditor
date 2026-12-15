@@ -658,7 +658,7 @@ class Checker {
     for (let k = 0; k < rest.length; k++) {
       const v = vals[k];
       if (v == null) continue;
-      const m = v.match(/^(--job|--out|--output|--out-dir|--outdir|-o)(=(.*))?$/);
+      const m = v.match(/^(--job|--out|--output|--out-dir|--outdir|-o|--preview|--sheet)(=(.*))?$/); // make_look/make_lut write --preview/--sheet
       if (!m) continue;
       const target = m[2] ? m[3] : rest[k + 1];
       const d = this.writeTarget(target, st, `${m[1]}`);
