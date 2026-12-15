@@ -1,0 +1,53 @@
+{
+  "id": "gym-01",
+  "description": "The user's real gym job (T00 baseline): 3 phone clips 478x850 + 2 photos, 30 s cinematic brief, no reference, captions on.",
+  "claude": true,
+  "estimate_usd": 3.6,
+  "forecast_usd": {
+    "plan": 2.5,
+    "repair": 0.75,
+    "review": 1.0
+  },
+  "timeout_s": 3600,
+  "baseline": "evals/baseline/gym-01.json",
+  "job": {
+    "type": "video",
+    "title": "gym",
+    "brief": "high-contrast, 30-second cinematic gym edit with gritty documentary realism and sharp rhythm pacing. Starts in a dimly lit iron gym before dawn: close-up of chalk dusting palms, heavy steel plates clinking onto a barbell, and sweat catching cold overhead spotlights. Mid-edit accelerates with fast whip-pans, low-angle tracking shots, and speed ramps during heavy compound lifts (deadlifts, barbell rows, dips), cutting on sharp percussion hits. Around 0:18, transitions into a moody slow-motion sequence showing muscle tension, controlled breathing, and droplets of sweat flying on a final heavy rep. Ends at 0:30 on a crisp hold—lifter racking the weight, chest rising, holding stillness as low bass fades out. Moody shadows, cool steel tones with warm rim light, subtle film grain, no text overlays, 9:16 vertical framing. Fast cuts on the beat.",
+    "options": {
+      "aspect": "9:16",
+      "no_reference": true,
+      "captions": true,
+      "analyze_reference_speech": false
+    }
+  },
+  "inputs": {
+    "dir": "input",
+    "media": [
+      "WhatsApp_Image_2026-12-12_at_22.45.07.jpeg",
+      "WhatsApp_Image_2026-12-14_at_22.48.22.jpeg",
+      "WhatsApp_Video_2026-12-14_at_22.48.37.mp4",
+      "b.mp4",
+      "e.mp4"
+    ],
+    "note": "Copy the five files of workspace/jobs/20261214-230417-1b37/input/ here (they stay on this machine)."
+  },
+  "expect": {
+    "status": "done",
+    "length_s": [
+      15,
+      32
+    ],
+    "platform": "reels",
+    "max_cost_usd": 6,
+    "denials_max": 2,
+    "skills_per_session_max": 8,
+    "output_bytes_max": 60000000,
+    "render_stage_cost_usd": 0,
+    "frame": [
+      1080,
+      1920
+    ]
+  },
+  "why": "Measures T01 (skills), T02 (denials), T04 (bytes), T05 (render cost), T07 (QC shots) against the frozen run. Q14: an honest ~22 s cut is fine."
+}

@@ -105,7 +105,7 @@
       paper: { top: 0.455, h: 0.2, w: 0.45 },
       tag: { w: 0.4, maxPx: 56, minPx: 28, maxH: 0.115, yIn: 0.42 },
       seal: { d: 0.115 },
-      end: { y: 0.76, w: 0.56, maxPx: 60, minPx: 28, maxH: 0.06 },
+      end: { y: 0.745, w: 0.56, maxPx: 60, minPx: 28, maxH: 0.06 },
       castle: { x: 0.5, w: 0.3, base: 1.07 },
       moon: { x: 0.82, y: 0.17, r: 0.075 },
       tilt: 0.13,

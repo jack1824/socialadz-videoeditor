@@ -1,0 +1,37 @@
+{
+  "id": "template-magic-school",
+  "description": "Template job, magic-school intro at 9:16 with the default text: local HyperFrames render, no Claude ($0).",
+  "claude": false,
+  "timeout_s": 900,
+  "job": {
+    "type": "template",
+    "template": "magic-school",
+    "title": "Magic intro",
+    "props": {
+      "title": "StyleForge",
+      "tagline": "Where every edit casts a spell",
+      "end_line": "Follow for more",
+      "accent": "#E8B85A"
+    },
+    "options": {
+      "aspect": "9:16"
+    }
+  },
+  "expect": {
+    "status": "done",
+    "length_s": [
+      14.9,
+      15.1
+    ],
+    "platform": "reels",
+    "max_cost_usd": 0,
+    "denials_max": 0,
+    "output_bytes_max": 60000000,
+    "frame": [
+      1080,
+      1920
+    ],
+    "max_wall_seconds": 900
+  },
+  "why": "Template jobs must stay Claude-free, byte-reproducible and inside the platform caps."
+}

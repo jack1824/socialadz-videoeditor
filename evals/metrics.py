@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Extract comparable job metrics from a StyleForge job folder (logs/events.jsonl, job.json, qc/, output/).
 
-Used by T00 (frozen baseline) and the eval harness (T24). Read-only; never modifies the job.
+Used by T00 (frozen baseline) and the eval harness (T24, evals/run.py). Read-only; never modifies the job.
 
     python3 evals/metrics.py --job workspace/jobs/<id> [--out evals/baseline/<case>.json]
+
+QC: reads v1 reports (shots.shot_count = cuts detected in the picture) and v2 reports (qc_version 2: shots come from
+work/timeline.json; the picture detector only cross-checks it in timeline.detected_cuts). `qc.shots_detected` is
+always "shots the detector found" (v2: detected_cuts + 1) and `qc.shots_planned` the timeline's shot count.
 """
 import argparse
 import json
@@ -63,9 +67,17 @@ def stage_metrics(events):
             s["sessions"] += 1
             s["model"] = e.get("model")
             sk = e.get("skills")
-            s["skills_loaded"] = len(sk) if isinstance(sk, list) else sk
+            n = len(sk) if isinstance(sk, list) else (sk if sk is not None else e.get("skills_count"))
+            s["skills_loaded"] = n
+            s["skills_loaded_max"] = max(s.get("skills_loaded_max") or 0, n or 0)
+            ps = e.get("plugin_skills")
+            if ps is not None or isinstance(sk, list):
+                pn = len(ps) if isinstance(ps, list) else sum(1 for x in sk if ":" in str(x))
+                s["plugin_skills_max"] = max(s.get("plugin_skills_max") or 0, pn)
             ag = e.get("agents")
             s["agents_loaded"] = len(ag) if isinstance(ag, list) else ag
+            if isinstance(e.get("mcp_servers"), list):
+                s["mcp_servers"] = sorted(set(s.get("mcp_servers", [])) | set(map(str, e["mcp_servers"])))
             if "effort" in e:
                 s["effort"] = e["effort"]
         elif t == "result":
@@ -101,10 +113,14 @@ def build(job: Path):
             plan = {}
     qc = {}
     if (job / "qc" / "qc_report.json").exists():
-        qc = json.loads((job / "qc" / "qc_report.json").read_text())
+        try:
+            qc = json.loads((job / "qc" / "qc_report.json").read_text())
+        except json.JSONDecodeError:
+            qc = {}
     out_file = job / "output" / "final.mp4"
     output = probe(out_file) if out_file.exists() else None
     total_cost = round(sum(s["cost_usd"] for s in stages.values()), 4)
+    sessions = [s for s in stages.values() if s.get("sessions")]
     return {
         "job": str(job.relative_to(ROOT)) if str(job).startswith(str(ROOT)) else str(job),
         "status": jobj.get("status"),
@@ -116,15 +132,84 @@ def build(job: Path):
         "render_edl_invocations": render_edl,
         "tool_counts": dict(tools.most_common()),
         "plan_clip_count": len(plan.get("clips", [])),
+        "skills_loaded_max": max((s.get("skills_loaded_max") or s.get("skills_loaded") or 0 for s in sessions), default=None),
+        "plugin_skills_max": max((s.get("plugin_skills_max") or 0 for s in sessions), default=None),
+        "usage": usage_summary(jobj),
+        "stage_seconds": stage_seconds(jobj),
         "output": output,
-        "qc": {
-            "passed": qc.get("passed"),
-            "shots_detected": (qc.get("shots") or {}).get("shot_count"),
-            "loudness_lufs": qc.get("loudness_lufs"),
-            "duration_s": (qc.get("media") or {}).get("duration"),
-            "issues": qc.get("issues"),
-        } if qc else None,
+        "qc": qc_summary(qc) if qc else None,
     }
+
+
+def qc_summary(qc: dict) -> dict:
+    """The QC fields evals compare. v1 and v2 reports give the same keys (v2-only ones are None for v1)."""
+    v = qc.get("qc_version", 1)
+    tl = qc.get("timeline") or {}
+    f = qc.get("file") or {}
+    shots = (qc.get("shots") or {}).get("shot_count")
+    cuts = tl.get("detected_cuts")
+    if v >= 2:
+        detected = cuts + 1 if isinstance(cuts, int) else None
+        planned = tl.get("planned_shots", shots if tl.get("source") == "work/timeline.json" else None)
+    else:  # v1 counted shots from cuts it detected in the picture
+        detected, planned = shots, None
+    checks = qc.get("checks") or {}
+    return {
+        "qc_version": v,
+        "passed": qc.get("passed"),
+        "shots_detected": detected,
+        "cuts_detected": cuts,
+        "shots_planned": planned,
+        "cut_agreement": tl.get("agreement"),
+        "loudness_lufs": qc.get("loudness_lufs"),
+        "true_peak_dbtp": (qc.get("audio") or {}).get("true_peak_dbtp"),
+        "duration_s": (qc.get("media") or {}).get("duration"),
+        "file_mb": f.get("mb"),
+        "file_bytes": f.get("bytes"),
+        "video_mbps": f.get("video_mbps"),
+        "platform": (qc.get("platform") or {}).get("id"),
+        "checks": {k: (c.get("passed") if isinstance(c, dict) else c) for k, c in checks.items()},
+        "issues": qc.get("issues"),
+        "notes_count": len(qc.get("notes") or []),
+    }
+
+
+def usage_summary(jobj: dict) -> dict | None:
+    """job.json usage[] (T03): one entry per Claude stage run, also for failed or stopped runs."""
+    usage = jobj.get("usage")
+    if not isinstance(usage, list):
+        return None
+    by_stage: dict = {}
+    for u in usage:
+        if not isinstance(u, dict):
+            continue
+        st = by_stage.setdefault(str(u.get("stage")), {"runs": 0, "cost_usd": 0.0, "turns": 0, "duration_ms": 0,
+                                                        "denials": 0, "subtypes": []})
+        st["runs"] += 1
+        st["cost_usd"] = round(st["cost_usd"] + float(u.get("total_cost_usd") or 0), 4)
+        st["turns"] += int(u.get("num_turns") or 0)
+        st["duration_ms"] += int(u.get("duration_ms") or 0)
+        st["denials"] += int(u.get("denials") or 0)
+        st["subtypes"].append(u.get("subtype"))
+        for k in ("model", "effort", "max_budget_usd"):
+            if u.get(k) is not None:
+                st[k] = u[k]
+    return {"runs": len(usage), "total_cost_usd": round(sum(s["cost_usd"] for s in by_stage.values()), 4),
+            "job_cost_usd": jobj.get("cost_usd"), "by_stage": by_stage}
+
+
+def stage_seconds(jobj: dict) -> dict:
+    """Wall time per stage run from job.json history (startedAt/endedAt); repeated stages add up."""
+    from datetime import datetime
+    out: dict = {}
+    for h in jobj.get("history") or []:
+        try:
+            a = datetime.fromisoformat(str(h["startedAt"]).replace("Z", "+00:00"))
+            b = datetime.fromisoformat(str(h["endedAt"]).replace("Z", "+00:00"))
+        except (KeyError, ValueError, TypeError):
+            continue
+        out[h.get("stage")] = round(out.get(h.get("stage"), 0) + (b - a).total_seconds(), 2)
+    return out
 
 
 def main():

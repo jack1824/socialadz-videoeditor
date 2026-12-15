@@ -1,0 +1,62 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[{"id":"name","type":"string","label":"Name","default":"","maxLength":32},{"id":"role","type":"string","label":"Role or handle","default":"","maxLength":48},{"id":"accent","type":"color","label":"Accent colour","default":""}]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Brand lower third</title>
+    <!-- Bundled locally so renders never need the network. -->
+    <script src="vendor/gsap.min.js"></script>
+    <!-- Props for this render (text, brand colours, fonts copied into brand/, safe zone, backdrop). A renderer
+         overwrites props.js in its copy of the template (see README.md). -->
+    <script src="props.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; }
+      #root { position: relative; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+      #bg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+      .el { position: absolute; left: 0; top: 0; opacity: 0; will-change: transform, opacity, clip-path; }
+      .txt { white-space: pre; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Brand lower third - default 4 s (props.seconds, 2-6 s):
+        0.00-0.35  accent stripe grows up from the bottom
+        0.12-0.55  panel wipes out from the stripe (brand bar colour)
+        0.30-0.75  name slides in (heading font)
+        0.45-0.90  role / handle slides in (body font, accent colour)
+        D-0.55-D   everything leaves in reverse
+      The block sits at the bottom of props.safe_zone (the job's platform profile zone), aligned left, right or
+      centre (props.align). props.backdrop "brand" draws a brand-colour background for a stand-alone clip; "none"
+      keeps it transparent for an overlay (render_template.py --overlay, VP9 WebM with alpha).
+    -->
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="4"
+      data-fps="30"
+      data-width="1080" data-height="1920"
+    >
+      <canvas id="bg"></canvas>
+      <div id="stripe" class="el"></div>
+      <div id="panel" class="el"></div>
+      <div id="name" class="el txt"></div>
+      <div id="role" class="el txt"></div>
+    </div>
+
+    <script src="src/lower-third.js"></script>
+    <script>
+      window.LowerThird.ready.then(function (lt) {
+        var clock = { t: 0 };
+        var tl = gsap.timeline({ paused: true });
+        tl.to(clock, { t: lt.duration, duration: lt.duration, ease: "none", onUpdate: function () { lt.render(clock.t); } }, 0);
+        lt.render(0);
+        window.__timelines = window.__timelines || {};
+        window.__timelines["main"] = tl;
+      });
+    </script>
+  </body>
+</html>

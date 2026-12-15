@@ -73,6 +73,9 @@ critic tests); final eval + gym re-edit <= $12. Lead stops if the running total 
 | T15 | done | 4f28a16 | `say`+noise fixture: pause noise -7.2 dB (light) / -6.9 dB (strong) vs speech; music exactly -10 dB under speech, no pumping; -14.0 LUFS / -1.5 dBTP | ducking `auto` (speech-timed; none without speech); fix: clip_audio_gain_db now applies without music (gym mix changes) |
 | T16 | done | 143ec4c | word fix -> re-render 2.3 s without re-transcribing; burned text + .srt change; 14 words in 2 s -> 3 chunks at 20.0 cps | stable-ts skipped (source-only, needs torch/openai-whisper); proportional re-timing |
 | T17 | tool done | 4cfe67a | fixture: 2 pauses + "um" + retake found; accept-all 11.84 -> 5.47 s, no word cut | integration (index_footage, starter_plan, studio, planner) = follow-ups (render-adv / ui / director) |
+| T24 | done | 84d64ed, 17801e0, 03feadd (lane/evals-brand, merged 7ab1ef4) | $0 cases through the server, run twice: template-magic-school, studio-only, template-end-card all PASS (23 grades, 0 failed); gym-01 case needs Claude (run by lead) | approves every gate incl. preflight; refuses to approve when the remaining stages would pass the $6 cap; `shots_detected` = detected cuts + 1 for baseline comparability |
+| T10 | assets done | 4c3dc60 | brand/brand.json (placeholder: StyleForge / Where every edit casts a spell / Follow for more; Cinzel + Montserrat OFL) + README for every field (test-enforced); tools/brand.py; end-card + lower-third HyperFrames templates inside the profile safe zone (9:16, 16:9, 1:1; organic + ad) | integration (server API, prompts, captions font, UI) in `director` / `render-adv` / `ui` |
+| magic-school | fix | 49838e1 | declares organic zone; 16:9 end line moved inside; 9:16 render byte-identical to before | still outside the strict ads zone (warning on ad jobs) |
 
 ## Follow-up registry (changes a lane needed in files it did not own)
 
@@ -94,6 +97,9 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
 | render-media | studio: stabilise toggle, voice/ducking controls, captions panel, cleanup proposals; studio.mjs captions/cleanup endpoints | wave 4 `ui` |
 | render-media | edit-planner (stabilise, voice_chain, cleanup takes), video-editor (`--edit` captions), sound-design skill (ducking auto) | `director` (agents) / lead (sound-design) |
 | render-media | index_footage runs cleanup_speech; starter_plan --use-cleanup; preflight suggests voice_chain | `render-adv` |
+| evals-brand | server GET/PUT /api/brand + uploads; prompts brand summary; stages add brand-kit; planner/motion brand lines; README/CLAUDE.md | `director` |
+| evals-brand | make_captions brand caption defaults; render_edl `fontsdir` + brand loudness + logo bug | `render-adv` |
+| evals-brand | Brand page; template fields show brand placeholders; studio "Add lower third" | wave 4 `ui` |
 | orch-core | CLAUDE.md (per-stage skills; reachable add-ons); photo-style, analyze-reference, lower-thirds, video-templates skill notes; jsonq in skills | wave 3 `director` (CLAUDE.md, skills it owns) / lead |
 
 ## Usage so far (job-session Claude usage, Q10)
@@ -107,8 +113,8 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
 
 ## Resume here
 
-- Merged: T00-T09, T12, T14, T15, T16, T17 (tool), T18, T23, T25. Pushed.
-- In flight: `evals-brand` (T24 T10-assets), `director` (T13 T11 T10-integration + docs; reused orch-flow agent),
+- Merged: T00-T09, T10 (assets), T12, T14, T15, T16, T17 (tool), T18, T23, T24, T25. Pushed.
+- In flight: `director` (T13 T11 T10-integration + docs; reused orch-flow agent),
   `render-adv` (T19 T20 T27 T21 T22; reused render-qc/render-media agent).
 - Next: wave 4 `ui` (all studio/app wiring follow-ups) + `vo` (T26) after `director` merges; then final eval + gym-v2.
 - Permission prompts blocked fresh Agent dispatches twice; new lanes reuse finished agents via SendMessage (their worktrees

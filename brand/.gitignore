@@ -1,0 +1,7 @@
+# Your own logo and font files stay on this machine by default (T10); delete a line to commit them.
+# The placeholder fonts (cinzel, montserrat) are tracked.
+logo/*
+!logo/.gitkeep
+fonts/*
+!fonts/cinzel/
+!fonts/montserrat/
