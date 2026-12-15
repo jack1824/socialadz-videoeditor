@@ -1,0 +1,96 @@
+{
+  "case": "studio-only",
+  "frozen_on": "2026-12-16",
+  "source": "evals/run.py (evals/reports/2026-12-16/studio-only.json)",
+  "metrics": {
+    "job": "workspace/jobs/20261215-015438-e521",
+    "status": "done",
+    "stages_run": [
+      "prepare",
+      "starter_plan",
+      "render_final"
+    ],
+    "stages": {
+      "prepare": {
+        "cost_usd": 0.0,
+        "turns": 0,
+        "duration_ms": 0,
+        "denials": 0,
+        "tool_calls": 1,
+        "skill_calls": 0,
+        "sessions": 0
+      },
+      "starter_plan": {
+        "cost_usd": 0.0,
+        "turns": 0,
+        "duration_ms": 0,
+        "denials": 0,
+        "tool_calls": 2,
+        "skill_calls": 0,
+        "sessions": 0
+      },
+      "render_final": {
+        "cost_usd": 0.0,
+        "turns": 0,
+        "duration_ms": 0,
+        "denials": 0,
+        "tool_calls": 3,
+        "skill_calls": 0,
+        "sessions": 0
+      }
+    },
+    "total_cost_usd": 0,
+    "total_denials": 0,
+    "total_skill_calls": 0,
+    "render_edl_invocations": 2,
+    "tool_counts": {
+      "peaks.py": 2,
+      "render_edl.py": 2,
+      "index_footage.py": 1,
+      "starter_plan.py": 1
+    },
+    "plan_clip_count": 3,
+    "skills_loaded_max": null,
+    "plugin_skills_max": null,
+    "usage": null,
+    "stage_seconds": {
+      "prepare": 2.07,
+      "starter_plan": 2.75
+    },
+    "output": {
+      "bytes": 6872081,
+      "duration_s": 7.367,
+      "bitrate_mbps": 7.46
+    },
+    "qc": {
+      "qc_version": 2,
+      "passed": true,
+      "shots_detected": 3,
+      "cuts_detected": 2,
+      "shots_planned": 3,
+      "cut_agreement": 1.0,
+      "loudness_lufs": -13.8,
+      "true_peak_dbtp": -12.0,
+      "duration_s": 7.367,
+      "file_mb": 6.87,
+      "file_bytes": 6872081,
+      "video_mbps": 7.31,
+      "platform": "reels",
+      "checks": {
+        "frame_size": true,
+        "fps": true,
+        "duration": true,
+        "timeline_current": true,
+        "platform": true,
+        "loudness": true,
+        "true_peak": true,
+        "black_frames": true,
+        "freeze_frames": true,
+        "not_silent": true
+      },
+      "issues": [],
+      "notes_count": 2
+    },
+    "wall_seconds": 12.1
+  }
+}
