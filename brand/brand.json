@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "name": "StyleForge",
+  "tagline": "Where every edit casts a spell",
+  "end_line": "Follow for more",
+  "handle": "",
+  "website": "",
+  "logo": {
+    "file": "",
+    "placement": "top-right",
+    "max_width": 0.16,
+    "min_px": 96,
+    "opacity": 1.0
+  },
+  "colors": {
+    "primary": "#13235A",
+    "accent": "#E8B85A",
+    "text": "#F6E7C6",
+    "background": "#0A1234",
+    "caption_highlight": "#E8B85A"
+  },
+  "fonts": {
+    "heading": {
+      "family": "Cinzel",
+      "file": "brand/fonts/cinzel/Cinzel-VariableFont_wght.ttf",
+      "weight": 600,
+      "licence": "brand/fonts/cinzel/OFL.txt"
+    },
+    "body": {
+      "family": "Montserrat",
+      "file": "brand/fonts/montserrat/Montserrat-Bold.ttf",
+      "weight": 700,
+      "licence": "brand/fonts/montserrat/OFL.txt"
+    },
+    "caption": {
+      "family": "Montserrat",
+      "file": "brand/fonts/montserrat/Montserrat-Bold.ttf",
+      "weight": 700,
+      "licence": "brand/fonts/montserrat/OFL.txt"
+    }
+  },
+  "tone": {
+    "do": [
+      "Warm and confident, with a touch of wonder",
+      "Short lines: one idea per line, plain words",
+      "Show the finished result first, then how it was made"
+    ],
+    "dont": [
+      "No hype words (insane, crazy, guaranteed, viral)",
+      "No film, book or game franchise names or look-alikes",
+      "No all-caps sentences or walls of text on screen"
+    ]
+  },
+  "cta": {
+    "lines": [
+      "Follow for more",
+      "Save this for your next edit",
+      "Send this to someone who edits"
+    ],
+    "default": "Follow for more"
+  },
+  "intro_max_seconds": 3,
+  "caption_style": {
+    "font": "caption",
+    "size_px": 64,
+    "color": "#FFFFFF",
+    "highlight": "caption_highlight",
+    "outline_color": "#000000",
+    "outline_px": 5,
+    "uppercase": false,
+    "max_lines": 2
+  },
+  "text_style": {
+    "font": "heading",
+    "color": "text",
+    "stroke_px": 6,
+    "stroke_color": "#000000",
+    "box": ""
+  },
+  "lower_third": {
+    "template": "lower-third",
+    "seconds": 4,
+    "align": "left",
+    "bar": "primary",
+    "accent": "accent",
+    "name_color": "text",
+    "role_color": "accent"
+  },
+  "end_card": {
+    "template": "end-card",
+    "seconds": 4,
+    "background": "background",
+    "show_logo": true,
+    "show_tagline": true,
+    "cta": "default"
+  },
+  "loudness_lufs": -14,
+  "platforms": {}
+}

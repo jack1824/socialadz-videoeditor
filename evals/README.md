@@ -80,6 +80,7 @@ video_bitrate (<= the profile's cap), render_cost (Claude cost of the stages ren
 |---|---|---|---|
 | gym-01 | yes (~$3.60) | the user's gym clips (input/, local only) | T01/T02/T04/T05/T07 numbers vs the frozen run |
 | template-magic-school | no ($0) | none | template jobs stay local, byte-stable, inside the caps |
+| template-end-card | no ($0) | none | brand-aware template (T10): empty props pass the server, brand kit fills them |
 | studio-only | no ($0) | 2 generated clips + 1 photo | "Open studio now" + Render final stay local and working |
 | talking-head-01 | yes (~$4) | user-supplied speech recording | captions, reading speed, cleanup (T16, T17) |
 | landscape-to-vertical-01 | yes (~$3.50) | 2 generated 16:9 clips (or real ones) | reframing to 9:16, no bars |

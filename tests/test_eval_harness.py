@@ -134,6 +134,7 @@ class CaseTest(unittest.TestCase):
             self.assertIn(want, ids)
         flags = {c: harness.load_case(c)["claude"] for c in ids}
         self.assertFalse(flags["template-magic-school"])
+        self.assertFalse(flags["template-end-card"])
         self.assertFalse(flags["studio-only"])
         self.assertTrue(flags["gym-01"])
         self.assertTrue(flags["talking-head-01"])

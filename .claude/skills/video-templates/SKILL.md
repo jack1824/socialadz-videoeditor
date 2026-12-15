@@ -1,12 +1,13 @@
 ---
 name: video-templates
-description: How to add or change a ready-made video template in templates/<id>/ - template.json, props.schema.json and props.default.json, fonts with their licences, a deterministic HyperFrames composition, 9:16 safe zones and 16:9 / 1:1 reflow, measured text fitting, gallery preview assets, licence and IP rules - and how tools/render_template.py and the app use it. Use when creating, editing, reviewing or debugging a template, or when a template job fails.
+description: How to add or change a ready-made video template in templates/<id>/ - template.json, props.schema.json and props.default.json, fonts with their licences, a deterministic HyperFrames composition, platform safe zones and 16:9 / 1:1 reflow, measured text fitting, brand-aware templates (end-card, lower-third) that read the brand kit, overlays with alpha, gallery preview assets, licence and IP rules - and how tools/render_template.py and the app use it. Use when creating, editing, reviewing or debugging a template, or when a template job fails.
 ---
 
 # Video templates
 
 A template is an original, ready-made motion design (a HyperFrames composition) with a few editable fields:
-title, tagline, end line, accent colour. The user picks one, types their text, and gets a finished video (for now a
+title, tagline, end line, accent colour. Templates in the repo: `magic-school` (15 s intro), `end-card` (brand outro
+with a call to action), `lower-third` (brand name strap; also renders as a transparent overlay). The user picks one, types their text, and gets a finished video (for now a
 template job is created through `POST /api/jobs`; the new-edit form has no template picker yet).
 Template jobs render **locally** with `tools/render_template.py` - no reference, no Claude call, cost 0 -
 then open in the studio like any other edit.
@@ -78,12 +79,19 @@ Same props + same aspect = the same frames, every time (the HyperFrames contract
 
 ## Layout: safe zones and reflow
 
-- Design 9:16 at 1080x1920. Keep all text and key graphics inside the **strictest platform safe zone**: the `generic`
-  profile in `data/platforms.json` (`<python> tools/platforms.py --profile generic` prints `safe_rect_px`). Never copy
-  the numbers into a template or this skill; read them from the profile.
-- Declare the zone the layout keeps clear in `template.json` as `"safe_zone": {"top": .., "bottom": .., "left": ..,
-  "right": ..}` (fractions, the same keys as a profile). `render_template.py` compares it with the job's profile and
-  warns (`safe_zone.warning`) when the profile is stricter or when the template declares nothing.
+- Design 9:16 at 1080x1920. Text and logos must stay inside the job's **platform profile** zone (`data/platforms.json`;
+  `<python> tools/platforms.py --profile <id>` prints `safe_rect_px`). Template jobs default to the organic `reels`
+  profile; `*_ad` profiles (and `generic`) are stricter. Never copy the numbers into a template or this skill.
+- Two ways to declare it in `template.json`:
+  - `"safe_zone": "profile"` (preferred for new templates): the layout is computed inside `props.safe_zone`, which
+    `render_template.py` fills with the job's profile zone (fractions top/bottom/left/right). It fits every profile.
+  - `"safe_zone": {"top": .., "bottom": .., "left": .., "right": ..}`: the fixed zone the layout keeps clear
+    (magic-school: the organic zone). `render_template.py` warns (`safe_zone.warning`) when the job's profile is
+    stricter or when the template declares nothing.
+- Measure, do not guess: publish the laid-out boxes from the page (`window.__sfLayout = {zone, boxes: [{name, x, y,
+  w, h}]}`) and check them with `node tests/template_layout.mjs <prepared copy>` (headless Chrome from the HyperFrames
+  cache; `render_template.py --prepare-only` makes the copy). `tests/test_templates_brand.py` does this for every
+  aspect and both zones with worst-case text.
 - Reflow for 16:9 (1920x1080) and 1:1 (1080x1080) from a per-aspect layout table (positions and sizes as fractions
   of width/height or of min(W, H)); read the aspect from the frame size. Never pillarbox a 9:16 layout.
 - Look at a still of every aspect before calling it done.
@@ -124,6 +132,23 @@ Never commit full renders, scratch jobs, frame dumps or the renderer's working c
   known theme. Sound effects from `tools/make_sfx.py` are fine.
 - Images and textures: drawn in code (canvas, SVG, CSS) or original. Bundled libraries keep their licence file.
 
+## Brand-aware templates (`"brand": true`)
+
+`end-card` and `lower-third` read the brand kit (`brand/brand.json`, brand-kit skill, `tools/brand.py`):
+- Their text/colour props default to `""` in `props.default.json`; `render_template.py` fills every empty one from
+  `brand.template_props(brand, <id>)` (explicit job props win). Without a brand kit the composition's own fallbacks
+  apply. Colour props use the pattern `^(#hex)?$` so an empty colour is valid.
+- After the props are checked the renderer adds `fonts` (the brand's heading/body files copied to
+  `<copy>/brand/fonts/<role>.ttf`; without a brand, the placeholder kit in `brand/fonts/`), `logo`, `safe_zone`,
+  `platform` and `backdrop`. The composition loads fonts with `FontFace` from those URLs and waits for them before
+  measuring. Never set these in a job.
+- `"duration_prop": "seconds"` + `"duration_range": [2, 6]`: the renderer rewrites `#root data-duration` in the copy
+  (keep the full-length `data-duration` only on `#root`).
+- Inside an edit (no template job): `--clip <job>/work/graphics/<name>.mp4` (opaque, returns `plan_clip`) or
+  `--overlay <job>/work/graphics/<name>.webm` (transparent VP9, `backdrop: "none"`, returns `plan_overlay`). Both
+  write only that file; `plan/` and `output/` are untouched.
+- Sound in a template job: `SOUNDTRACKS[<id>]` in `render_template.py` (make_sfx accents, music optional).
+
 ## How the tool and the app use a template
 
 `<python> tools/render_template.py --template <id> --job <job> --props <json file or inline JSON> [--keep-edits]`
@@ -149,8 +174,8 @@ App (local, no Claude anywhere in this flow):
 - [ ] `templates/<id>/template.json` valid; `id` = folder name; `props.schema.json` and `props.default.json` have
       exactly the field keys plus the reserved `aspect` (enum = `aspects`)
 - [ ] Renders twice with the same props give identical frames (no Math.random, Date, timers, network)
-- [ ] Every listed aspect checked on stills (`render_edl.py --stage stills --guides`): text inside the generic profile's
-      safe zone in 9:16; reflowed, not pillarboxed; `template.json` declares its `safe_zone`
+- [ ] Every listed aspect checked on stills (`render_edl.py --stage stills --guides`) and with the layout probe: text
+      inside the profile's safe zone; reflowed, not pillarboxed; `template.json` declares its `safe_zone`
 - [ ] Worst-case text (max length, wide letters, long word) fits in 2 lines in every aspect
 - [ ] Fonts are OFL/Apache/free, with licence files next to them; credits in README.md
 - [ ] Design, music and images are original; no third-party IP

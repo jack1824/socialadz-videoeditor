@@ -1,0 +1,83 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://styleforge.local/templates/end-card/props.schema.json",
+  "title": "Brand end card props",
+  "description": "Props for templates/end-card. An empty text or colour takes the brand kit's value (brand/brand.json, tools/brand.py); with no brand kit the composition's own fallbacks are used.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "title": "Name",
+      "description": "Brand or channel name in the heading font (2 lines max). Empty: brand name.",
+      "maxLength": 30,
+      "default": ""
+    },
+    "tagline": {
+      "type": "string",
+      "title": "Tagline",
+      "description": "Small line under the name (body font, 2 lines max). Empty: brand tagline (end_card.show_tagline).",
+      "maxLength": 48,
+      "default": ""
+    },
+    "cta": {
+      "type": "string",
+      "title": "Call to action",
+      "description": "Text on the button (1 line). Empty: brand end_card.cta / cta.default.",
+      "maxLength": 32,
+      "default": ""
+    },
+    "handle": {
+      "type": "string",
+      "title": "Handle",
+      "description": "@handle or site under the button. Empty: brand handle (none hides it).",
+      "maxLength": 30,
+      "default": ""
+    },
+    "accent": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Accent colour",
+      "description": "Ring, letter, rule, button, handle, motes. Empty: brand colors.accent.",
+      "default": ""
+    },
+    "primary": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Primary colour",
+      "description": "Background glow and the monogram disc. Empty: brand colors.primary.",
+      "default": ""
+    },
+    "text_color": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Text colour",
+      "description": "Name and tagline. Empty: brand colors.text.",
+      "default": ""
+    },
+    "background": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Background colour",
+      "description": "Card background. Empty: brand end_card.background.",
+      "default": ""
+    },
+    "seconds": {
+      "type": "number",
+      "title": "Length (s)",
+      "description": "Card length, 2-6 s (brand end_card.seconds). The renderer writes it into the copy's index.html.",
+      "default": 4
+    },
+    "aspect": {
+      "type": "string",
+      "title": "Aspect ratio",
+      "description": "9:16 = 1080x1920, 16:9 = 1920x1080, 1:1 = 1080x1080.",
+      "enum": [
+        "9:16",
+        "16:9",
+        "1:1"
+      ],
+      "default": "9:16"
+    }
+  }
+}
