@@ -217,6 +217,16 @@ Follow-ups
 3. `orchestrator/pipeline.mjs` (orch-flow, T05): the review stage can run `tools/qc.py` deterministically and skip the
    Claude fix round when `passed` is false only for platform/size issues (a re-render with the cap fixes those).
 
+## More follow-ups found while checking usages (T08)
+
+8. `ui/studio.js:534` (ui lane, wave 4): the caption "Height" slider has `def: 0.72` (inside Meta's bottom 35% zone)
+   and `ui/studio.js:347`/`:885` place texts at `y 0.2` by default. Use the job's profile instead: serve
+   `GET /api/jobs/<id>/platform` (output of `tools/platforms.py --job <job>`) and set the slider default to
+   `profile.caption_y`, new texts to `profile.text_y`; draw `profile.safe_rect_px` as a toggleable guide on the preview
+   (the same box `render_edl.py --stage stills --guides` draws), and show `finish.safe_zone_warnings` after a render.
+9. `README.md:117` (orch-core) says templates keep "9:16 safe zones"; point it at `data/platforms.json` /
+   the platform-profiles skill when the template layout is updated (follow-up 7).
+
 ## Claude usage
 
 T04, T08, T07: $0 job-session usage (no orchestrator or Agent SDK sessions were started; all checks are deterministic).
