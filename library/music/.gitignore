@@ -1,0 +1,5 @@
+# The user's own tracks, their licence sidecars and proof files stay on this computer.
+*
+!.gitignore
+!README.md
+!_example.licence.json

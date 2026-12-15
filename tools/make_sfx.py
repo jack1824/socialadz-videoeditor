@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Synthesise a small royalty-free SFX kit (made from maths, so no licence questions).
+"""DEV / FALLBACK ONLY - not for Claude job sessions. Sound passes pick CC0 sounds from library/sfx with
+tools/sfx_library.py (--list, --copy NAME --job JOB), which also writes the job's rights.json entry.
+Remaining users: tools/render_template.py (template renders keep this kit so their output stays byte-reproducible),
+development and tests.
 
+Synthesises a small SFX kit from maths (no licence questions).
 Writes WAV files: whoosh, whoosh_short, pop, click, impact, riser, swell_down, ding, glitch.
 
 Usage:
-  python3 tools/make_sfx.py --out JOB/work/sfx [--only whoosh,pop]
+  python3 tools/make_sfx.py --out /tmp/sfx [--only whoosh,pop]
 """
 from __future__ import annotations
 
@@ -130,7 +134,7 @@ def main():
         p = out / f"{n}.wav"
         write(p, KIT[n]())
         files.append(str(p))
-    ok(files=files)
+    ok(files=files, note="dev/fallback kit: sound passes in jobs use tools/sfx_library.py (CC0 library + rights.json)")
 
 
 if __name__ == "__main__":

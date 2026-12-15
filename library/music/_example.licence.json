@@ -1,0 +1,20 @@
+{
+  "title": "Morning Run",
+  "artist": "Your Name",
+  "source": "Composed and recorded by me in GarageBand, 2026-11-02",
+  "licence": "Own work",
+  "licence_url": "",
+  "owner": "Your Name",
+  "allowed_uses": {
+    "organic_social": true,
+    "ads": true,
+    "youtube_monetised": true,
+    "client_work": false
+  },
+  "platforms": ["any"],
+  "territory": "worldwide",
+  "expires": null,
+  "attribution": "",
+  "proof": "proof/morning-run-project.png",
+  "notes": "Example sidecar: copy it next to your track as <track name>.licence.json and edit every field."
+}
