@@ -282,6 +282,9 @@ def main():
     ap.add_argument("--seconds-per-clip", type=float, default=3.0)
     ap.add_argument("--aspect", choices=list(SIZES), default=None)
     ap.add_argument("--no-render", action="store_true", help="write the plan only, skip render_edl --stage assemble")
+    ap.add_argument("--use-cleanup", action="store_true",
+                    help="talking heads: use analysis/cleanup.json's kept ranges (pauses, fillers, retakes removed) "
+                         "for clips it covers, instead of one window per clip (opt-in; the proposals are not reviewed)")
     a = ap.parse_args()
 
     job = Path(a.job).resolve()
@@ -307,6 +310,14 @@ def main():
     find = index_finder(index, job)
     ordered = sorted(files, key=created_at)  # stable: equal times keep index (name) order
 
+    cleanup: dict = {}
+    if a.use_cleanup:
+        try:
+            doc = json.loads((job / "analysis" / "cleanup.json").read_text())
+            cleanup = {c["src"]: c for c in doc.get("clips") or [] if (c.get("if_all_accepted") or {}).get("clips")}
+        except (OSError, ValueError, KeyError, TypeError):
+            notes.append("--use-cleanup: analysis/cleanup.json is missing or unreadable (run tools/cleanup_speech.py); "
+                         "clips are used as usual.")
     clips, rows, skipped, audio_files = [], [], [], []
     for p in ordered:
         ext = p.suffix.lower()
@@ -325,6 +336,16 @@ def main():
             rows.append({"name": p.name, "used": "photo", "dur": STILL_SECONDS})
             continue
         dur = float(info.get("duration") or 0)
+        if rel in cleanup:  # all clean-up proposals accepted for this source: its kept ranges, in order
+            acc = cleanup[rel]["if_all_accepted"]
+            for k, cl in enumerate(acc["clips"]):
+                clips.append({"src": rel, "in": round(float(cl["in"]), 3), "out": round(float(cl["out"]), 3),
+                              "note": f"{p.name} - kept part {k + 1} after clean-up", "transition_in": {"type": "cut"}})
+                rows.append({"name": p.name, "used": f"{float(cl['in']):.2f}-{float(cl['out']):.2f} s (clean-up)",
+                             "dur": float(cl["out"]) - float(cl["in"])})
+            notes.append(f"{p.name}: clean-up applied ({acc.get('cut_s', 0):.1f} s of pauses, fillers and retakes removed; "
+                         "check the cuts in the studio).")
+            continue
         if dur < MIN_VIDEO_SECONDS:
             skipped.append(f"{p.name}: it is shorter than {MIN_VIDEO_SECONDS:g} s")
             continue

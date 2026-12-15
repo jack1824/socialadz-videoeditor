@@ -11,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,6 +21,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from analyze_reference import detect_cuts, luma_curve, transcribe_words  # noqa: E402
 from common import contact_sheet, extract_frames, list_media, media_info, ok, write_json  # noqa: E402
 from preflight import stream_info  # noqa: E402
+
+CLEANUP_MIN_WORDS = 20  # a clip with this many words is talking footage: run the clean-up proposals
 
 
 def index_video(p: Path, out: Path, idx: int, transcribe: bool) -> dict:
@@ -79,8 +82,18 @@ def main():
     index["audio"] = [media_info(p) for p in auds]
     index["total_video_seconds"] = round(sum(v.get("duration", 0) for v in index["videos"]), 2)
     write_json(out / "footage_index.json", index)
+    cleanup = None
+    if a.transcribe and any(int(v.get("transcript_words") or 0) >= CLEANUP_MIN_WORDS for v in index["videos"]):
+        # talking footage: propose silence / filler / retake cuts once (proposals only; tools/cleanup_speech.py)
+        job = Path(a.input).resolve().parent
+        p = subprocess.run([sys.executable, str(Path(__file__).parent / "cleanup_speech.py"), "--job", str(job)],
+                           capture_output=True, text=True)
+        if p.returncode == 0:
+            cleanup = str(job / "analysis" / "cleanup.json")
+            index["cleanup"] = "analysis/cleanup.json"
+            write_json(out / "footage_index.json", index)
     ok(index=str(out / "footage_index.json"), videos=len(vids), images=len(imgs), audio=len(auds),
-       total_video_seconds=index["total_video_seconds"])
+       total_video_seconds=index["total_video_seconds"], cleanup=cleanup)
 
 
 if __name__ == "__main__":

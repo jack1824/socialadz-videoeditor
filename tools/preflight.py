@@ -263,6 +263,9 @@ def preflight(job: Path, target: float | None = None) -> dict:
         "suggested_seconds": round(min(want, total), 1) if (want and total and total < want) else want,
         "max_upscale": max_up,
         "hdr_clips": [Path(c["path"]).name for c in clips if c.get("transfer_class") in ("hlg", "pq", "log")],
+        # speech in the footage: suggest the voice clean-up chain (render_edl audio.voice_chain)
+        "voice_chain": "light" if any(c.get("speech") for c in clips) else None,
+        "speech_clips": [Path(c["path"]).name for c in clips if c.get("speech")],
     }
     return {
         "output": {"width": W, "height": H},

@@ -212,6 +212,10 @@ def if_all_accepted(src: str, cuts: list[dict], words: list[dict], duration: flo
 def analyse(media: Path, src_rel: str, words: list[dict], lang: str, a) -> dict:
     duration = float(media_info(media).get("duration") or (words[-1]["e"] if words else 0))
     speech = None if a.no_vad else vad_segments(media)
+    if speech:  # Whisper stretches words over pauses; move their edges back to where VAD hears speech
+        from make_captions import snap_to_speech
+        words = [dict(w) for w in words]
+        snap_to_speech(words, speech)
     sil = silences(words, speech, duration, a.min_silence, a.pad)
     fil = fillers(words, lang, duration, a.pad)
     lists = FILLERS.get((lang or "default").split("-")[0], FILLERS["default"])

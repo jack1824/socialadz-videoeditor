@@ -55,3 +55,17 @@ Follow-ups
 2. Lead: consider `hdr_hlg`/`hdr_pq` severity `info` now that conversion is automatic (`tools/preflight.py` add() call
    + `tests/test_preflight.py:73`).
 3. `tools/validate_plan.py` (orch-flow owner): accept `clips[].input_lut` (file must exist, `.cube`).
+
+## render-media follow-ups applied (files now owned by this lane)
+
+- `tools/index_footage.py`: after `--transcribe`, when any clip has 20+ words, runs `cleanup_speech.py --job` once and
+  records `"cleanup": "analysis/cleanup.json"` in footage_index.json (and in its result). Local check with a `say`
+  clip (pause, "um", repeated sentence): index_footage -> cleanup.json with 1 silence, 1 filler, 1 retake.
+- `tools/cleanup_speech.py`: transcript words are snapped to Silero VAD speech before proposing (index_footage's
+  transcripts are not snapped; Whisper had stretched "Um" across the pause, which hid the silence).
+- `tools/starter_plan.py`: opt-in `--use-cleanup` uses `clips[].if_all_accepted.clips` from analysis/cleanup.json for
+  the sources it covers (a note per clip); default unchanged.
+- `tools/preflight.py`: `flags.voice_chain` = "light" when any clip has speech (`flags.speech_clips` lists them).
+- `tests/test_cleanup_integration.py` (new, 2): starter_plan with and without `--use-cleanup`; preflight flag on/off.
+- Follow-ups: `orchestrator/pipeline.mjs`/`prompts.mjs` (director): pass `flags.voice_chain` to the plan prompt ("set
+  audio.voice_chain: light"); New edit option "Remove pauses and retakes" -> `starter_plan.py --use-cleanup` (ui).
