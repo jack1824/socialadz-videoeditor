@@ -127,6 +127,8 @@ test("a failing render gets exactly one repair session, then one retry", { skip:
     assert.match(calls[0].prompt, /source not found: input\/a_missing\.mp4/);
     assert.match(calls[0].prompt, /tools\/render_edl\.py --job workspace\/jobs\/zz-test-flow-repair --stage assemble/);
     assert.deepEqual(j.history.map((h) => h.stage), ["finish", "repair", "finish", "qc"]);
+    assert.ok(j.history[0].endedAt && j.history[0].failed, "the failed attempt is closed");
+    assert.ok(j.history[2].retry && j.history[2].wall_ms >= j.history[2].tools_ms);
     assert.equal(j.summaries.repair, "fixed the clip path");
     assert.ok(fs.existsSync(path.join(dir, "output", "final.mp4")));
   } finally {

@@ -14,7 +14,7 @@ and its error. Fix the cause with the smallest change; the orchestrator then run
 You run from the repo root; `<job>` = job folder from the task (all paths below are inside it). Never edit files in `tools/`.
 Do not run `tools/render_edl.py` (the stage refuses it) and do not touch `output/`.
 
-1. Read the error. Then read only what it points at: `plan/edit_plan.json` (`<python> tools/jsonq.py <job>/plan/edit_plan.json clips[3]`
+1. Read the error. Change files with the Edit/Write tools (in-place `sed -i` is refused). Read only what the error points at: `plan/edit_plan.json` (`<python> tools/jsonq.py <job>/plan/edit_plan.json clips[3]`
    for one clip), `analysis/footage/footage_index.json` (source durations), `ls <job>/input`.
 2. Typical causes and fixes:
    - `source not found` (clip, overlay, sfx, music): point `src` at the file that exists in `input/` (same name with a

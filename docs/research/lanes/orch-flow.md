@@ -9,6 +9,7 @@ Port 4794 (not needed: everything ran through the pipeline module directly). Cla
 |---|---|---|---|
 | T05 | init-only: `doctor.mjs --sessions repair review studio` (+ re-run with the Agent-tool check) | 5 | $0.00 |
 | T06 | init-only: `doctor.mjs --sessions plan motion sound repair studio` | 5 | $0.00 |
+| T05 | the one live run: `repair` on `zz-test-orch-flow-repair` (bad clip src), cap $0.75 | 1 | $0.2849 |
 
 ---
 
@@ -77,8 +78,16 @@ Port 4794 (not needed: everything ran through the pipeline module directly). Cla
 - "Breaking the plan on purpose (bad src path) triggers exactly one repair session that fixes or reports it":
   `flow.test.mjs` tests 5 and 6 (stand-in Claude): a missing clip src -> exactly one `repair` call whose prompt holds
   the failing `render_edl.py --stage assemble` command and "source not found", history finish, repair, finish, qc; a
-  repair that cannot fix it -> job failed after one retry, no second session. The live session run is under T06 (run
-  once, on the final code of this lane).
+  repair that cannot fix it -> job failed after one retry, no second session.
+  Live run (after T06, so the repair prompt ends with validate_plan.py): `zz-test-orch-flow-repair` = gym inputs + the
+  first 4 gym clips, clip 1 `src` = `input/b_final.mp4` (missing), approved through `pipeline.mjs` with `SF_CRITIC=off
+  SF_MAX_FIX_ROUNDS=0`: render_edl assemble failed ("clip 1: source not found: input/b_final.mp4") -> exactly ONE
+  `repair` session (claude-opus-5-5, effort medium, cap $0.75, no Agent tool): `ls input` + jsonq, one `sed -i` refused by
+  the policy, Edit of the plan (`b_final.mp4` -> `b.mp4`), validate_plan.py -> 0 errors; 7 turns, 13.2 s, **$0.2849**.
+  Retry: assemble + finish ok, QC passed, job done. Its summary also flagged (without changing them) the 5 s vs 30 s
+  length and grain/sharpen on 2.26x footage as creative decisions. After this run: the failed attempt's history entry is
+  now closed (`failed: true`), per-attempt timings, and video-editor.md says to edit with Edit/Write (saves the refused
+  `sed -i` turn).
 - `node --test orchestrator/flow.test.mjs`: 7/7 (3.3 s). `scripts/check.sh`: pass.
 - `node doctor.mjs --sessions repair review studio` (init-only, $0): repair = 4 skills (color-match, plan-edit,
   render-edit, social-captions), no Agent tool, model claude-opus-5-5, effort medium; review/studio unchanged.

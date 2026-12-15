@@ -379,7 +379,11 @@ async function runStage(id, ctl, stage, ctx) {
 // ctx: { for: stage being repaired, kind: "tool" | "validate" | "qc", command, error, issues }. With `back`, the job
 // returns to ctx.for afterwards (a new history entry), so the retry shows under the stage it belongs to.
 async function repair(id, ctl, ctx, { back = true } = {}) {
-  updateJob(id, (j) => { j.repair_for = ctx.for; });
+  updateJob(id, (j) => {
+    j.repair_for = ctx.for;
+    const h = j.history?.[j.history.length - 1];
+    if (h && !h.endedAt) Object.assign(h, { endedAt: new Date().toISOString(), failed: true }); // the attempt that failed
+  });
   emit(id, { type: "info", text: `${ctx.for} step failed - one repair session (Claude) looks at it, then the step runs once more.` });
   await runStage(id, ctl, "repair", ctx);
   if (!back) return;
@@ -623,12 +627,14 @@ async function previewStage(id, ctl) {
 
 async function finishStage(id, ctl) {
   const dir = jobDir(id);
-  const t0 = Date.now();
+  let t0 = Date.now();
   let toolMs = 0;
   const timed = async (fn) => { const s = Date.now(); try { return await fn(); } finally { toolMs += Date.now() - s; } };
   const render = (stage) => timed(() => runTool(id, ctl, "render_edl.py", ["--job", dir, "--stage", stage]));
   let out = null;
   await withRepair(id, ctl, "finish", async () => {
+    t0 = Date.now(); // timings of the attempt that succeeds (a repair in between is its own stage)
+    toolMs = 0;
     const plan = readPlan(id);
     if (!plan) throw Object.assign(new Error("No edit plan (plan/edit_plan.json is missing or not valid JSON)."), { command: `read ${path.relative(ROOT, dir)}/plan/edit_plan.json`, kind: "tool" });
     await timed(() => ensureLut(id, ctl, plan));
