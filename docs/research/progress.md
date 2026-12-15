@@ -54,23 +54,44 @@ critic tests); final eval + gym re-edit <= $12. Lead stops if the running total 
 
 | Task | Status | Commit | Tests | Notes |
 |---|---|---|---|---|
-| T00 | done | (this commit) | `tests/test_metrics.py` 2/2; baseline matches audit 2.3 (plan $2.93, render $0.65, 17 denials, 87 skills, 340,864,247 bytes, QC 3 vs 32); no media staged | `evals/metrics.py` is reusable by T24. `render_edl.py` runs counted precisely = 13 (audit said "about 12") |
+| T00 | done | 2d4c329 | `tests/test_metrics.py` 2/2; baseline matches audit 2.3 (plan $2.93, render $0.65, 17 denials, 87 skills, 340,864,247 bytes, QC 3 vs 32); no media staged | `evals/metrics.py` is reusable by T24. `render_edl.py` runs counted precisely = 13 (audit said "about 12") |
+| T18 | done | 13ea25e, b56cbb7 (lane/assets, merged 181e888) | 7 looks render on a gym frame and differ; cool-steel .cube through assemble/stills/finish OK; tests 14 | "planner picks a preset" deferred to the eval run (needs edit-planner follow-up) |
+| T14 | done | d1ba67c | 89 CC0 WAVs, 18.7 MB, 9 categories, all source pages re-checked CC0 on 2026-12-16; ad job with unlicensed music blocked, sidecar unblocks; tests 17 | Claude sound-pass test deferred to the eval run; `make_sfx.py` kept as dev/fallback (template renders use it) |
+| T23 | done | af485e1 | gym timeline -> .otio reads back 32 clips / 29.767 s (timeline.json 29.751 s); EDL 32 events; FCP XML 32 clips; tests 9 | manual check in an NLE is for the user; plugin EDL speed bug worked around |
+| T01 | done | ae9817a (lane/orch-core, merged 1589d27) | init-only sessions for all 13 stages: plan/studio 7 skills, others 1-6; 0 plugin skills, 0 MCP servers (baseline 87 / 16 / 2) | plan has 7 not 3 skills (motion+sound subagents run inside plan). Needed `skillOverrides: "off"` besides `skills`. Fixed a leak: parent Claude Code env vars (MCP servers, effort) no longer reach job sessions |
+| T02 | done | 3b0b39a | node tests 8; replay of all 192 gym tool calls: 6 denied vs 17 (2 real `rm`, 4 `exec` workarounds) | policy runs as PreToolUse hook (before allow rules) + canUseTool; stricter: yt-dlp/fetch_reference/MCP from outside .mcp.json denied in jobs; tools/jsonq.py added |
+| T03 | done | 3dc4ec2 | live budget test ($0.24): hook denied /tmp write and cross-job Write; stopped with error_max_budget_usd; usage saved; budget tests 10 | agents `model: claude-opus-5-5` (docs + SDK accept full ids; live init confirmed); effort high for brief/plan/review, medium else; max turns 40; budgets per Q2, env-configurable |
+| T12 | done | 46f0990, 32283a2 | `grep -ri remotion orchestrator .claude/agents .claude/skills/motion-graphics` empty; rembg explicit isnet-general-use (tested with stand-in; rembg not installed); pip dry-run resolves only <= macOS 14 wheels | |
+
+## Follow-up registry (changes a lane needed in files it did not own)
+
+Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). Assigned to:
+
+| From | Follow-up | Goes to |
+|---|---|---|
+| assets | requirements.txt OTIO lines | done by lead (2ee38b0) |
+| assets | edit-planner.md look presets + `color-match` skill; prompts.mjs:55 + video-editor step 1 `make_look.py`; sound-designer step 2 library | wave 2 `orch-flow` |
+| assets | studio Look picker, rights check / 409 on ad export, library SFX in studio, hand-off button | wave 4 `ui` |
+| assets | README tools list + music rules; render-edit skill hand-off line; doctor otio check | wave 3 `director` (README), wave 2 `render-media` (render-edit) , `orch-flow` (doctor) |
+| orch-core | ui/index.html:51 + ui/app.js:436 template wording | wave 4 `ui` |
+| orch-core | CLAUDE.md (per-stage skills; reachable add-ons); photo-style, analyze-reference, lower-thirds, video-templates skill notes; jsonq in skills | wave 3 `director` (CLAUDE.md, skills it owns) / lead |
 
 ## Usage so far (job-session Claude usage, Q10)
 
 | When | Spend | Running total |
 |---|---|---|
 | T00 | $0 | $0 |
+| wave 1 `orch-core` (T03 live budget test; 41 init-only checks at $0) | $0.24 | $0.24 |
+| wave 1 `assets`, `render-qc` | $0 | $0.24 |
 
 ## Resume here
 
-- Wave 0 done (T00, 2d4c329, pushed). Wave 1 dispatched 2026-12-16: lanes `orch-core` (T01 T02 T03 T12), `render-qc`
-  (T04 T08 T07), `assets` (T18 T14 T23), each in its own worktree on `lane/<name>`; lane rules in the lead's scratchpad
-  preamble (copy kept below in "Lane brief").
-- In flight: the three wave-1 lanes.
-- Next: review + merge each lane as it returns, run `scripts/check.sh`, push, then wave 2 (`orch-flow`, `render-media`,
-  `evals-brand`).
-- Open issues: none.
-- How to resume: read this file, `git log --oneline feature/research-upgrades`, `git branch --list 'lane/*'`,
-  `git worktree list`; merge any finished lane branch not yet merged, run `scripts/check.sh`, then continue with the next
-  wave in the lane plan.
+- Merged: wave 0 (T00), wave 1 `assets` (T18 T14 T23), `orch-core` (T01 T02 T03 T12). Pushed.
+- In flight: wave 1 `render-qc` (T04 T08 T07).
+- Next: when `render-qc` returns, review + merge, then dispatch wave 2 (`orch-flow` T05 T06 T09, `render-media` T19 T25
+  T15 T16, `evals-brand` T24 T10-assets T17-tool), handing each its follow-ups from the registry above.
+- Lane branches live in the parent repo `/Users/arpitverma/Desktop/videoedit/.git` (the Agent tool's worktrees are made
+  there): fetch with `git fetch /Users/arpitverma/Desktop/videoedit lane/<name>:lane/<name>`.
+- Job-session usage: $0.24 of $25.
+- How to resume: read this file, `git log --oneline feature/research-upgrades`, fetch any finished `lane/*` from the
+  parent repo, merge, `scripts/check.sh`, push, continue the lane plan.
