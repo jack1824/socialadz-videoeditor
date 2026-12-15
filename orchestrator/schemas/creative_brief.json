@@ -1,0 +1,296 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "styleforge/creative_brief.json",
+  "title": "Creative brief (plan/creative_brief.json)",
+  "description": "The creative-director's brief for one edit, written before any cut is planned and approved by the user at gate 1.",
+  "type": "object",
+  "required": [
+    "summary",
+    "goal",
+    "audience",
+    "single_message",
+    "platform",
+    "length",
+    "hooks",
+    "chosen_hook",
+    "beats",
+    "on_screen_text",
+    "vo_script",
+    "cta",
+    "music_need",
+    "coverage",
+    "shot_list",
+    "risks"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "For the user, at most 8 short lines: the idea, the chosen hook, the length and the biggest gap."
+    },
+    "goal": {
+      "type": "string",
+      "description": "What the video must achieve (one sentence)."
+    },
+    "audience": {
+      "type": "string",
+      "description": "Who it is for."
+    },
+    "single_message": {
+      "type": "string",
+      "description": "The one idea a sound-off viewer must get."
+    },
+    "platform": {
+      "type": "string",
+      "description": "Platform profile id (reels, shorts, tiktok, generic, *_ad)."
+    },
+    "length": {
+      "type": "object",
+      "required": [
+        "requested_seconds",
+        "recommended_seconds",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "requested_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "From job options or the brief text; 0 when none was asked."
+        },
+        "recommended_seconds": {
+          "type": "number",
+          "minimum": 1,
+          "description": "What the footage supports honestly; below the request when the footage is short."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why this length (footage seconds, repeats it would need, platform notes)."
+        }
+      }
+    },
+    "hooks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "line",
+          "visual",
+          "why",
+          "footage_refs"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "h1",
+              "h2",
+              "h3"
+            ]
+          },
+          "line": {
+            "type": "string",
+            "description": "On-screen or spoken hook line (may be empty for a purely visual hook)."
+          },
+          "visual": {
+            "type": "string",
+            "description": "What the first 1-2 s show, from footage that exists."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it stops the scroll for this audience."
+          },
+          "footage_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files (and source seconds) the hook uses, e.g. 'e.mp4 @ 7.0-7.9'."
+          }
+        }
+      },
+      "description": "Exactly three different hook options.",
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "chosen_hook": {
+      "type": "string",
+      "enum": [
+        "h1",
+        "h2",
+        "h3"
+      ],
+      "description": "The director's pick; the user may change it."
+    },
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "purpose",
+          "seconds",
+          "footage_refs",
+          "gap",
+          "gap_note"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "b1, b2, ..."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "What this beat does (hook, build, payoff, CTA...)."
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "footage_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Footage that covers it (seen in the contact sheets); empty for a gap."
+          },
+          "gap": {
+            "type": "boolean",
+            "description": "true when no footage delivers this beat."
+          },
+          "gap_note": {
+            "type": "string",
+            "description": "For a gap: what is missing; '' otherwise."
+          }
+        }
+      },
+      "description": "The outline in order.",
+      "minItems": 2,
+      "maxItems": 14
+    },
+    "on_screen_text": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Planned text lines (none when the brief forbids text).",
+      "maxItems": 10
+    },
+    "vo_script": {
+      "type": "string",
+      "description": "Voice-over script sized to the length at about 2.5 words per second, or '' when there is none."
+    },
+    "cta": {
+      "type": "object",
+      "required": [
+        "line",
+        "at_seconds",
+        "how"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "string",
+          "description": "The one call to action."
+        },
+        "at_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "When it appears (output seconds)."
+        },
+        "how": {
+          "type": "string",
+          "description": "On-screen text, spoken, end card..."
+        }
+      }
+    },
+    "music_need": {
+      "type": "string",
+      "description": "What the sound needs (the user's own licensed track, clip sound, SFX), never a download."
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "covered",
+        "gaps"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "covered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Beats or brief elements the footage delivers."
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "beat",
+              "missing"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "beat": {
+                "type": "string",
+                "description": "Beat id or brief element."
+              },
+              "missing": {
+                "type": "string",
+                "description": "What the footage does not show."
+              }
+            }
+          },
+          "description": "Brief elements no footage delivers."
+        }
+      }
+    },
+    "shot_list": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "shot",
+          "why",
+          "how_to_film",
+          "seconds"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "shot": {
+            "type": "string",
+            "description": "The shot to film."
+          },
+          "why": {
+            "type": "string",
+            "description": "Which gap or beat it fills."
+          },
+          "how_to_film": {
+            "type": "string",
+            "description": "Framing, light, movement, length, vertical."
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "description": "What to film to close the gaps (empty when nothing is missing).",
+      "minItems": 0,
+      "maxItems": 12
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Rights, brand, platform or footage risks.",
+      "maxItems": 8
+    }
+  }
+}

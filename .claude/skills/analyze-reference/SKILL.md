@@ -8,6 +8,8 @@ description: Download and measure a reference video or reference photos (cuts, s
 Run from the repo root; `<job>` = the job folder path given in the task.
 
 ## 1. Get the reference (skip if `<job>/reference/` already has a file)
+Job sessions cannot run `tools/fetch_reference.py` or `yt-dlp` (no network: the orchestrator fetches the reference in
+`prepare`, and the analyze stage starts with it in `<job>/reference/`). The fetch below is for interactive sessions.
 ```bash
 <python> tools/fetch_reference.py --url "<link>" --out <job>/reference
 ```

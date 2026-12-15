@@ -8,10 +8,11 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { ROOT, TOOLS, PY, PY_ABS, STYLES_DIR, MAX_FIX_ROUNDS, CRITIC_ENABLED, PREFLIGHT_GATE } from "./config.mjs";
+import { ROOT, TOOLS, PY, PY_ABS, STYLES_DIR, MAX_FIX_ROUNDS, CRITIC_ENABLED, PREFLIGHT_GATE, BRIEF_ENABLED } from "./config.mjs";
 import { jobDir, readJob, updateJob, emit, readTemplate } from "./jobs.mjs";
 import { runClaudeStage } from "./claude.mjs";
 import { prompts } from "./prompts.mjs";
+import { acceptedNotes, resolveNotes, notesFromReview } from "./notes.mjs";
 
 export const FLOW = {
   // post: finish = render_edl assemble/captions/finish run by the orchestrator (no Claude); qc = tools/qc.py;
@@ -19,7 +20,8 @@ export const FLOW = {
   // pre: plan = the edit-planner (Claude) writes and validates the plan; rough_cut = validate_plan.py + render_edl
   // assemble; motion / sound = Claude passes, only when plan/passes.json asks; preview = stills + labelled animatic.
   // preflight = tools/preflight.py (footage vs the brief); with warnings the job waits at the preflight gate.
-  video: { pre: ["prepare", "preflight", "analyze", "plan", "rough_cut", "motion", "sound", "preview"], post: ["finish", "qc", "review"] },
+  // brief = the creative-director's brief (T11), then gate 1 (the job waits for the user's pick / edits / skip).
+  video: { pre: ["prepare", "preflight", "analyze", "brief", "plan", "rough_cut", "motion", "sound", "preview"], post: ["finish", "qc", "review"] },
   photo: { pre: ["prepare", "photo_plan"], post: ["photo_render", "photo_review"] },
   template: { pre: ["prepare", "render_template"], post: [] }, // no Claude call anywhere
   // video job with options.studio_only: no Claude call anywhere either. approve() renders the final video
@@ -294,6 +296,7 @@ async function preflightStage(id, ctl) {
 export function preflightGate(job) {
   const p = job?.preflight;
   if (!PREFLIGHT_GATE || job?.options?.preflight_gate === false || !p) return false;
+  if (briefEnabled(job)) return false; // gate 1 (the brief) shows the footage warnings and offers "Add footage"
   if (!(p.warnings || []).some((w) => w.severity === "warn")) return false;
   return p.ack !== p.sig;
 }
@@ -368,6 +371,47 @@ async function claudeRun(id, { jobDir: dir, stage, prompt, abort }) {
   }
 }
 
+// ---------- creative brief (T11) ----------
+export const briefEnabled = (job) => BRIEF_ENABLED && job?.type === "video" && !isStarterJob(job) && job?.options?.brief !== false;
+const briefFile = (dir) => path.join(dir, "plan", "creative_brief.json");
+export const readBrief = (dir) => readJson(briefFile(dir));
+/** The brief the planner must follow: approved and not skipped. */
+export function approvedBrief(dir) {
+  const b = readBrief(dir);
+  return b && b.approved && !b.skipped ? b : null;
+}
+
+export function shotListMd(b) {
+  const rows = (b.shot_list || []).map((x, i) => `| ${i + 1} | ${x.shot} | ${x.seconds ?? ""} s | ${x.why} | ${x.how_to_film} |`);
+  const gaps = (b.coverage?.gaps || []).map((g) => `- **${g.beat}**: ${g.missing}`);
+  return [`# Shots to film`, "",
+    `Recommended length now: ${b.length?.recommended_seconds ?? "?"} s (asked: ${b.length?.requested_seconds || "not set"} s). ${b.length?.reason || ""}`, "",
+    gaps.length ? `## Gaps in the footage
+
+${gaps.join("\n")}
+` : "No gaps: the footage covers the brief.\n",
+    rows.length ? ["## Film these", "", "| # | Shot | Length | Fills | How to film |", "|---|---|---|---|---|", ...rows].join("\n") : "",
+  ].join("\n") + "\n";
+}
+
+function writeBrief(dir, brief) {
+  fs.mkdirSync(path.join(dir, "plan"), { recursive: true });
+  fs.writeFileSync(briefFile(dir), JSON.stringify(brief, null, 2));
+  fs.writeFileSync(path.join(dir, "plan", "shot_list.md"), shotListMd(brief));
+}
+
+// The user's choices at gate 1: {chosen_hook, hooks: {h1: line, ...}, cta_line, recommended_seconds}. Returns the brief.
+export function applyBriefChoices(brief, c = {}) {
+  const b = JSON.parse(JSON.stringify(brief));
+  const str = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  if (["h1", "h2", "h3"].includes(c.chosen_hook)) b.chosen_hook = c.chosen_hook;
+  for (const h of b.hooks || []) if (c.hooks && typeof c.hooks[h.id] === "string") h.line = str(c.hooks[h.id]);
+  if (typeof c.cta_line === "string" && str(c.cta_line)) b.cta = { ...(b.cta || {}), line: str(c.cta_line) };
+  const n = Number(c.recommended_seconds);
+  if (Number.isFinite(n) && n >= 1 && n <= 600) b.length = { ...(b.length || {}), recommended_seconds: Math.round(n * 10) / 10 };
+  return b;
+}
+
 async function claudeStage(id, ctl, stage, ctx) {
   const job = readJob(id);
   const dir = jobDir(id);
@@ -380,6 +424,10 @@ async function claudeStage(id, ctl, stage, ctx) {
     emit(id, { type: "info", text: "No reference to analyse - skipping." });
     return;
   }
+  if (stage === "brief" && !briefEnabled(job)) {
+    emit(id, { type: "info", text: "Creative brief switched off for this edit - planning from your text." });
+    return;
+  }
   if (stage === "motion" || stage === "sound") {
     const request = passRequest(dir, stage);
     if (!request) {
@@ -388,11 +436,33 @@ async function claudeStage(id, ctl, stage, ctx) {
     }
     ctx = { ...(ctx || {}), request };
   }
-  if (stage === "plan") fs.rmSync(path.join(dir, "plan", "passes.json"), { force: true }); // each plan run asks again
+  if (stage === "plan") {
+    fs.rmSync(path.join(dir, "plan", "passes.json"), { force: true }); // each plan run asks again
+    ctx = { ...(ctx || {}), notes: acceptedNotes(dir), brief: approvedBrief(dir) }; // accepted notes (T13), approved brief (T11)
+  }
+  if (stage === "review" && job.type === "video") {
+    const report = readJson(path.join(dir, "qc", "qc_report.json"));
+    ctx = { ...(ctx || {}), frames: criticFrames(dir, report), output: report?.output ? path.relative(dir, report.output) : (readPlan(id)?.output?.path || "output/final.mp4") };
+  }
   const prompt = prompts[stage](job, rel, ctx).replaceAll("<python>", PY);
   const res = await claudeRun(id, { jobDir: dir, stage, prompt, abort: ctl.abort });
+  const out = res.structured;
+  if (stage === "review" && job.type === "video" && out) {
+    // the critic's structured result IS qc/review.json; its fixes become open notes for the user (never applied automatically)
+    const review = { ...out, at: new Date().toISOString(), schema: "orchestrator/schemas/review.json" };
+    fs.mkdirSync(path.join(dir, "qc"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "qc", "review.json"), JSON.stringify(review, null, 2));
+    const outFile = path.join(dir, readPlan(id)?.output?.path || "output/final.mp4");
+    notesFromReview(dir, out, { render: fs.existsSync(outFile) ? fs.statSync(outFile).mtime.toISOString() : null });
+  }
+  if (stage === "brief" && out) writeBrief(dir, { ...out, approved: false, skipped: false, at: new Date().toISOString() });
+  const resolved = stage === "plan" && out?.notes_addressed?.length ? resolveNotes(dir, out.notes_addressed) : [];
+  if (resolved.length) emit(id, { type: "info", text: `Notes addressed by the plan: ${resolved.join(", ")}` });
   updateJob(id, (j) => {
     j.summaries = { ...(j.summaries || {}), [stage]: res.text };
+    if (out && stage !== "review") {
+      j.stage_results = { ...(j.stage_results || {}), [stage]: { files_written: out.files_written || [], assumptions: out.assumptions || [], warnings: out.warnings || [], at: new Date().toISOString() } };
+    }
     if (stage === PLAN_STAGE[j.type]) (j.feedback || []).forEach((f) => (f.applied = true));
   });
 }
@@ -533,7 +603,8 @@ export function passRequest(dir, stage) {
 async function validatePlan(id, ctl) {
   const dir = jobDir(id);
   try {
-    const r = await runTool(id, ctl, "validate_plan.py", ["--job", dir]);
+    const target = Number(approvedBrief(dir)?.length?.recommended_seconds); // the approved brief's honest length wins (Q14)
+    const r = await runTool(id, ctl, "validate_plan.py", ["--job", dir, ...(target > 0 ? ["--target-seconds", String(target)] : [])]);
     updateJob(id, (j) => { j.plan_check = { valid: true, errors: [], warnings: r.warnings || [], duration: r.timeline?.duration ?? null, at: new Date().toISOString() }; });
     if (r.warnings?.length) emit(id, { type: "info", text: `Plan check: ${r.warnings.length} warning(s): ${r.warnings.join("; ").slice(0, 700)}` });
     return r;
@@ -718,8 +789,40 @@ export function qcVerdict(report) {
   return { passed: report.passed !== false, hard, notes: [...issues.filter((i) => TASTE.test(i)), ...notes] };
 }
 
+// Before QC of a new render: keep the last render's critic frames and review in qc/previous/ (A-vs-B for the critic).
+export function archivePreviousQc(dir) {
+  const src = path.join(dir, "qc", "critic_frames");
+  const jpgs = fs.existsSync(src) ? fs.readdirSync(src).filter((f) => f.endsWith(".jpg")) : [];
+  if (!jpgs.length) return false;
+  const prev = path.join(dir, "qc", "previous");
+  fs.rmSync(prev, { recursive: true, force: true });
+  fs.mkdirSync(path.join(prev, "critic_frames"), { recursive: true });
+  for (const f of jpgs) fs.renameSync(path.join(src, f), path.join(prev, "critic_frames", f));
+  for (const f of ["review.json", "qc_report.json"]) {
+    if (fs.existsSync(path.join(dir, "qc", f))) fs.copyFileSync(path.join(dir, "qc", f), path.join(prev, f));
+  }
+  return true;
+}
+
+// The frames the critic reads (T13): separate JPGs from QC v2, at most 20 per run: the hook frames, clip midpoints and,
+// when a previous render exists, a few of its clip frames for the A-vs-B comparison.
+export function criticFrames(dir, report, { max = 20 } = {}) {
+  const rel = (p) => path.relative(dir, path.isAbsolute(p) ? p : path.join(dir, p)).split(path.sep).join("/");
+  const exists = (p) => fs.existsSync(path.isAbsolute(p) ? p : path.join(dir, p));
+  const spread = (arr, n) => (arr.length <= n ? arr : Array.from({ length: n }, (_, i) => arr[Math.round((i * (arr.length - 1)) / Math.max(1, n - 1))]));
+  const hook = (report?.hook_frames || []).filter(exists).map(rel);
+  const clips = (report?.critic_frames || []).filter(exists).map(rel);
+  const pdir = path.join(dir, "qc", "previous", "critic_frames");
+  const prevAll = fs.existsSync(pdir) ? fs.readdirSync(pdir).filter((f) => /^clip_.*\.jpg$/.test(f)).sort().map((f) => `qc/previous/critic_frames/${f}`) : [];
+  const previous = spread(prevAll, prevAll.length ? 5 : 0);
+  const h = spread(hook, previous.length ? 5 : 7);
+  const c = spread(clips, Math.max(0, max - h.length - previous.length));
+  return { hook: h, clips: c, previous };
+}
+
 async function qcStage(id, ctl) {
   const dir = jobDir(id);
+  if (archivePreviousQc(dir)) emit(id, { type: "info", text: "Kept the previous render's frames for comparison (qc/previous/)." });
   const res = await runTool(id, ctl, "qc.py", ["--job", dir]);
   const v = qcVerdict(readJson(path.join(dir, "qc", "qc_report.json")) || res);
   updateJob(id, (j) => { j.qc = { passed: v.passed, hard: v.hard, notes: v.notes, at: new Date().toISOString() }; });
@@ -791,6 +894,12 @@ async function runPre(id, ctl, fromStage) {
       emit(id, { type: "approval", gate: "preflight", text: `Footage check: ${n} thing${n > 1 ? "s" : ""} to know before Claude plans - continue, or add more footage.` });
       return;
     }
+    const b = s === "brief" && briefEnabled(readJob(id)) ? readBrief(jobDir(id)) : null;
+    if (b && !b.approved && !b.skipped) {
+      updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "brief"; j.error = null; });
+      emit(id, { type: "approval", gate: "brief", text: "Creative brief ready - pick a hook, edit the text, add footage or skip it." });
+      return;
+    }
   }
   updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "approval"; j.error = null; }); // a resumed job drops its old error
   emit(id, key === "template"
@@ -808,6 +917,28 @@ const atPreflightGate = (job) => job?.status === "awaiting_approval" && job.stag
 
 // "Continue" at the preflight gate: with the same footage, go on to the Claude stages; with footage added since,
 // index and check it again first (the gate shows again if warnings remain).
+const atBriefGate = (job) => job?.status === "awaiting_approval" && job.stage === "brief";
+
+// Gate 1: approve (with the user's hook pick and text edits) or skip the brief, then plan. Footage added at the gate
+// is indexed and checked first and the brief is written again for it (one more brief run).
+function continueFromBrief(id, choices = {}) {
+  const dir = jobDir(id);
+  const job = readJob(id);
+  if (job.preflight?.sig && job.preflight.sig !== inputSignature(dir)) {
+    emit(id, { type: "info", text: "New footage - checking it and writing the brief again." });
+    return enqueue(id, (ctl) => runPre(id, ctl, "preflight"));
+  }
+  const brief = readBrief(dir);
+  if (brief) {
+    const next = choices.skip ? { ...brief, skipped: true, approved: false } : { ...applyBriefChoices(brief, choices), approved: true, skipped: false };
+    next.decided_at = new Date().toISOString();
+    writeBrief(dir, next);
+    emit(id, { type: "info", text: choices.skip ? "Brief skipped - planning from your text." : `Brief approved (hook ${next.chosen_hook}, ${next.length?.recommended_seconds ?? "?"} s) - planning.` });
+  }
+  updateJob(id, (j) => { if (j.preflight) j.preflight.ack = j.preflight.sig; });
+  enqueue(id, (ctl) => runPre(id, ctl, "plan"));
+}
+
 function continueFromPreflight(id) {
   const job = readJob(id);
   const same = job.preflight?.sig === inputSignature(jobDir(id));
@@ -816,10 +947,11 @@ function continueFromPreflight(id) {
   enqueue(id, (ctl) => runPre(id, ctl, same ? FLOW[flowKey(job)].pre[FLOW[flowKey(job)].pre.indexOf("preflight") + 1] : "preflight"));
 }
 
-export function approve(id) {
+export function approve(id, body = {}) {
   const job = readJob(id);
   const type = job.type;
   if (atPreflightGate(job)) return continueFromPreflight(id);
+  if (atBriefGate(job)) return continueFromBrief(id, body?.brief ? { ...body.brief, skip: !!body.skip_brief } : { skip: !!body?.skip_brief });
   // Starter timelines ("Open studio now") finish the way the studio does: approve runs the studio's Render final
   // (render_edl.py assemble + captions + finish, local, no Claude), and the job is done once output/final.mp4
   // exists. The Claude render/review stages never run for them.
@@ -839,6 +971,7 @@ export function revise(id, text) {
   if (!PLAN_STAGE[job.type]) throw new Error("Template jobs are edited in the studio.");
   updateJob(id, (j) => { j.feedback = [...(j.feedback || []), { text, at: new Date().toISOString(), applied: false }]; });
   if (atPreflightGate(job)) return continueFromPreflight(id); // a note at the footage gate goes to the planner
+  if (atBriefGate(job)) return enqueue(id, (ctl) => runPre(id, ctl, "brief")); // changes to the brief: write it again
   enqueue(id, async (ctl) => {
     const j0 = readJob(id);
     const pre = FLOW[flowKey(j0)].pre;

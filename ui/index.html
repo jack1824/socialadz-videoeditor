@@ -148,7 +148,8 @@
             <div class="ref-panel" data-for="reel" hidden>
               <div class="field">
                 <label for="refUrl">Link to the reel</label>
-                <input id="refUrl" name="referenceUrl" type="url" inputmode="url" autocomplete="off" placeholder="Paste a Reel, Short, TikTok or YouTube link" aria-describedby="reelErr" />
+                <input id="refUrl" name="referenceUrl" type="url" inputmode="url" autocomplete="off" placeholder="Paste a Reel, Short, TikTok or YouTube link" aria-describedby="reelErr refTerms" />
+                <small id="refTerms">The link is downloaded to this computer to study its style only; nothing from it goes into your video. Some platforms' terms do not allow downloading - that is your call.</small>
               </div>
               <div class="or">or</div>
               <input type="file" id="refInput" multiple accept="video/*,image/*" hidden />
@@ -236,6 +237,11 @@
               <input type="checkbox" name="captions" role="switch" checked />
               <span class="sw" aria-hidden="true"></span>
               <span>Burn in captions from speech</span>
+            </label>
+            <label class="switch video-only">
+              <input type="checkbox" name="creative_brief" role="switch" checked />
+              <span class="sw" aria-hidden="true"></span>
+              <span>Creative brief first <small>(hooks, outline and what your footage can't show, before planning; about $1 of Claude usage)</small></span>
             </label>
             <p class="hint video-only" id="studioFmtNote" hidden>Open studio now skips the length and captions: set both on the studio timeline. With Match reference it starts at 9:16.</p>
             <details class="adv video-only">

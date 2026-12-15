@@ -42,6 +42,9 @@ export const MAX_FIX_ROUNDS = (() => {
 // "Continue" / "Add more footage" before the first Claude stage. SF_PREFLIGHT_GATE=off (or job option
 // preflight_gate: false) shows the warnings without stopping.
 export const PREFLIGHT_GATE = !/^(0|off|false|no)$/i.test(String(process.env.SF_PREFLIGHT_GATE ?? "").trim());
+// Creative brief stage + gate 1 before planning (T11, user decision Q6: on, with "Skip brief"). SF_BRIEF=off or job
+// option brief: false plans straight from the user's text, as before.
+export const BRIEF_ENABLED = !/^(0|off|false|no)$/i.test(String(process.env.SF_BRIEF ?? "").trim());
 // The critic (qc-reviewer, a Claude stage) after the deterministic QC. SF_CRITIC=off skips it (no Claude after approval).
 export const CRITIC_ENABLED = !/^(0|off|false|no)$/i.test(String(process.env.SF_CRITIC ?? "").trim());
 

@@ -1,0 +1,364 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "styleforge/review.json",
+  "title": "Critic review (qc/review.json)",
+  "description": "The qc-reviewer's rubric verdict on a finished render. Hard checks are tools/qc.py's (qc_report.json); this is judgement with evidence.",
+  "type": "object",
+  "required": [
+    "verdict",
+    "dimensions",
+    "fixes",
+    "compared_to_previous",
+    "strengths",
+    "notes_for_user",
+    "frames_used"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "PASS",
+        "FIX"
+      ],
+      "description": "FIX only when at least one dimension is FIX with a fix doable in the plan."
+    },
+    "dimensions": {
+      "type": "object",
+      "required": [
+        "hook",
+        "message",
+        "pacing",
+        "framing",
+        "captions",
+        "audio",
+        "brand",
+        "cta",
+        "brief_match"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hook": {
+          "type": "object",
+          "required": [
+            "rating",
+            "evidence",
+            "where"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rating": {
+              "type": "string",
+              "enum": [
+                "PASS",
+                "FIX",
+                "UNKNOWN"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "description": "What was seen or measured: a frame file, a qc_report.json field, a brief beat."
+            },
+            "where": {
+              "type": "string",
+              "description": "Time or range in the output ('0.0-1.5 s', 'clip 7'), or '' when it is global."
+            }
+          }
+        },
+        "message": {
+          "type": "object",
+          "required": [
+            "rating",
+            "evidence",
+            "where"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rating": {
+              "type": "string",
+              "enum": [
+                "PASS",
+                "FIX",
+                "UNKNOWN"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "description": "What was seen or measured: a frame file, a qc_report.json field, a brief beat."
+            },
+            "where": {
+              "type": "string",
+              "description": "Time or range in the output ('0.0-1.5 s', 'clip 7'), or '' when it is global."
+            }
+          }
+        },
+        "pacing": {
+          "type": "object",
+          "required": [
+            "rating",
+            "evidence",
+            "where"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rating": {
+              "type": "string",
+              "enum": [
+                "PASS",
+                "FIX",
+                "UNKNOWN"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "description": "What was seen or measured: a frame file, a qc_report.json field, a brief beat."
+            },
+            "where": {
+              "type": "string",
+              "description": "Time or range in the output ('0.0-1.5 s', 'clip 7'), or '' when it is global."
+            }
+          }
+        },
+        "framing": {
+          "type": "object",
+          "required": [
+            "rating",
+            "evidence",
+            "where"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rating": {
+              "type": "string",
+              "enum": [
+                "PASS",
+                "FIX",
+                "UNKNOWN"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "description": "What was seen or measured: a frame file, a qc_report.json field, a brief beat."
+            },
+            "where": {
+              "type": "string",
+              "description": "Time or range in the output ('0.0-1.5 s', 'clip 7'), or '' when it is global."
+            }
+          }
+        },
+        "captions": {
+          "type": "object",
+          "required": [
+            "rating",
+            "evidence",
+            "where"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rating": {
+              "type": "string",
+              "enum": [
+                "PASS",
+                "FIX",
+                "UNKNOWN"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "description": "What was seen or measured: a frame file, a qc_report.json field, a brief beat."
+            },
+            "where": {
+              "type": "string",
+              "description": "Time or range in the output ('0.0-1.5 s', 'clip 7'), or '' when it is global."
+            }
+          }
+        },
+        "audio": {
+          "type": "object",
+          "required": [
+            "rating",
+            "evidence",
+            "where"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rating": {
+              "type": "string",
+              "enum": [
+                "PASS",
+                "FIX",
+                "UNKNOWN"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "description": "What was seen or measured: a frame file, a qc_report.json field, a brief beat."
+            },
+            "where": {
+              "type": "string",
+              "description": "Time or range in the output ('0.0-1.5 s', 'clip 7'), or '' when it is global."
+            }
+          }
+        },
+        "brand": {
+          "type": "object",
+          "required": [
+            "rating",
+            "evidence",
+            "where"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rating": {
+              "type": "string",
+              "enum": [
+                "PASS",
+                "FIX",
+                "UNKNOWN"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "description": "What was seen or measured: a frame file, a qc_report.json field, a brief beat."
+            },
+            "where": {
+              "type": "string",
+              "description": "Time or range in the output ('0.0-1.5 s', 'clip 7'), or '' when it is global."
+            }
+          }
+        },
+        "cta": {
+          "type": "object",
+          "required": [
+            "rating",
+            "evidence",
+            "where"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rating": {
+              "type": "string",
+              "enum": [
+                "PASS",
+                "FIX",
+                "UNKNOWN"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "description": "What was seen or measured: a frame file, a qc_report.json field, a brief beat."
+            },
+            "where": {
+              "type": "string",
+              "description": "Time or range in the output ('0.0-1.5 s', 'clip 7'), or '' when it is global."
+            }
+          }
+        },
+        "brief_match": {
+          "type": "object",
+          "required": [
+            "rating",
+            "evidence",
+            "where"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rating": {
+              "type": "string",
+              "enum": [
+                "PASS",
+                "FIX",
+                "UNKNOWN"
+              ]
+            },
+            "evidence": {
+              "type": "string",
+              "description": "What was seen or measured: a frame file, a qc_report.json field, a brief beat."
+            },
+            "where": {
+              "type": "string",
+              "description": "Time or range in the output ('0.0-1.5 s', 'clip 7'), or '' when it is global."
+            }
+          }
+        }
+      }
+    },
+    "fixes": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": [
+          "dimension",
+          "what",
+          "where",
+          "how"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "enum": [
+              "hook",
+              "message",
+              "pacing",
+              "framing",
+              "captions",
+              "audio",
+              "brand",
+              "cta",
+              "brief_match"
+            ]
+          },
+          "what": {
+            "type": "string"
+          },
+          "where": {
+            "type": "string"
+          },
+          "how": {
+            "type": "string",
+            "description": "The plan change (field and value) that fixes it."
+          },
+          "t_in": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Output seconds where it starts (when it has a time)."
+          },
+          "t_out": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "compared_to_previous": {
+      "type": "string",
+      "enum": [
+        "better",
+        "same",
+        "worse",
+        "n/a"
+      ],
+      "description": "Against the previous render's frames (qc/previous/), else n/a."
+    },
+    "strengths": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "string"
+      }
+    },
+    "notes_for_user": {
+      "type": "string"
+    },
+    "frames_used": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string"
+      },
+      "description": "The frame files read (at most 20)."
+    }
+  }
+}
