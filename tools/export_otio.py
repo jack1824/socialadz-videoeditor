@@ -141,7 +141,7 @@ def _same(a: Path, b: Path) -> bool:
 def build(job: Path, plan: dict, timeline: dict | None, handoff: Path, absolute: bool) -> tuple[object, dict]:
     otio = otio_mod()
     RT, TR = otio.opentime.RationalTime, otio.opentime.TimeRange
-    fps = int((plan.get("output") or {}).get("fps", 30))
+    fps = int(round(float((plan.get("output") or {}).get("fps", 30))))
     lay, L, timing_from = layout(plan, timeline)
     cuts = frame_cuts(lay, L, fps)
     media = Media(job, handoff, absolute)
@@ -480,6 +480,8 @@ def main():
     timeline = json.loads(tlj.read_text()) if tlj.exists() else None
     handoff = Path(a.out).resolve() if a.out else job / "output" / "handoff"
     if handoff.exists():
+        if any(handoff.iterdir()) and not (handoff / "timeline.otio").exists():
+            die(f"refusing to replace {handoff}: it is not empty and is not a previous hand-off folder")
         shutil.rmtree(handoff)
     handoff.mkdir(parents=True)
     tl, report = build(job, plan, timeline, handoff, a.absolute_paths)

@@ -299,3 +299,18 @@ Branch `lane/assets`, from `2d4c329` (T00). Port 4793 (not used: no server neede
 - T22 (export versions/checklist): include the hand-off folder as an optional export.
 
 **Claude usage:** $0.
+
+## Review fixes (after T23)
+- `tools/export_otio.py`: refuses to replace an `--out` folder that is not empty and not a previous hand-off (it
+  used to `rmtree` whatever `--out` named); fps from the plan is rounded (29.97 -> 30) instead of truncated.
+- `tools/make_look.py`: with `--job` and no media in `input/`, the LUT is written and the default preview is skipped
+  instead of failing after the LUT was written.
+
+## Lane summary
+- Commits: T18, T14, T23 (+ these review fixes) on `lane/assets`. No Claude job sessions: $0 of the $0 budget.
+- Deferred to the lead's eval run (need a Claude session): T18 planner picks a preset without hand-made LUTs;
+  T14 sound pass on gym-01 from the library in < 8 Bash calls. Deferred to the user: T23 manual NLE check.
+- Shared-venv installs (MAIN `.venv`): opentimelineio 0.18.1, OpenTimelineIO-Plugins 0.18.1 (+ otio-*-adapter
+  pure-Python wheels, pyaaf2 1.7.1). requirements.txt line is a follow-up (T23).
+- Test fixtures used and deleted: `workspace/zz-test-assets-gym`, `workspace/zz-test-assets-sound` (copies of the
+  gym-01 inputs and of the baseline job's timeline.json, assembled.mp4 and seg_*.mp4; MAIN workspace untouched).

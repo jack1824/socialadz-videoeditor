@@ -256,7 +256,9 @@ def main():
         die("give --out (or --job)")
     strength = float(np.clip(a.strength, 0, 1))
     write_cube(out, build_lut(lk, a.size, strength), a.size, f"StyleForge look: {lk.get('title', key)}")
-    prev = Path(a.preview) if a.preview else (job / "analysis" / "look_preview.jpg" if job and source else None)
+    prev = Path(a.preview) if a.preview else None
+    if prev is None and job and source and source.exists() and list_media(source, kinds=("video", "image")):
+        prev = job / "analysis" / "look_preview.jpg"  # default preview only when the job has a frame to show
     if prev is not None:
         need("ffmpeg")
         if not source or not source.exists():
