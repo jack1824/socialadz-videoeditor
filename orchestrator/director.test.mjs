@@ -1,13 +1,19 @@
 // node --test orchestrator/director.test.mjs
 // T13 structured stage outputs, the rubric critic and time-coded notes. Tiny synthetic renders with the real tools;
 // Claude is replaced by a stand-in (no session, no cost). The critic stays ON in this file.
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 delete process.env.SF_CRITIC;
+// T10: an empty brand folder for this file (the repo's brand/ is never touched by tests)
+const BRAND_TEST_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "workspace", "zz-test-director-brand");
+fs.rmSync(BRAND_TEST_DIR, { recursive: true, force: true });
+fs.mkdirSync(BRAND_TEST_DIR, { recursive: true });
+process.env.SF_BRAND_DIR = BRAND_TEST_DIR;
+after(() => fs.rmSync(BRAND_TEST_DIR, { recursive: true, force: true }));
 const { JOBS_DIR } = await import("./config.mjs");
 const pipeline = await import("./pipeline.mjs");
 const { approve, revise, setClaudeRunner, criticFrames, archivePreviousQc } = pipeline;
@@ -350,4 +356,39 @@ test("gate 1: Skip plans from the text; a note rewrites the brief; brief: false 
     setClaudeRunner(null);
     fs.rmSync(dir2, { recursive: true, force: true });
   }
+});
+
+// ---------- T10: brand kit summary in the prompts ----------
+const brand = await import("./brand.mjs");
+
+test("brand kit: no brand.json = prompts exactly as before; a kit adds a short summary to brief/plan/motion/studio/review; bad kits are refused", () => {
+  const job = { type: "video", brief: "x", options: { aspect: "9:16" } };
+  const rel = "workspace/jobs/zz-test-dir-brand";
+  assert.equal(brand.readBrand(), null);
+  const before = { plan: prompts.plan(job, rel), motion: prompts.motion(job, rel), studio: prompts.studio(job, rel, "hi"), brief: prompts.brief(job, rel) };
+  for (const p of Object.values(before)) assert.ok(!/BRAND KIT/.test(p));
+  const kit = { name: "Iron Room", tone: { do: ["short, direct lines"], dont: ["emoji"] }, cta: { default: "Book a free session", lines: ["Train with us"] },
+    colours: { primary: "#111111", accent: "#e9a23b" }, fonts: { heading: { family: "Oswald", file: "fonts/Oswald.ttf", licence_file: "fonts/OFL.txt" } },
+    logo: { file: "logo.png", placement: "top-right", opacity: 0.9 }, intro_max_seconds: 1.5, extra_field: { kept: true } };
+  assert.deepEqual(brand.checkBrand(kit), []);
+  brand.writeBrand(kit);
+  try {
+    const sum = brand.brandSummary();
+    assert.ok(sum.split("\n").filter(Boolean).length <= 10);
+    assert.match(sum, /Brand: Iron Room/);
+    assert.match(sum, /CTA lines: Book a free session \| Train with us/);
+    assert.match(sum, /Fonts: heading Oswald/);
+    assert.match(sum, /Logo: brand\/logo\.png, top-right, opacity 0\.9/);
+    for (const [k, p] of Object.entries({ plan: prompts.plan(job, rel), motion: prompts.motion(job, rel), studio: prompts.studio(job, rel, "hi"), brief: prompts.brief(job, rel),
+      review: prompts.review(job, rel, { frames: { hook: [], clips: [], previous: [] } }) })) assert.match(p, /BRAND KIT \(brand\/brand\.json/, k);
+    assert.equal(brand.readBrand().extra_field.kept, true, "unknown fields are kept");
+  } finally {
+    fs.rmSync(path.join(BRAND_TEST_DIR, "brand.json"), { force: true });
+  }
+  assert.match(brand.checkBrand({ colours: { primary: "red" } }).join(), /colour primary must look like #1a2b3c/);
+  assert.match(brand.checkBrand({ logo: { file: "../../etc/passwd" } }).join(), /logo\.file must be a file inside brand\//);
+  assert.match(brand.checkBrand({ tone: { do: "be nice" } }).join(), /tone\.do must be a list/);
+  assert.match(brand.checkBrand([]).join(), /must be a JSON object/);
+  assert.match(brand.checkBrand({ logo: { opacity: 3 } }).join(), /opacity must be 0-1/);
+  assert.equal(prompts.plan(job, rel), before.plan, "back to no kit: identical prompt");
 });

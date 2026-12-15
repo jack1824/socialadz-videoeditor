@@ -10,6 +10,21 @@ import { startJob, approve, revise, cancel, resume, markInterrupted, isStarterJo
 import { runDoctor } from "./doctor.mjs";
 import { mountStudio } from "./studio.mjs";
 import { readNotes, addNote, setNoteStatus } from "./notes.mjs";
+import { readBrand, checkBrand, writeBrand, brandSummary } from "./brand.mjs";
+
+// Platform profiles (data/platforms.json, platform-profiles skill): the New edit choice is one of the organic ids;
+// `ad: true` picks its *_ad twin. Unknown ids fall back to the file's default (render-qc follow-up 5).
+function platformCatalogue() {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, "data", "platforms.json"), "utf8")); } catch { return { default: "reels", profiles: {} }; }
+}
+function cleanPlatformOptions(options) {
+  const cat = platformCatalogue();
+  const base = Object.keys(cat.profiles || {}).filter((k) => !k.endsWith("_ad"));
+  if (!base.includes(options.platform)) options.platform = base.includes(cat.default) ? cat.default : base[0] || "reels";
+  options.ad = [true, "true"].includes(options.ad);
+  if (!options.ad) delete options.ad;
+  return options;
+}
 
 const app = express();
 app.use(express.json({ limit: "5mb" }));
@@ -61,6 +76,8 @@ app.post(
     const parsedOptions = parseObject(b.options, "options"); // multipart sends a JSON string, JSON bodies an object
     const options = parsedOptions.value || {}; // video/photo jobs stay lenient: bad options mean defaults
     if (req.musicFile) options.music = req.musicFile;
+    cleanPlatformOptions(options);
+    if (options.brief !== undefined) options.brief = ![false, "false"].includes(options.brief); // T11 switch
     if (b.type === "template") return createTemplateJob(req, res, b, options, parsedOptions.error);
     // "Open studio now": a video job with options.studio_only = true builds a starter timeline without Claude and
     // needs no reference (prepare never asks for one). Photo jobs ignore the flag, so their flow is unchanged.
@@ -278,6 +295,27 @@ app.get("/api/jobs/:id/events", (req, res) => {
 });
 
 app.get("/api/doctor", async (req, res) => res.json(await runDoctor()));
+
+// Platform profiles for the New edit picker and the studio's safe-zone guide (data/platforms.json as it is).
+app.get("/api/platforms", (req, res) => res.json(platformCatalogue()));
+
+// Brand kit (T10): brand/brand.json. GET returns {brand, summary} ({brand: null} when there is none); PUT replaces it
+// after checks (JSON object, <= 64 KB, colours #rrggbb, logo/font files inside brand/, list fields are lists).
+app.get("/api/brand", (req, res) => {
+  const brand = readBrand();
+  res.json({ brand, summary: brand ? brandSummary(brand) : "" });
+});
+app.put("/api/brand", (req, res) => {
+  const b = req.body?.brand ?? req.body;
+  const errs = checkBrand(b);
+  if (errs.length) return res.status(400).json({ error: errs.join("; "), errors: errs });
+  try {
+    writeBrand(b);
+  } catch (e) {
+    return res.status(500).json({ error: `could not save brand/brand.json: ${e.message}` });
+  }
+  res.json({ ok: true, brand: readBrand(), summary: brandSummary(readBrand()) });
+});
 
 mountStudio(app, getJobOr404);
 

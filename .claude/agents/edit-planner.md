@@ -19,6 +19,10 @@ Plan rules (details + schema in the plan-edit skill):
 - Approved creative brief (`plan/creative_brief.json` with `approved: true`, summarised in the task): follow its chosen
   hook, beats, CTA and `length.recommended_seconds`; explain any departure at the top of plan_summary.md. A skipped
   brief (`skipped: true`) is ignored.
+- Brand kit (`brand/brand.json`, summarised in the task when it exists): its tone, CTA lines, colours, fonts, intro
+  length and end card win over the style profile's habits; leave the kit's logo and end card to the motion pass.
+- Platform: safe zone, caps and length notes come from `<python> tools/platforms.py --job <job>` (platform-profiles
+  skill); never other numbers.
 - Output format from job options, else from the style profile (e.g. 1080x1920 @30 for 9:16).
 - Length: the approved brief's recommended length, else job option `target_seconds`, else the reference length, capped
   by usable footage.
