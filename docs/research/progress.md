@@ -76,6 +76,11 @@ critic tests); final eval + gym re-edit <= $12. Lead stops if the running total 
 | T24 | done | 84d64ed, 17801e0, 03feadd (lane/evals-brand, merged 7ab1ef4) | $0 cases through the server, run twice: template-magic-school, studio-only, template-end-card all PASS (23 grades, 0 failed); gym-01 case needs Claude (run by lead) | approves every gate incl. preflight; refuses to approve when the remaining stages would pass the $6 cap; `shots_detected` = detected cuts + 1 for baseline comparability |
 | T10 | assets done | 4c3dc60 | brand/brand.json (placeholder: StyleForge / Where every edit casts a spell / Follow for more; Cinzel + Montserrat OFL) + README for every field (test-enforced); tools/brand.py; end-card + lower-third HyperFrames templates inside the profile safe zone (9:16, 16:9, 1:1; organic + ad) | integration (server API, prompts, captions font, UI) in `director` / `render-adv` / `ui` |
 | magic-school | fix | 49838e1 | declares organic zone; 16:9 end line moved inside; 9:16 render byte-identical to before | still outside the strict ads zone (warning on ad jobs) |
+| T13 | done | aaef1a7 (lane/director, merged 4d713dd) | live critic on a gym copy: $0.79, 23 turns, 0 denials, review.json valid, 17 separate frames read (no sheets); rubric 9 dimensions (verdict FIX: hook, audio) -> 3 open notes | all Claude stages return schema-checked structured output (`orchestrator/schemas/`); notes accept/dismiss + "Re-plan with accepted notes" on the job page; studio note-at-playhead = UI follow-up |
+| T11 | done | 2732a55 | live brief on a gym copy: $0.57, 13 turns; 3 visual hooks, CTA, gaps (chalk, plates, sweat, deadlift/row/dips, whip-pans, final rep, racking, +8.5 s), 8-shot "film these" list; recommends 21.5 s instead of 30 s (Q14) | gate 1 page with Approve / Edit text / Add footage / Skip; footage-gate warnings move onto gate 1 when the brief is on; Q7 terms note added |
+| T10 | done | 22732db, f5d321a, fix-up ceeebf4 | brief/plan/motion/studio/critic prompts get the brand note; GET/PUT /api/brand (invalid kit -> 400, never written), logo/font uploads, GET /api/platforms | lead fix-up: shipped kit has `placeholder: true` -> prompts get neutral colours only, no brand name/CTA/end card unless the brief asks; saving from the Brand page clears it |
+| T02 follow-up | done | e59bbeb | literal `for` loops expanded per value; `sys.argv`/f-string/os.path.join paths resolved; the 2 resolvable eval denials now pass, `rm` still refused | `StructuredOutput` tool always allowed (needed for T13) |
+| T26 | done | ebbbf70 (lane/vo, merged 8b4274a) | 60-word script -> 22.6 s WAV (af_heart) in 4.3 s; Whisper reads it back 60/60; tests skip cleanly without .venv-tts | `.venv-tts` (uv CPython 3.12, wheels only, 161 MB) + Kokoro int8 92.4 MB + voices 28.2 MB in git-ignored `models/kokoro/`; phonemizer/eSpeak NG are GPL-3.0 (local install only, not redistributed); pace fitted to 150 wpm |
 
 ## Follow-up registry (changes a lane needed in files it did not own)
 
@@ -111,18 +116,20 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
 | wave 1 `assets`, `render-qc` | $0 | $0.24 |
 | wave 2 `orch-flow` (T05 live repair test) | $0.28 | $0.52 |
 | lead: mid-course gym-01 eval (critic off), job 20261215-020156-f65c | $1.16 (plan $0.81, sound $0.35) | $1.68 |
+| wave 3 `director` (critic $0.79 + brief $0.57) | $1.35 | $3.03 |
 
 ## Resume here
 
 - Merged: T00-T09, T10 (assets), T12, T14, T15, T16, T17 (tool), T18, T23, T24, T25. Pushed.
-- In flight: `director` (T13 T11 T10-integration + docs; reused orch-flow agent),
-  `render-adv` (T19 T20 T27 T21 T22; reused render-qc/render-media agent).
-- Next: wave 4 `ui` (all studio/app wiring follow-ups) + `vo` (T26) after `director` merges; then final eval + gym-v2.
+- In flight: `render-adv` (T19 T20 T27 T21 T22 + brand caption/loudness/logo + vo mix follow-ups), `ui-app` (wave 4).
+- Done since: `director` (T13 T11 T10-integration, merged 4d713dd), `vo` (T26, merged 8b4274a).
+- Next: `ui-studio` (studio.js/studio.mjs wiring) after `render-adv` merges; then final eval + gym-v2 + magic re-render +
+  Playwright.
 - Permission prompts blocked fresh Agent dispatches twice; new lanes reuse finished agents via SendMessage (their worktrees
   already exist). Idle agents: orch-core, assets.
 - Lane branches live in the parent repo `/Users/arpitverma/Desktop/videoedit/.git`: fetch with
   `git fetch /Users/arpitverma/Desktop/videoedit lane/<name>:lane/<name>`.
-- Job-session usage: $1.68 of $25.
+- Job-session usage: $3.03 of $25.
 - Mid-course gym-01 eval (f4b3e6d, critic off): $1.16 vs $3.58, 203 s vs 831 s, 3 skills/session vs 87, 3 denials vs 17
   (policy refinements sent to `director`), 16.2 MB vs 340.9 MB, QC 21 shots = plan, 21.33 s. Report:
   `evals/reports/2026-12-16/gym-01.md`.
