@@ -1,0 +1,45 @@
+{
+  "id": "talking-head-01",
+  "description": "Talking head with speech: one person to camera with pauses, retakes and false starts; tight Reel with word-timed captions.",
+  "claude": true,
+  "estimate_usd": 4.0,
+  "forecast_usd": {
+    "plan": 2.5,
+    "repair": 0.75,
+    "review": 1.0
+  },
+  "timeout_s": 3600,
+  "job": {
+    "type": "video",
+    "title": "Talking head",
+    "brief": "Cut this talking-head recording into a tight 30-45 s Reel: remove long pauses, retakes and false starts, keep every point in order, word-timed captions inside the safe zone, punchy first line as the hook, end on the clearest sentence.",
+    "options": {
+      "aspect": "9:16",
+      "no_reference": true,
+      "captions": true
+    }
+  },
+  "inputs": {
+    "dir": "input",
+    "note": "User-supplied: put one 45-120 s phone recording of a person speaking to camera (with retakes and pauses) in evals/cases/talking-head-01/input/. Speech cannot be synthesised for this case (no TTS voices with a usable licence)."
+  },
+  "expect": {
+    "status": "done",
+    "length_s": [
+      20,
+      60
+    ],
+    "captions": true,
+    "platform": "reels",
+    "max_cost_usd": 6,
+    "denials_max": 2,
+    "skills_per_session_max": 8,
+    "output_bytes_max": 60000000,
+    "render_stage_cost_usd": 0,
+    "frame": [
+      1080,
+      1920
+    ]
+  },
+  "why": "Speech path: transcription, captions (reading speed, safe zone), cleanup proposals (T16, T17)."
+}
