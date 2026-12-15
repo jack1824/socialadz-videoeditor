@@ -98,3 +98,51 @@ Follow-ups
 4. `tools/qc.py` (owner: lead/director): the loudness check's target default must match the renderer's:
    `target = plan.audio.target_lufs, else brand.loudness_lufs, else -14` (today it is -14 only; a brand at -16 would
    fail QC by 2 LU... at the 2.5 LU limit it passes, but the note "more than 1 LU from target" fires).
+
+## T20: Subject-aware reframing (Apple Vision only, opt-in)
+
+Install: `pyobjc-core`, `pyobjc-framework-Cocoa`, `-Quartz`, `-CoreML`, `-Vision` **13.1** (universal2 cp312 wheels,
+1.3 MB together, nothing compiled) into the MAIN `.venv`. No MediaPipe, Ultralytics or InsightFace.
+
+What changed
+- `tools/find_subject.py` (new): samples every 3rd frame at 480 px, runs Vision face, human-rectangle and objectness-
+  saliency requests per frame, uses ONE detector per clip (faces if found in >= 30% of frames, else the one that
+  found something most often) so the point does not jump between a face and a body centre. Static if the subject's
+  robust spread along the axis the crop can move is under 5% of the frame -> one focus point (median); else a path
+  smoothed with EMA alpha 0.15 run forward and backward with reflected padding (zero lag; a forward-only EMA trailed a
+  walking subject and put it at x 0.76 of the output), simplified to <= 40 keyframes. `--clip` (one clip) or
+  `--job [--write-plan] [--all]` (clips whose shape differs from the output; writes `focus_x/focus_y` or
+  `focus_path`, keeps `plan/edit_plan.before_subjects.json`, writes `analysis/subjects.json`).
+- `tools/render_edl.py`: `reframe_crop()`: `clips[].focus_path` [{t source s, x, y subject centre}] becomes a per-frame
+  crop expression (`clip(U(t)*iw-W/2, 0, iw-W)`, linear between keyframes, source time mapped through in/speed);
+  without it the crop is the old `focus_x/focus_y` one (same string as before).
+- Attention saliency was replaced by objectness saliency: a disc at x 0.80 came back at 0.60 from the attention map
+  (centre-biased) and 0.805 from objectness.
+- `plan-edit` skill: find_subject usage and `focus_path`. Tests: `tests/test_subject.py` (new, 3; Vision part skipped
+  without PyObjC): expression and crop strings, focus maths, simplify; a moving and a static disc on a 16:9 canvas ->
+  path / one point, written into the plan, rendered 9:16: the disc's centre stays within the middle 40% in every
+  sampled frame, the static one does not drift.
+
+Acceptance (no landscape talking head exists: fixture = gym clip b.mp4 scaled to 608x1080 and slid from x 100 to
+1200 across a dark 1920x1080 canvas over 6 s; a second copy parked off-centre at x 1150; rendered 540x960)
+| | subject x in the output (Vision human box, every 3rd frame) | inside the middle 40% |
+|---|---|---|
+| old fixed centre crop | 0.052 - 0.940 | 13 / 40 |
+| find_subject path | **0.447 - 0.562** | **59 / 59** |
+| static clip, one focus point | 0.451 - 0.579 | 30 / 30, no drift |
+- Faces were found in only 14 of 60 sampled frames (mirror selfie, phone over the face), so the clip used the human
+  rectangles; the spec's "face centre" check was made on the person box instead.
+- Timing on this MacBook Air (shared with two lanes): 10 s 1080p clip, 100 sampled frames, **1.28 s** (analysis
+  under 0.15x real time), so running it on every clip whose aspect differs from the output is affordable.
+- `scripts/check.sh`: passes.
+
+Follow-ups
+1. `requirements.txt` (lead): `pyobjc-core==13.1; sys_platform == "darwin"`, `pyobjc-framework-Cocoa==13.1; ...`,
+   `pyobjc-framework-Quartz==13.1; ...`, `pyobjc-framework-CoreML==13.1; ...`, `pyobjc-framework-Vision==13.1; ...`
+   (all `; sys_platform == "darwin"`; installed in the main .venv on 2026-12-16).
+2. `.claude/agents/edit-planner.md` (director): replace "aim focus_x at the subject you saw" with "run
+   `tools/find_subject.py --job <job> --write-plan` after writing the clips; adjust only clips that look wrong on the
+   stills (plan-edit skill)". `orchestrator/pipeline.mjs` rough-cut step (director): optionally run find_subject before
+   the rough cut when preflight's `landscape` info fired.
+3. `ui/studio.js` (ui lane): show the focus point (or the path as a line over the clip) on the preview and let the
+   user drag it (writes `focus_x/focus_y` and removes `focus_path`).

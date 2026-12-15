@@ -289,17 +289,43 @@ def color_pre(job: Path, c: dict, src: Path) -> tuple[list[str], dict | None]:
     return [], ({"log": True} if _LOG_CACHE[key] else None)
 
 
+def path_expr(points: list[dict], axis: str, t_in: float, speed: float) -> str:
+    """ffmpeg expression of a focus_path axis over the segment's output time t: linear between keyframes, held before
+    the first and after the last. Keyframe t values are source seconds."""
+    pts = sorted(points, key=lambda p: float(p["t"]))
+    T = [(float(p["t"]) - t_in) / speed for p in pts]
+    V = [min(max(float(p[axis]), 0.0), 1.0) for p in pts]
+    expr = f"{V[-1]:.4f}"
+    for k in range(len(pts) - 2, -1, -1):
+        a, b = T[k], T[k + 1]
+        if b - a < 1e-6:
+            continue
+        expr = f"if(lt(t,{b:.4f}),{V[k]:.4f}+({V[k + 1] - V[k]:.4f})*(t-{a:.4f})/{b - a:.4f},{expr})"
+    return f"if(lt(t,{T[0]:.4f}),{V[0]:.4f},{expr})"
+
+
+def reframe_crop(c: dict, W: int, H: int, speed: float) -> str:
+    """The crop after the cover scale: a fixed window from focus_x/focus_y, or one that follows clips[].focus_path
+    (subject centre per source second, from tools/find_subject.py) and keeps the subject centred where it can."""
+    path = c.get("focus_path")
+    if isinstance(path, list) and path and all(isinstance(p, dict) and {"t", "x", "y"} <= set(p) for p in path):
+        t_in = float(c.get("in", 0) or 0)
+        ux, uy = path_expr(path, "x", t_in, speed), path_expr(path, "y", t_in, speed)
+        return f"crop={W}:{H}:'clip(({ux})*iw-{W}/2,0,iw-{W})':'clip(({uy})*ih-{H}/2,0,ih-{H})'"
+    fx, fy = float(c.get("focus_x", 0.5)), float(c.get("focus_y", 0.5))
+    return f"crop={W}:{H}:'(iw-{W})*{fx:.4f}':'(ih-{H})*{fy:.4f}'"
+
+
 def segment_filters(c: dict, is_img: bool, W: int, H: int, F: int, D: float,
                     src_w: int | None = None, src_h: int | None = None, pre: list[str] | None = None) -> list[str]:
     """The per-clip picture chain: (to SDR), (stabilise), speed, cover-scale + reframe crop, zoom, flash, fade, fps."""
     speed = float(c.get("speed", 1.0) or 1.0)
-    fx, fy = float(c.get("focus_x", 0.5)), float(c.get("focus_y", 0.5))
     z = c.get("zoom") or {}
     z0, z1 = float(z.get("from", 1.0)), float(z.get("to", z.get("from", 1.0)))
     vf = [] if is_img else list(pre or []) + stabilise_filters(c, src_w, src_h) + [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
     vf += [
         f"scale='if(gt(a,{W}/{H}),-2,{W})':'if(gt(a,{W}/{H}),{H},-2)'",
-        f"crop={W}:{H}:'(iw-{W})*{fx:.4f}':'(ih-{H})*{fy:.4f}'",
+        reframe_crop(c, W, H, speed),
     ]
     if abs(z0 - 1) > 1e-3 or abs(z1 - 1) > 1e-3:
         Z = f"({z0:.4f}+({z1 - z0:.4f})*min(t/{D:.4f},1))"

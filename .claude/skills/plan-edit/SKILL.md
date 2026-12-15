@@ -46,6 +46,13 @@ Field notes
 - `flash: true` = white flash into the clip (0.12 s). Use where the reference has `flash_frames_at`.
 - `zoom` = smooth punch-in/out across the clip (1.0 = no zoom). Fast "punch" on an emphasis word: a short clip with from 1.0 → to 1.15.
 - `focus_x/focus_y` (0..1) choose the crop window when aspect changes (0 = left/top). Aim at the subject you saw.
+- Subject finding (Apple Vision, local, about 1.3 s per 10 s of 1080p): `<python> tools/find_subject.py --job <job>
+  --write-plan` checks every clip whose shape differs from the output and writes `focus_x/focus_y` for a still subject
+  or `focus_path` for a moving one (`focus_from: "find_subject"`; the old plan is kept as
+  `plan/edit_plan.before_subjects.json`). Run it before setting focus by eye; adjust only what looks wrong on stills.
+- `focus_path: [{"t": 12.4, "x": 0.31, "y": 0.42}, ...]` = where the subject is, per SOURCE second (x/y fractions of
+  the source frame, 0,0 top-left). The crop follows it (linear between points) and keeps the subject centred as far as
+  the frame allows; it replaces `focus_x/focus_y` for that clip.
 - HDR clips (HLG / PQ, iPhone HDR) are converted to SDR BT.709 automatically before the clip chain and the grade
   (zscale + Mobius tone curve, reference white 203 cd/m²); nothing to set. Highlights above white are rolled off.
 - `input_lut` (optional, video clips): a camera's conversion `.cube` applied first, for **log** footage (Apple Log,
