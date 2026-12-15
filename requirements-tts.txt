@@ -1,0 +1,12 @@
+# Draft voice-over (tools/draft_vo.py, T26). Installs into a SEPARATE venv, never the main .venv:
+#   <uv cpython 3.12>/bin/python3.12 -m venv .venv-tts      (same interpreter as .venv: see .venv/pyvenv.cfg)
+#   .venv-tts/bin/python -m pip install --only-binary=:all: -r requirements-tts.txt
+#   .venv-tts/bin/python tools/draft_vo.py --setup            (downloads the INT8 model + voices once: ~92 + 28 MB)
+# Wheels only (nothing compiles). Licences: kokoro-onnx MIT; onnxruntime MIT; numpy BSD-3-Clause;
+# phonemizer GPL-3.0+ and espeakng-loader (bundles the eSpeak NG library, GPL-3.0+): used locally, not redistributed.
+# Model weights (downloaded, not in git): Kokoro-82M Apache-2.0; ONNX conversion (taylorchu/kokoro-onnx) MIT.
+kokoro-onnx==0.6.1
+onnxruntime==1.32.0
+numpy==2.5.5
+phonemizer==3.6.0
+espeakng-loader==0.2.4
