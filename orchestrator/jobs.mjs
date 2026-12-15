@@ -66,6 +66,7 @@ const ARTIFACTS = [
   ["style_profile_md", "analysis/style_profile.md"],
   ["style_profile", "analysis/style_profile.json"],
   ["grade_preview", "analysis/grade_preview.jpg"],
+  ["preflight", "analysis/preflight.json"], // footage check (tools/preflight.py), before any Claude stage
   ["plan_summary", "plan/plan_summary.md"],
   ["edit_plan", "plan/edit_plan.json"],
   ["photo_plan", "plan/photo_plan.json"],

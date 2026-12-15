@@ -10,6 +10,7 @@ Port 4794 (not needed: everything ran through the pipeline module directly). Cla
 | T05 | init-only: `doctor.mjs --sessions repair review studio` (+ re-run with the Agent-tool check) | 5 | $0.00 |
 | T06 | init-only: `doctor.mjs --sessions plan motion sound repair studio` | 5 | $0.00 |
 | T05 | the one live run: `repair` on `zz-test-orch-flow-repair` (bad clip src), cap $0.75 | 1 | $0.2849 |
+| T09 | none (the gate stops before any Claude stage) | 0 | $0.00 |
 
 ---
 
@@ -196,3 +197,74 @@ Port 4794 (not needed: everything ran through the pipeline module directly). Cla
   finish after approval); plan, motion, sound and repair sessions are refused it."
 - `CLAUDE.md` (director lane): the job flow line: prepare -> analyze -> plan (edit-planner, validates) -> rough cut +
   passes + stills/animatic (orchestrator) -> approval -> finish (orchestrator; repair on failure) -> QC -> critic.
+
+---
+
+## T09: Footage preflight with warnings before any Claude stage
+
+**What changed**
+- `tools/preflight.py` (new): reads `analysis/footage/footage_index.json` + `job.json`, probes each clip (ffprobe colour
+  tags -> `transfer_class` sdr | hlg | pq | log; rotation; packet timestamps of the first 10 s -> variable frame rate;
+  `volumedetect` -> silent audio; transcripts in the index -> speech), samples 3 native-size frames per clip (variance of
+  the Laplacian = sharpness, mean luma / crushed / clipped shares = exposure), and computes the upscale to the output
+  size (cover scale, as render_edl crops). Job level: total video seconds vs the target (`options.target_seconds`, else
+  the brief), photos, vertical share, music present (`options.music` or audio in input/). Writes
+  `analysis/preflight.json` with `clips`, `photos`, `job`, plain-word `warnings` (`warn`: footage shorter than the
+  target, clips enlarged > 1.5x, HDR HLG/PQ, log; `info`: little choice of footage, slightly enlarged clips or photos,
+  VFR, rotation, no/silent audio, no music, mostly landscape for a vertical edit, very dark, blurry) and planner `flags`
+  (`no_grain_sharpen`, `prefer_shorter`, `suggested_seconds`, `max_upscale`, `hdr_clips`). HDR is only detected and
+  flagged (conversion is T19).
+- `tools/index_footage.py`: each video entry gets `color` (codec, pix_fmt, bit depth, transfer/primaries/space/range,
+  `transfer_class`, frame rates) and `rotation` (`stream_info()` from preflight.py; one extra ffprobe per clip).
+- `orchestrator/pipeline.mjs`: video `pre` = `prepare, preflight, analyze, plan, ...`. `preflight` (no Claude) runs the
+  tool, stores `job.preflight` (warnings, flags, job, target, input signature) and logs each warning. If there is at
+  least one `warn` and the user has not already continued with exactly this footage, the job stops at the **preflight
+  gate** (`status awaiting_approval`, `stage preflight`, an `approval` event with `gate: "preflight"`) before the first
+  Claude stage. `approve()` at that gate = Continue: same footage -> remembered (`preflight.ack`) and the flow goes on
+  from `analyze`; footage added since (input signature changed) -> index_footage + preflight again (the gate shows
+  again if warnings remain). `revise()` at that gate stores the note for the planner and continues. Gate off:
+  `SF_PREFLIGHT_GATE=off` or job option `preflight_gate: false` (warnings still shown and passed on).
+  `runPre()` now holds the pre-approval loop (used by startJob, Continue, resume).
+- `orchestrator/prompts.mjs`: `preflightNote(job)` in the plan prompt: the warnings the user saw + rules (no grain or
+  sharpen when enlarged > 1.5x; footage shorter than the target -> an honest ~N s edit and a list of shots to film;
+  HDR/log clips -> gentle look, say they are graded as SDR).
+- `orchestrator/config.mjs`: `PREFLIGHT_GATE` (`SF_PREFLIGHT_GATE`). `orchestrator/jobs.mjs`: artifact `preflight`.
+- `ui/app.js`: strip frame "Footage check (local, no Claude)" (drawn as the gate while waiting there); gate panel "Check
+  your footage before Claude plans" with the warnings (Check: ...) and notes, **Continue** (approve) and **Add more
+  footage** (uploads through the existing `POST /api/jobs/:id/library`, then "Check again and continue"); after the
+  gate a collapsible "Footage check: N warnings, M notes" panel (open while preflight/analyze/plan run).
+- Tests: `tests/test_preflight.py` (new, 6: synthetic HLG, PQ, VFR (30/20 fps pieces joined), rotated, low-res, photo;
+  CLI; music option; index_footage colour fields), `orchestrator/flow.test.mjs` +3 (gate before any Claude stage, add
+  footage -> re-index + gate again, Continue -> plan prompt carries the warnings; gate switches; a note at the gate).
+
+**Acceptance tests**
+- "On gym-01, preflight.json flags upscale 2.26, total footage 21.5 s vs target 30 s, and no music": PASS. Fresh gym job
+  (`zz-test-orch-flow-gym2`, the eval case's inputs + job.json, status created) through `startJob()`: prepare,
+  preflight, then the gate after 12.1 s, $0. `flags.max_upscale` 2.26, `job.total_video_seconds` 21.46, target 30,
+  `job.music` false; warnings: "Your clips total 21 s but the edit is 30 s: shots will repeat, or the edit comes out
+  shorter (about 21 s; 2 photos can fill a few seconds). Add more footage for a full 30 s." and "These clips are 478 px
+  wide; a 1080 px export will look soft (enlarged 2.26x): ...", notes: a small photo (1.51x), no music, very dark
+  footage. `flags.no_grain_sharpen` true, `prefer_shorter` true, `suggested_seconds` 21.5.
+- "A synthetic HLG clip is flagged hlg": PASS (`test_preflight`: HLG -> `hlg` + a `hdr_hlg` warning; PQ -> `pq`; also
+  log heuristics; index_footage records `transfer_class` hlg and bit depth 10).
+- "The job page shows the warnings before the plan stage starts": PASS. Test server on port 4794, the gym2 job page:
+  strip at "Footage check" (gate), panel "Check your footage before Claude plans" with both warnings and the 3 notes,
+  Continue / Add more footage; nothing sent to Claude (cost $0, no session). Screenshot:
+  /private/tmp/claude-501/s/336442741185/scratchpad/orchflow/orchflow-preflight-gate.png (scratch, not committed).
+- `python -m unittest tests.test_preflight`: 6/6. `node --test orchestrator/flow.test.mjs`: 15/15. `scripts/check.sh`: pass.
+
+**Deviations**
+- The gate stops only when there is a `warn` (not for notes), and once per footage set; it reuses the approve/revise
+  endpoints (server.mjs is not mine), so no new API. T11's gate 1 (brief) can absorb it later.
+- "Speech presence" comes from the index transcripts (only when captions are on, as today); without them it is not
+  measured (no extra whisper run in preflight).
+- Thresholds are first guesses: sharpness < 40 = blurry, luma mean < 45 = very dark, VFR = > 5% of frame gaps 25% off
+  the median.
+
+**Follow-ups (files I don't own)**
+- T24 eval harness (evals-brand lane): a job now waits at a second gate when preflight warns (gym-01 does): approve at
+  `stage == "preflight"` too (same `POST /approve`), or run the server with `SF_PREFLIGHT_GATE=off`.
+- T19 (render-media): read `color.transfer_class` from `footage_index.json` (or `analysis/preflight.json`
+  `clips[].transfer_class`) to decide the HDR -> SDR chain; `tools/preflight.py stream_info()` is the probe.
+- README (director lane): `SF_PREFLIGHT_GATE=off` and the job option `preflight_gate: false`; the footage check step.
+- `ui/app.css` (UI lane, optional): `ul.preflight` uses default list styling; a warning colour for `li strong` would help.

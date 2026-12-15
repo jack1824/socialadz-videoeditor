@@ -15,6 +15,25 @@ const brief = (job) => {
   return lines.join("\n");
 };
 
+// Footage preflight (T09) for the planner: the warnings the user saw and the rules that follow from them.
+export const preflightNote = (job) => {
+  const p = job.preflight;
+  if (!p) return "";
+  const f = p.flags || {};
+  const lines = ["Footage check before planning (analysis/preflight.json; the user has seen these):"];
+  for (const w of p.warnings || []) lines.push(`- ${w.severity === "warn" ? "WARNING: " : ""}${w.text}`);
+  if (!(p.warnings || []).length) lines.push("- no problems found");
+  const rules = [];
+  if (f.no_grain_sharpen) rules.push(`no grain and no sharpen in plan.look (the footage is enlarged up to ${f.max_upscale}x)`);
+  if (f.prefer_shorter) {
+    rules.push(`the footage is shorter than the ${p.target_seconds} s target: prefer an honest edit of about ${f.suggested_seconds} s over ` +
+      `repeating shots, and list in plan_summary.md the shots to film to reach ${p.target_seconds} s`);
+  }
+  if (f.hdr_clips?.length) rules.push(`${f.hdr_clips.join(", ")} are HDR or log: keep the look gentle and say in the summary that they are graded as SDR`);
+  if (rules.length) lines.push(`Rules from it: ${rules.join("; ")}.`);
+  return lines.join("\n") + "\n";
+};
+
 const finish = (what) =>
   `\nWhen the subagent returns, verify ${what} exist(s) (use Read/Glob), fix obvious gaps by re-delegating once if needed, ` +
   `then reply with a short summary (max 8 lines) for the user.`;
@@ -47,7 +66,7 @@ The subagent must write ${rel}/analysis/style_profile.json (schema in the analyz
   // Top-level edit-planner (T06): plans and validates; the orchestrator renders the rough cut, stills and animatic.
   plan: (job, rel) => `Job folder: ${rel}
 ${brief(job)}
-${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
+${preflightNote(job)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
 Write ${rel}/plan/edit_plan.json and ${rel}/plan/plan_summary.md (you are the edit-planner; your role is above).
 Inputs: ${rel}/analysis/style_profile.json and metrics.json (when there is a reference), ${rel}/analysis/footage/footage_index.json
 and the footage contact sheets.

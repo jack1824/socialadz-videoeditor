@@ -13,6 +13,7 @@ const api = async (url, opts = {}) => {
 const STAGES = {
   video: [
     ["prepare", "Measure", "reference + your clips"],
+    ["preflight", "Footage check", "local, no Claude"],
     ["analyze", "Read style", "style-analyst"],
     ["plan", "Plan cuts", "edit-planner"],
     ["rough_cut", "Rough cut", "local + passes"],
@@ -843,16 +844,45 @@ function strip(job) {
   const flow = flowOf(job);
   const stages = STAGES[flow];
   const order = stages.map((s) => s[0]);
-  const cur = job.status === "done" ? "done" : job.status === "awaiting_approval" ? "approval" : stripStage(job) || "prepare";
+  const gate = job.status === "awaiting_approval" ? (job.stage === "preflight" ? "preflight" : "approval") : null; // the gate the job waits at
+  const cur = job.status === "done" ? "done" : gate || stripStage(job) || "prepare";
   let idx = order.indexOf(cur);
   if (["template", "studio"].includes(flow) && idx < 0) idx = order.indexOf("approval"); // studio actions (re-render, final render)
   return `<div class="strip" role="list" aria-label="Progress">` + stages.map(([k, name, who], i) => {
     let cls = "";
     if (i < idx || job.status === "done") cls = "done";
-    if (i === idx && job.status !== "done") cls = ["failed", "interrupted", "cancelled"].includes(job.status) ? "failed" : k === "approval" ? "gate" : "active";
+    if (i === idx && job.status !== "done") cls = ["failed", "interrupted", "cancelled"].includes(job.status) ? "failed" : k === gate ? "gate" : "active";
     const state = cls === "done" ? "done" : cls === "gate" ? "waiting for you" : cls === "active" ? "in progress" : cls === "failed" ? "stopped" : "";
     return `<div class="frame ${cls}" role="listitem"${cls && cls !== "done" ? ' aria-current="step"' : ""}><b>${name}${cls === "done" ? '<i class="tick" aria-hidden="true"></i>' : ""}${state ? `<span class="sr-only"> (${state})</span>` : ""}</b><span>${esc(who)}</span></div>`;
   }).join("") + `</div>`;
+}
+
+// Footage preflight (T09, tools/preflight.py): warnings ("warn") first, then notes ("info").
+const pfWarn = (job) => (job.preflight?.warnings || []).filter((w) => w.severity === "warn");
+function preflightList(job) {
+  const ws = [...(job.preflight?.warnings || [])].sort((a, b) => (a.severity === "warn" ? 0 : 1) - (b.severity === "warn" ? 0 : 1));
+  if (!ws.length) return `<p class="hint">No problems found in your footage.</p>`;
+  return `<ul class="preflight">${ws.map((w) => `<li>${w.severity === "warn" ? "<strong>Check:</strong> " : ""}${esc(w.text)}</li>`).join("")}</ul>`;
+}
+function preflightPanel(job) {
+  if (!job.preflight) return "";
+  if (job.status === "awaiting_approval" && job.stage === "preflight") return `
+    <section class="panel approval" aria-labelledby="pfH">
+      <h2 id="pfH">Check your footage before Claude plans</h2>
+      <p class="hint">Measured on this computer - nothing has been sent to Claude yet. Continue as it is, or add more clips first.</p>
+      ${preflightList(job)}
+      <div class="approve-row">
+        <button class="btn final" id="approveBtn">Continue</button>
+        <button class="btn" id="addFootageBtn" type="button">Add more footage</button>
+        <input type="file" id="addFootageInput" multiple accept="video/*,image/*" hidden />
+      </div>
+      <p class="hint" id="addFootageMsg" aria-live="polite"></p>
+    </section>`;
+  const n = pfWarn(job).length, notes = (job.preflight.warnings || []).length - n;
+  return `
+    <section class="panel"><details${n && ["running", "queued"].includes(job.status) && ["preflight", "analyze", "plan"].includes(job.stage) ? " open" : ""}>
+      <summary>Footage check: ${n ? `${n} warning${n > 1 ? "s" : ""}` : "no problems"}${notes ? `, ${notes} note${notes > 1 ? "s" : ""}` : ""}</summary>
+      ${preflightList(job)}</details></section>`;
 }
 
 async function renderJob(job) {
@@ -952,7 +982,7 @@ async function renderJob(job) {
       </header>
       ${strip(job)}
       <div class="grid">
-        <div class="col">${runPanel}${approval}${output}${qc}${style}${plan}${footage}</div>
+        <div class="col">${runPanel}${job.stage === "preflight" && job.status === "awaiting_approval" ? "" : approval}${preflightPanel(job)}${output}${qc}${style}${plan}${footage}</div>
         <aside class="panel log" aria-label="Live log"><h2>${local ? "Log" : "What Claude is doing"}</h2><div class="log-body" id="logBody" aria-live="polite">${logScroll}</div></aside>
       </div>
     </section>`;
@@ -972,6 +1002,29 @@ function bindJobActions(job) {
     try { await fn(); } catch (e) { alert(e.message); btn.disabled = false; }
   });
   guard($("#approveBtn"), () => post("approve"));
+  // preflight gate: "Add more footage" uploads into the job's input/ (studio library endpoint); "Continue" then
+  // indexes and checks the footage again before any Claude stage
+  const addBtn = $("#addFootageBtn"), addIn = $("#addFootageInput");
+  if (addBtn && addIn) {
+    addBtn.addEventListener("click", () => addIn.click());
+    addIn.addEventListener("change", async () => {
+      const files = [...addIn.files];
+      if (!files.length) return;
+      const msg = $("#addFootageMsg");
+      addBtn.disabled = true;
+      msg.textContent = `Uploading ${files.length} file${files.length > 1 ? "s" : ""}…`;
+      try {
+        const fd = new FormData();
+        files.forEach((f) => fd.append("files", f));
+        const r = await api(`/api/jobs/${job.id}/library`, { method: "POST", body: fd });
+        msg.textContent = `Added ${r.added?.length || files.length} file${files.length > 1 ? "s" : ""}. Press Continue to check your footage again.`;
+        const ab = $("#approveBtn");
+        if (ab) ab.textContent = "Check again and continue";
+      } catch (e) { msg.textContent = `Upload failed: ${e.message}`; }
+      addBtn.disabled = false;
+      addIn.value = "";
+    });
+  }
   guard($("#reviseBtn"), async () => {
     const t = $("#fbText")?.value.trim();
     if (!t) throw new Error("Describe what to change first.");

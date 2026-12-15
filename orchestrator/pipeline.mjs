@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { ROOT, TOOLS, PY, PY_ABS, STYLES_DIR, MAX_FIX_ROUNDS, CRITIC_ENABLED } from "./config.mjs";
+import { ROOT, TOOLS, PY, PY_ABS, STYLES_DIR, MAX_FIX_ROUNDS, CRITIC_ENABLED, PREFLIGHT_GATE } from "./config.mjs";
 import { jobDir, readJob, updateJob, emit, readTemplate } from "./jobs.mjs";
 import { runClaudeStage } from "./claude.mjs";
 import { prompts } from "./prompts.mjs";
@@ -18,7 +18,8 @@ export const FLOW = {
   // review = the critic (Claude, qc-reviewer; SF_CRITIC=off skips it).
   // pre: plan = the edit-planner (Claude) writes and validates the plan; rough_cut = validate_plan.py + render_edl
   // assemble; motion / sound = Claude passes, only when plan/passes.json asks; preview = stills + labelled animatic.
-  video: { pre: ["prepare", "analyze", "plan", "rough_cut", "motion", "sound", "preview"], post: ["finish", "qc", "review"] },
+  // preflight = tools/preflight.py (footage vs the brief); with warnings the job waits at the preflight gate.
+  video: { pre: ["prepare", "preflight", "analyze", "plan", "rough_cut", "motion", "sound", "preview"], post: ["finish", "qc", "review"] },
   photo: { pre: ["prepare", "photo_plan"], post: ["photo_render", "photo_review"] },
   template: { pre: ["prepare", "render_template"], post: [] }, // no Claude call anywhere
   // video job with options.studio_only: no Claude call anywhere either. approve() renders the final video
@@ -250,9 +251,51 @@ async function prepare(id, ctl) {
       emit(id, { type: "info", text: "No reference - the plan will follow your brief only." });
     }
   }
-  const fa = ["--input", path.join(dir, "input"), "--out", path.join(analysis, "footage")];
-  if (job.type === "video" && o.captions) fa.push("--transcribe");
+  await indexFootage(id, ctl);
+}
+
+async function indexFootage(id, ctl) {
+  const job = readJob(id);
+  const dir = jobDir(id);
+  const fa = ["--input", path.join(dir, "input"), "--out", path.join(dir, "analysis", "footage")];
+  if (job.type === "video" && job.options?.captions) fa.push("--transcribe");
   await runTool(id, ctl, "index_footage.py", fa);
+}
+
+// ---------- footage preflight (no Claude) ----------
+// name:size:mtime of every file in input/: tells whether the user added footage at the preflight gate.
+export function inputSignature(dir) {
+  const d = path.join(dir, "input");
+  if (!fs.existsSync(d)) return "";
+  return fs.readdirSync(d).filter((f) => !f.startsWith(".")).sort().map((f) => {
+    try { const st = fs.statSync(path.join(d, f)); return `${f}:${st.size}:${Math.round(st.mtimeMs)}`; } catch { return f; }
+  }).join("|");
+}
+
+async function preflightStage(id, ctl) {
+  const dir = jobDir(id);
+  const job = readJob(id);
+  if (job.preflight?.sig && job.preflight.sig !== inputSignature(dir)) {
+    emit(id, { type: "info", text: "New footage - indexing your clips again." });
+    await indexFootage(id, ctl);
+  }
+  const r = await runTool(id, ctl, "preflight.py", ["--job", dir]);
+  const sig = inputSignature(dir);
+  updateJob(id, (j) => {
+    j.preflight = { warnings: r.warnings || [], flags: r.flags || {}, job: r.job || {}, target_seconds: r.target_seconds ?? null, sig, ack: j.preflight?.ack ?? null, at: new Date().toISOString() };
+  });
+  const warn = (r.warnings || []).filter((w) => w.severity === "warn");
+  for (const w of warn) emit(id, { type: "info", text: `Footage check: ${w.text}` });
+  if (!warn.length) emit(id, { type: "info", text: `Footage check: no problems${r.warnings?.length ? ` (${r.warnings.length} note(s))` : ""}.` });
+}
+
+// Stop before the first Claude stage when the footage has real problems, unless the user already continued with
+// exactly this footage (or the gate is off).
+export function preflightGate(job) {
+  const p = job?.preflight;
+  if (!PREFLIGHT_GATE || job?.options?.preflight_gate === false || !p) return false;
+  if (!(p.warnings || []).some((w) => w.severity === "warn")) return false;
+  return p.ack !== p.sig;
 }
 
 // Template jobs need no reference; footage is indexed only when the user added videos or photos.
@@ -364,6 +407,7 @@ async function runStage(id, ctl, stage, ctx) {
   if (stage === "prepare") await prepare(id, ctl);
   else if (stage === "render_template") await renderTemplate(id, ctl);
   else if (stage === "starter_plan") await starterPlan(id, ctl);
+  else if (stage === "preflight") await preflightStage(id, ctl);
   else if (stage === "rough_cut") await roughCutStage(id, ctl);
   else if (stage === "preview") await previewStage(id, ctl);
   else if (stage === "finish") await finishStage(id, ctl);
@@ -729,24 +773,48 @@ async function runPost(id, ctl, fromStage) {
 }
 
 // ---------- public API ----------
+// The stages before a gate, from `fromStage`; stops at the preflight gate when the footage has warnings.
+async function runPre(id, ctl, fromStage) {
+  const key = flowKey(readJob(id));
+  const pre = FLOW[key].pre;
+  const start = fromStage ? Math.max(0, pre.indexOf(fromStage)) : 0;
+  for (const s of pre.slice(start)) {
+    await runStage(id, ctl, s);
+    if (s === "preflight" && preflightGate(readJob(id))) {
+      const n = readJob(id).preflight.warnings.filter((w) => w.severity === "warn").length;
+      updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "preflight"; j.error = null; });
+      emit(id, { type: "approval", gate: "preflight", text: `Footage check: ${n} thing${n > 1 ? "s" : ""} to know before Claude plans - continue, or add more footage.` });
+      return;
+    }
+  }
+  updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "approval"; j.error = null; }); // a resumed job drops its old error
+  emit(id, key === "template"
+    ? { type: "approval", text: "Template rendered - polish it in the studio." }
+    : key === "studio"
+      ? { type: "approval", text: "Starter timeline ready - opening the studio." }
+      : { type: "approval", text: "Plan ready - review it and approve, or send changes." });
+}
+
 export function startJob(id, fromStage) {
-  enqueue(id, async (ctl) => {
-    const key = flowKey(readJob(id));
-    const pre = FLOW[key].pre;
-    const start = fromStage ? Math.max(0, pre.indexOf(fromStage)) : 0;
-    for (const s of pre.slice(start)) await runStage(id, ctl, s);
-    updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "approval"; j.error = null; }); // a resumed job drops its old error
-    emit(id, key === "template"
-      ? { type: "approval", text: "Template rendered - polish it in the studio." }
-      : key === "studio"
-        ? { type: "approval", text: "Starter timeline ready - opening the studio." }
-        : { type: "approval", text: "Plan ready - review it and approve, or send changes." });
-  });
+  enqueue(id, (ctl) => runPre(id, ctl, fromStage));
+}
+
+const atPreflightGate = (job) => job?.status === "awaiting_approval" && job.stage === "preflight";
+
+// "Continue" at the preflight gate: with the same footage, go on to the Claude stages; with footage added since,
+// index and check it again first (the gate shows again if warnings remain).
+function continueFromPreflight(id) {
+  const job = readJob(id);
+  const same = job.preflight?.sig === inputSignature(jobDir(id));
+  if (same) updateJob(id, (j) => { j.preflight.ack = j.preflight.sig; });
+  emit(id, { type: "info", text: same ? "Continuing with this footage." : "Checking the footage you added." });
+  enqueue(id, (ctl) => runPre(id, ctl, same ? FLOW[flowKey(job)].pre[FLOW[flowKey(job)].pre.indexOf("preflight") + 1] : "preflight"));
 }
 
 export function approve(id) {
   const job = readJob(id);
   const type = job.type;
+  if (atPreflightGate(job)) return continueFromPreflight(id);
   // Starter timelines ("Open studio now") finish the way the studio does: approve runs the studio's Render final
   // (render_edl.py assemble + captions + finish, local, no Claude), and the job is done once output/final.mp4
   // exists. The Claude render/review stages never run for them.
@@ -765,6 +833,7 @@ export function revise(id, text) {
   if (isStarterJob(job)) throw new Error("Starter timelines are edited in the studio.");
   if (!PLAN_STAGE[job.type]) throw new Error("Template jobs are edited in the studio.");
   updateJob(id, (j) => { j.feedback = [...(j.feedback || []), { text, at: new Date().toISOString(), applied: false }]; });
+  if (atPreflightGate(job)) return continueFromPreflight(id); // a note at the footage gate goes to the planner
   enqueue(id, async (ctl) => {
     const j0 = readJob(id);
     const pre = FLOW[flowKey(j0)].pre;

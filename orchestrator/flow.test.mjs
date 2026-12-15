@@ -179,7 +179,7 @@ test("plan, motion and sound run their specialist as the session; render_edl is 
   }
   assert.deepEqual(STAGES.plan.skills, ["plan-edit", "timeline-edit", "color-match"]);
   for (const stage of Object.keys(STAGES)) assert.ok(!stageSkillUniverse(stage).includes("sound-effects"), stage);
-  assert.equal(FLOW.video.pre.join(","), "prepare,analyze,plan,rough_cut,motion,sound,preview");
+  assert.equal(FLOW.video.pre.join(","), "prepare,preflight,analyze,plan,rough_cut,motion,sound,preview");
 });
 
 test("still times: hook, end, each transition type once, texts; 4-6 of them", () => {
@@ -302,3 +302,113 @@ function updateStatus(id, status) {
   const j = readJob(id);
   writeJob({ ...j, status, stage: null });
 }
+
+// ---------- T09: footage preflight before any Claude stage ----------
+const { preflightGate, inputSignature, revise } = pipeline;
+const { prompts, preflightNote } = await import("./prompts.mjs");
+
+function smallClip(file, d = 2) {
+  const r = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", `testsrc2=s=180x320:r=30:d=${d}`, "-f", "lavfi", "-i", `sine=f=440:d=${d}`,
+    "-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", file]);
+  assert.equal(r.status, 0, String(r.stderr));
+}
+function freshJob(id, options = {}) {
+  const dir = path.join(JOBS_DIR, id);
+  fs.rmSync(dir, { recursive: true, force: true });
+  for (const s of ["input", "reference", "analysis", "plan", "work", "output", "qc", "logs"]) fs.mkdirSync(path.join(dir, s), { recursive: true });
+  smallClip(path.join(dir, "input", "a.mp4"));
+  writeJob({ id, type: "video", title: id, brief: "a 30-second gym reel", options: { aspect: "9:16", no_reference: true, ...options },
+    status: "created", createdAt: new Date().toISOString(), history: [], feedback: [], cost_usd: 0 });
+  return dir;
+}
+const planStandIn = (dir, seen) => async ({ stage, prompt }) => {
+  seen.push({ stage, prompt });
+  if (stage === "plan") {
+    fs.writeFileSync(path.join(dir, "plan", "edit_plan.json"), JSON.stringify({ output: { width: 180, height: 320, fps: 15, preset: "ultrafast" },
+      clips: [{ src: "input/a.mp4", in: 0, out: 1.5, note: "only shot" }], captions: { enabled: false } }));
+  }
+  return { text: `${stage} ok`, cost: 0, usage: null };
+};
+
+test("preflight gate: footage warnings stop the job before any Claude stage; Continue goes on with them in the plan prompt", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
+  const id = "zz-test-flow-preflight";
+  const dir = freshJob(id);
+  const seen = [];
+  setClaudeRunner(planStandIn(dir, seen));
+  try {
+    startJob(id);
+    let j = await waitGate(id);
+    assert.equal(j.status, "awaiting_approval", j.error);
+    assert.equal(j.stage, "preflight");
+    assert.deepEqual(seen, [], "no Claude stage before the footage gate");
+    assert.ok(fs.existsSync(path.join(dir, "analysis", "preflight.json")));
+    const codes = j.preflight.warnings.map((w) => w.code);
+    assert.ok(codes.includes("footage_short") && codes.includes("low_res") && codes.includes("no_music"), codes.join());
+    assert.equal(j.preflight.flags.no_grain_sharpen, true);
+    assert.ok(preflightGate(j));
+    const ev = events(dir);
+    assert.ok(ev.some((e) => e.type === "approval" && e.gate === "preflight"));
+    assert.deepEqual(ev.filter((e) => e.type === "stage").map((e) => e.stage), ["prepare", "preflight"]);
+
+    // "Add more footage", then Continue: indexed and checked again, still short -> the gate shows again
+    smallClip(path.join(dir, "input", "b.mp4"), 3);
+    assert.notEqual(inputSignature(dir), j.preflight.sig);
+    approve(id);
+    await new Promise((r) => setTimeout(r, 300));
+    j = await waitGate(id);
+    assert.equal(j.stage, "preflight");
+    assert.equal(j.preflight.job.videos, 2);
+    const ev2 = events(dir);
+    const again = ev2.findIndex((e) => e.type === "info" && /New footage - indexing your clips again/.test(e.text));
+    assert.ok(again > 0 && ev2.slice(again).some((e) => e.type === "tool" && e.name === "index_footage.py"), "re-indexed after footage was added");
+    assert.deepEqual(seen, []);
+
+    // Continue with the same footage: on to analyze (skipped: no reference) and the plan, which gets the warnings
+    approve(id);
+    await new Promise((r) => setTimeout(r, 300));
+    j = await waitGate(id);
+    assert.equal(j.status, "awaiting_approval", j.error);
+    assert.equal(j.stage, "approval");
+    assert.equal(j.preflight.ack, j.preflight.sig);
+    assert.deepEqual(seen.map((c) => c.stage), ["plan"]);
+    assert.match(seen[0].prompt, /Footage check before planning/);
+    assert.match(seen[0].prompt, /WARNING: Your clips total 5 s but the edit is 30 s/);
+    assert.match(seen[0].prompt, /no grain and no sharpen in plan\.look \(the footage is enlarged up to 6x\)/);
+    assert.ok(!preflightGate(j), "continuing once with this footage is remembered");
+  } finally {
+    setClaudeRunner(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("preflight: job option preflight_gate=false shows the warnings without stopping; no warnings = no gate", () => {
+  const base = { preflight: { warnings: [{ code: "low_res", severity: "warn", text: "x" }], sig: "a", ack: null } };
+  assert.equal(preflightGate(base), true);
+  assert.equal(preflightGate({ ...base, options: { preflight_gate: false } }), false);
+  assert.equal(preflightGate({ preflight: { warnings: [{ code: "no_music", severity: "info", text: "x" }], sig: "a" } }), false);
+  assert.equal(preflightGate({ preflight: { ...base.preflight, ack: "a" } }), false);
+  assert.equal(preflightGate({}), false);
+  assert.equal(preflightNote({}), "");
+  assert.match(preflightNote({ preflight: { warnings: [], flags: {} } }), /no problems found/);
+  assert.equal(FLOW.video.pre.slice(0, 3).join(","), "prepare,preflight,analyze");
+});
+
+test("a note sent at the footage gate is kept for the planner and the job continues", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
+  const id = "zz-test-flow-preflight-note";
+  const dir = freshJob(id);
+  const seen = [];
+  setClaudeRunner(planStandIn(dir, seen));
+  try {
+    startJob(id);
+    let j = await waitGate(id);
+    assert.equal(j.stage, "preflight");
+    revise(id, "Make it 10 seconds, that is all the footage I have");
+    await new Promise((r) => setTimeout(r, 300));
+    j = await waitGate(id);
+    assert.equal(j.stage, "approval", j.error);
+    assert.match(seen[0].prompt, /USER FEEDBACK TO APPLY[\s\S]*Make it 10 seconds/);
+  } finally {
+    setClaudeRunner(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

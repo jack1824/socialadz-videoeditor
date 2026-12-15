@@ -38,6 +38,10 @@ export const MAX_FIX_ROUNDS = (() => {
   const n = Number(process.env.SF_MAX_FIX_ROUNDS);
   return process.env.SF_MAX_FIX_ROUNDS != null && process.env.SF_MAX_FIX_ROUNDS !== "" && Number.isInteger(n) && n >= 0 ? n : 1;
 })();
+// Footage preflight gate: when tools/preflight.py has warnings (not just notes), the job waits for the user's
+// "Continue" / "Add more footage" before the first Claude stage. SF_PREFLIGHT_GATE=off (or job option
+// preflight_gate: false) shows the warnings without stopping.
+export const PREFLIGHT_GATE = !/^(0|off|false|no)$/i.test(String(process.env.SF_PREFLIGHT_GATE ?? "").trim());
 // The critic (qc-reviewer, a Claude stage) after the deterministic QC. SF_CRITIC=off skips it (no Claude after approval).
 export const CRITIC_ENABLED = !/^(0|off|false|no)$/i.test(String(process.env.SF_CRITIC ?? "").trim());
 
