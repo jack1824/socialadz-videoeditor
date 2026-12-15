@@ -237,8 +237,9 @@ the studio job (render_edl's encode), so the byte grader compares against caps, 
    `tools/make_title.py` already use the brand style; end card = `tools/render_template.py --template end-card --job <job>
    --props '{}' --clip <job>/work/graphics/end_card.mp4` (append the returned plan_clip), lower third = `--template
    lower-third ... --overlay <job>/work/graphics/lower_third.webm` (add plan_overlay)."
-5. `tools/make_captions.py` (render-media): brand caption defaults under the plan's style. After
-   `st = json.loads(a.style or "{}")`:
+5. `tools/make_captions.py` (render-media; checked against the merged T16 version): brand caption defaults under the
+   plan's style. In `main()`, right after the `prof = platforms.get(...)` try block (it follows
+   `st = json.loads(a.style or "{}")`):
    ```python
    import brand as brandkit  # top, next to `import platforms`
    ap.add_argument("--no-brand", action="store_true")  # with the other arguments
@@ -249,10 +250,11 @@ the studio job (render_edl's encode), so the byte grader compares against caps, 
            bd = {}
        st = {**{k: v for k, v in bd.items() if k in ("font", "size", "primary", "highlight", "outline_color", "outline", "uppercase")}, **st}
    ```
-   and in `tools/render_edl.py` (render-media), where the captions .ass is burned (`text_chain`/`ass=` filter), pass
-   `fontsdir=<dirname of brand.caption_defaults(...)["fontfile"]>` so libass finds the brand font (the family name
-   alone resolves only system fonts; fontconfig has no config on this Mac: "Fontconfig error: Cannot load default
-   config file").
+   and in `tools/render_edl.py` `text_chain` (render-media), where `filt = "subtitles" if ass.suffix.lower() == ".srt"
+   else "ass"` builds the burn filter (line ~404 after the T16 merge), append `:fontsdir=<dir>` with
+   `<dir> = os.path.dirname(brand.caption_defaults(brand.load(platform=prof_id))["fontfile"])` when a brand is loaded,
+   so libass finds the brand font (a family name alone resolves only system fonts; fontconfig has no config on this
+   Mac: "Fontconfig error: Cannot load default config file").
 6. `tools/render_edl.py` (render-media / render-adv): `audio.target_lufs` default from `brand.loudness_lufs` when the
    plan has none; a logo bug overlay from `brand.logo` (placement, max_width, min_px, opacity, inside the profile zone).
 7. `ui/**` (ui lane, wave 4): a Brand page (form over `GET/PUT /api/brand`, logo/font uploads with the licence file
