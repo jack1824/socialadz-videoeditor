@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from common import (HDR_NPL, IMAGE_EXT, contact_sheet, die, ffprobe, hdr_class, media_info, need, ok,  # noqa: E402
                     run, tonemap_filters, write_json)
 import platforms  # noqa: E402
+import brand as brandkit  # noqa: E402
 
 XFADES = {"fade", "fadeblack", "fadewhite", "dissolve", "wipeleft", "wiperight", "wipeup", "wipedown",
           "slideleft", "slideright", "slideup", "slidedown", "smoothleft", "smoothright", "smoothup", "smoothdown",
@@ -62,6 +63,62 @@ def load_plan(job: Path, plan_path: Path | None) -> dict:
     if o.get("max_bitrate_mbps") is None:
         o["max_bitrate_mbps"] = default_bitrate_cap(float(o["fps"]), prof)
     return plan
+
+
+def brand_of(job: Path, plan: dict) -> dict | None:
+    """The brand kit (tools/brand.py; brand/brand.json or $SF_BRAND) for this job's platform, cached on the in-memory
+    plan as "_brand". None when there is no brand (or SF_BRAND=none, or plan "brand": false): everything brand-free."""
+    if "_brand" not in plan:
+        b = None
+        if plan.get("brand", True) is not False:
+            try:
+                b = brandkit.load(platform=profile_of(job, plan)["id"])
+            except brandkit.BrandError as e:
+                plan["_brand_error"] = str(e)
+        plan["_brand"] = b
+    return plan["_brand"]
+
+
+LOGO_MARGIN = 0.02  # fraction of the frame between the logo and the safe-zone edge
+
+
+def logo_overlay(job: Path, plan: dict) -> dict | None:
+    """A logo bug from brand.logo, placed inside the platform safe zone, as a plan-style overlay; None when the brand
+    has no logo file, the plan sets "logo": false, or the file is not a PNG/WebP (SVG is not decoded by this FFmpeg)."""
+    b = brand_of(job, plan)
+    want = plan.get("logo", True)
+    if not b or want is False:
+        return None
+    lg = {**(b.get("logo") or {}), **(want if isinstance(want, dict) else {})}
+    f = lg.get("file") or ""
+    src = Path(f) if Path(f).is_absolute() else Path(brandkit.REPO) / f
+    if not f or not src.is_file() or src.suffix.lower() not in (".png", ".webp"):
+        return None
+    mi = media_info(src)
+    if not mi.get("width") or not mi.get("height"):
+        return None
+    o = plan["output"]
+    W, H = int(o["width"]), int(o["height"])
+    z = platforms.safe_fracs(profile_of(job, plan))
+    wf = min(max(float(lg.get("max_width") or 0.16), float(lg.get("min_px") or 0) / W), z["x1"] - z["x0"])
+    hf = wf * W * mi["height"] / mi["width"] / H
+    place = str(lg.get("placement") or "top-right")
+    x = {"left": z["x0"] + LOGO_MARGIN + wf / 2, "right": z["x1"] - LOGO_MARGIN - wf / 2}.get(
+        place.split("-")[-1], (z["x0"] + z["x1"]) / 2)
+    y = {"top": z["y0"] + LOGO_MARGIN + hf / 2, "bottom": z["y1"] - LOGO_MARGIN - hf / 2}.get(
+        place.split("-")[0], (z["y0"] + z["y1"]) / 2)
+    end = float(lg.get("end") or 36000)
+    try:
+        end = min(end, float(json.loads((job / "work" / "timeline.json").read_text()).get("duration") or end))
+    except (OSError, ValueError):
+        pass
+    return {"src": str(src), "start": float(lg.get("start") or 0), "end": end, "x": round(x, 4), "y": round(y, 4),
+            "width": round(wf, 4), "opacity": float(lg.get("opacity") or 1.0), "_logo": True}
+
+
+def all_overlays(job: Path, plan: dict) -> list[dict]:
+    lg = logo_overlay(job, plan)
+    return list(plan.get("overlays") or []) + ([lg] if lg else [])
 
 
 def profile_of(job: Path, plan: dict) -> dict:
@@ -379,6 +436,8 @@ def captions(job: Path, plan: dict, retranscribe: bool = False) -> dict:
             "--platform", profile_of(job, plan)["id"], "--duration", f"{media_info(asm).get('duration', 0):.3f}"]
     if not reuse:
         args += ["--media", str(asm), "--timeline-sig", sig or ""]
+    if brand_of(job, plan) is None:
+        args.append("--no-brand")
     p = subprocess.run(args, capture_output=True, text=True)
     if p.returncode != 0:
         return {"captions": "failed", "detail": (p.stdout + p.stderr)[-800:]}
@@ -447,7 +506,11 @@ def text_chain(job: Path, plan: dict) -> list[str]:
     ass = rp(job, cap.get("file")) if cap.get("file") else job / "work" / "captions.ass"
     if cap.get("enabled") and ass and ass.exists():
         filt = "subtitles" if ass.suffix.lower() == ".srt" else "ass"
-        vf.append(f"{filt}='{esc_rel(job, ass)}'")
+        fonts = ""
+        cf = (brandkit.caption_defaults(brand_of(job, plan)) or {}).get("fontfile")
+        if cf and Path(cf).is_file():  # libass finds the brand font by family name only in a fontsdir
+            fonts = f":fontsdir='{abs_esc(Path(cf).parent)}'"
+        vf.append(f"{filt}='{esc_rel(job, ass)}'{fonts}")
     return vf
 
 
@@ -460,7 +523,7 @@ def video_graph(job: Path, plan: dict, first_input: int) -> tuple[list[str], lis
     parts = [f"[0:v]{','.join(look_chain(job, plan))}[vg0]"]
     cur = "vg0"
     idx = first_input
-    for k, ov in enumerate(plan.get("overlays") or []):
+    for k, ov in enumerate(all_overlays(job, plan)):
         src = rp(job, ov.get("src"))
         if not src or not src.exists():
             die(f"overlay {k}: source not found: {ov.get('src')}")
@@ -787,7 +850,8 @@ def finish(job: Path, plan: dict) -> dict:
         fc.append(f"[{n_in}:a]aresample=48000,aformat=channel_layouts=stereo,volume={float(s.get('gain_db', -6))}dB,adelay={ms}|{ms}[sfx{k}]")
         sfx_labels.append(f"[sfx{k}]")
         n_in += 1
-    target = float(au.get("target_lufs", -14))
+    target = float(au["target_lufs"]) if au.get("target_lufs") is not None else \
+        float((brand_of(job, plan) or {}).get("loudness_lufs") or -14)
     fade_out = float(au.get("fade_out", 0.8))
     tail = f"afade=t=out:st={max(L - fade_out, 0):.3f}:d={fade_out:.3f}," if fade_out > 0 else ""
     if sfx_labels:
@@ -830,6 +894,9 @@ def finish(job: Path, plan: dict) -> dict:
             "loudness": {"target_lufs": target, **loud},
             "file": {**stats, "max_bitrate_mbps": cap or None, "encode_s": enc_s}, "audio": ainfo,
             "captions_srt": str(srt) if srt else None,
+            "brand": ({"name": brand_of(job, plan).get("name"), "logo": bool(logo_overlay(job, plan)),
+                       "target_lufs": target, "target_from": "plan" if au.get("target_lufs") is not None else "brand"}
+                      if brand_of(job, plan) else None),
             "platform": {"id": prof["id"], "resolved_from": prof.get("resolved_from"), "issues": p_issues,
                          "notes": p_notes},
             "safe_zone_warnings": layout,
@@ -869,7 +936,7 @@ def layout_warnings(job: Path, plan: dict) -> list[str]:
         if outside(0.5, y - half, 0.5, y + half):
             out.append(f"captions.style.y {y:.2f} puts two-line captions (about y {y - half:.2f}-{y + half:.2f}) "
                        f"outside the {zone}; leave y out for the profile default {platforms.caption_y(prof):.3f}")
-    for k, ov in enumerate(plan.get("overlays") or []):
+    for k, ov in enumerate(all_overlays(job, plan)):
         w = float(ov.get("width", 1.0))
         if w >= 0.95:  # full-frame graphics are treated as effects, not text
             continue
@@ -880,7 +947,7 @@ def layout_warnings(job: Path, plan: dict) -> list[str]:
         h = w * W * mi["height"] / mi["width"] / H
         x, y = float(ov.get("x", 0.5)), float(ov.get("y", 0.5))
         if outside(x - w / 2, y - h / 2, x + w / 2, y + h / 2):
-            out.append(f"overlays[{k}] {ov.get('src')} (y {y - h / 2:.2f}-{y + h / 2:.2f}, x {x - w / 2:.2f}-{x + w / 2:.2f}) "
+            out.append(f"{'brand logo' if ov.get('_logo') else f'overlays[{k}]'} {ov.get('src')} (y {y - h / 2:.2f}-{y + h / 2:.2f}, x {x - w / 2:.2f}-{x + w / 2:.2f}) "
                        f"leaves the {zone}; fine only if its text and logos stay inside")
     return out
 

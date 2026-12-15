@@ -41,6 +41,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from common import die, ok  # noqa: E402
 import platforms  # noqa: E402
+import brand as brandkit  # noqa: E402
 
 
 def ass_color(hexstr: str, alpha: int = 0) -> str:
@@ -186,6 +187,33 @@ def find_font(name: str, bold: bool) -> str | None:
     return None
 
 
+def libass_family(fontfile: str | None) -> str | None:
+    """The family name libass matches for a font file: the legacy name-table family (nameID 1), e.g.
+    "Montserrat ExtraBold" for Montserrat-Bold.ttf, whose typographic family (nameID 16) "Montserrat" libass does not
+    match, so a Style naming "Montserrat" silently falls back to a system font."""
+    import struct
+    try:
+        d = Path(fontfile).read_bytes()
+        if d[:4] == b"ttcf":
+            return None
+        n = struct.unpack(">H", d[4:6])[0]
+        for i in range(n):
+            tag, _cs, off, _ln = struct.unpack(">4sIII", d[12 + 16 * i:28 + 16 * i])
+            if tag != b"name":
+                continue
+            _fmt, cnt, so = struct.unpack(">HHH", d[off:off + 6])
+            names = {}
+            for k in range(cnt):
+                pid, _eid, _lid, nid, ln, o = struct.unpack(">HHHHHH", d[off + 6 + 12 * k:off + 18 + 12 * k])
+                if nid == 1 and (pid, nid) not in names:
+                    raw = d[off + so + o:off + so + o + ln]
+                    names[(pid, nid)] = raw.decode("utf-16-be" if pid in (0, 3) else "latin-1", "replace")
+            return names.get((3, 1)) or names.get((0, 1)) or names.get((1, 1))
+    except (OSError, struct.error, TypeError, ValueError):
+        return None
+    return None
+
+
 class Measurer:
     """Width in output pixels of caption text as libass draws it at a given ASS font size.
 
@@ -195,9 +223,9 @@ class Measurer:
 
     REF = 1000
 
-    def __init__(self, font_name: str, bold: bool):
+    def __init__(self, font_name: str, bold: bool, fontfile: str | None = None):
         self.font = None
-        path = find_font(font_name, bold)
+        path = fontfile if fontfile and Path(fontfile).is_file() else find_font(font_name, bold)
         if path:
             try:
                 from PIL import ImageFont
@@ -251,7 +279,7 @@ class Layout:
         self.mode = st.get("mode", "highlight")
         self.maxw = 1 if self.mode == "word" else int(st.get("max_words", 3))
         self.bold = st.get("bold", True)
-        self.meas = Measurer(st.get("font", "Arial"), bool(self.bold))
+        self.meas = Measurer(st.get("font", "Arial"), bool(self.bold), st.get("fontfile"))
         self.outline = int(st.get("outline", 6))
         self.max_w = min(0.9 * W, platforms.caption_max_width(prof, W))
         self.hi_scale = 1.0 if self.mode in ("plain", "word") else 1.1
@@ -478,12 +506,30 @@ def main():
     ap.add_argument("--platform", default=None, help="platform profile id (data/platforms.json); default: the default profile")
     ap.add_argument("--list", action="store_true", help="print the chunks (word ranges, times, cps, flags) for editing")
     ap.add_argument("--edit", help='JSON {"from": i, "to": j, "text": "..."} (or a list of them): fix words in --transcript')
+    ap.add_argument("--no-brand", action="store_true", help="ignore the brand kit's caption style (brand/brand.json)")
     a = ap.parse_args()
     st = json.loads(a.style or "{}")
     try:
         prof = platforms.get(platforms.profile_id(a.platform) or a.platform)
     except ValueError as e:
         die(str(e))
+    brand_name = None
+    if not a.no_brand:  # brand caption style UNDER the plan's style: explicit plan values win
+        try:
+            bk = brandkit.load(platform=prof["id"])
+            bd = brandkit.caption_defaults(bk, a.height)
+        except brandkit.BrandError:
+            bk, bd = None, {}
+        if bd:
+            brand_name = (bk or {}).get("name") or "brand"
+            keys = ("font", "fontfile", "size", "primary", "highlight", "outline_color", "outline", "uppercase")
+            if "font" in st:  # the plan names its own font: the brand's file is not that font
+                keys = tuple(k for k in keys if k not in ("font", "fontfile"))
+            bd = {k: v for k, v in bd.items() if k in keys}
+            fam = libass_family(bd.get("fontfile"))
+            if fam and "font" in bd:
+                bd["font"] = fam  # the name libass finds in the brand's fontsdir
+            st = {**bd, **st}
     tpath = Path(a.transcript) if a.transcript else None
     meta: dict = {}
     transcribed = False
@@ -541,7 +587,8 @@ def main():
     ok(captions=a.out, srt=a.srt, transcript=str(tpath) if tpath else None, transcribed=transcribed,
        words=len(words), chunks=rep["chunks"], wrapped=sum(c["lines"] == 2 for c in lay.chunks),
        shrunk=sum(c["fs"] < lay.size for c in lay.chunks), check=rep,
-       measured_with=("font" if lay.meas.font is not None else "estimate"), platform=prof["id"], y=round(y_frac, 4),
+       measured_with=("font" if lay.meas.font is not None else "estimate"), platform=prof["id"], brand=brand_name,
+       font=st.get("font", "Arial"), y=round(y_frac, 4),
        y_from=("style" if st.get("y") is not None else "platform profile"), max_line_px=int(lay.max_w),
        safe_rect_px=platforms.safe_rect(prof, W, H))
 

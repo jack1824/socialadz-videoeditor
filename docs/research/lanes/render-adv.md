@@ -69,3 +69,32 @@ Follow-ups
 - `tests/test_cleanup_integration.py` (new, 2): starter_plan with and without `--use-cleanup`; preflight flag on/off.
 - Follow-ups: `orchestrator/pipeline.mjs`/`prompts.mjs` (director): pass `flags.voice_chain` to the plan prompt ("set
   audio.voice_chain: light"); New edit option "Remove pauses and retakes" -> `starter_plan.py --use-cleanup` (ui).
+
+## Brand kit in renders (evals-brand follow-ups #5 and #6; merged f4b3e6d into this branch)
+
+What changed
+- `tools/make_captions.py`: the brand's caption style (`brand.caption_defaults`) is merged UNDER the plan's style (plan
+  wins; a plan `font` drops the brand font file); `--no-brand`; the result reports `brand` and `font`. The Measurer
+  measures with the brand font file. **Fix to the follow-up as written:** naming the style font "Montserrat" (the
+  brand's `family`) made libass fall back to Helvetica even with `fontsdir` (`fontselect: (Montserrat, 700, 0) ->
+  Helvetica-Bold`): libass matches the legacy family (name table ID 1), which for Montserrat-Bold.ttf is "Montserrat
+  ExtraBold". `libass_family()` reads it from the file; now `fontselect: (Montserrat ExtraBold, 700, 0) ->
+  Montserrat-ExtraBold`.
+- `tools/render_edl.py`: `brand_of()` (cached per plan; plan `"brand": false`, `SF_BRAND=none` or no file = None);
+  the `ass` filter gets `:fontsdir=<brand caption font folder>`; `audio.target_lufs` defaults to `brand.loudness_lufs`;
+  `logo_overlay()`: a logo bug from `brand.logo` (PNG/WebP only; SVG is skipped) sized `max_width` (at least `min_px`),
+  placed at `placement` inside the profile's safe zone with a 2% margin, for the whole video (plan `"logo": false` /
+  `{...}` overrides); captions get `--no-brand` when the plan has no brand; finish reports `brand`.
+- Skills: social-captions, plan-edit, render-edit. Tests: `tests/test_captions.py` pins `SF_BRAND=none` (its expected
+  text is the brand-free default); `tests/test_captions_brand.py` (new, 4): no brand = byte-identical captions and
+  the old style line; brand font + highlight under the plan (plan wins, plan font drops the file); a brand render:
+  Montserrat style, libass `-> Montserrat-ExtraBold` through the renderer's own filter, loudness target -16 from the
+  brand, a red test logo drawn top-right inside the reels safe zone; `SF_BRAND=none`: Arial, -14, no logo.
+
+Acceptance: a new job's captions use the brand font and highlight colour: PASS (captions.ass `Style: Cap,Montserrat
+ExtraBold,...,&H005AB8E8` = #E8B85A, libass loads the brand file). With no brand everything is as before: PASS.
+
+Follow-ups
+4. `tools/qc.py` (owner: lead/director): the loudness check's target default must match the renderer's:
+   `target = plan.audio.target_lufs, else brand.loudness_lufs, else -14` (today it is -14 only; a brand at -16 would
+   fail QC by 2 LU... at the 2.5 LU limit it passes, but the note "more than 1 LU from target" fires).

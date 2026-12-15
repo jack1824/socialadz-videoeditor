@@ -77,6 +77,11 @@ Field notes
 - `overlays` = GRAPHICS track (motion-graphics skill): output-time `start/end`, centre `x/y`, `width` as a fraction of frame width.
   Text and logos inside a graphic stay inside the profile's safe zone; full-frame effects (width ≥ 0.95) are exempt.
   PNG / alpha WebM / ProRes 4444 keep transparency. Drawn above the grade, below text and captions.
+- Brand kit (`brand/brand.json`, brand-kit skill; `"brand": false` at the top level ignores it for this plan):
+  caption style defaults (under `captions.style`), `audio.target_lufs` default (`loudness_lufs`), and a logo bug when
+  the brand has a PNG/WebP logo: drawn for the whole video at `logo.placement` inside the profile's safe zone.
+  `"logo": false` turns it off; `"logo": {"placement": "top-left", "start": 0, "end": 3, "max_width": 0.1}`
+  overrides it for this plan (placements: top-left, top-right, bottom-left, bottom-right, center).
 - `sfx` = sound effects (sound-design skill): output-time `start`, `gain_db`; mixed before loudness normalisation.
 
 Mapping a style to the user's footage

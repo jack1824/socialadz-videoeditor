@@ -109,6 +109,9 @@ class CaptionRenderTest(unittest.TestCase):
     """Render with a transcript (no Whisper), fix one word, 'Render final' again: the burned caption changes."""
 
     def setUp(self):
+        # these tests pin the brand-free caption defaults (tests/test_captions_brand.py covers the brand)
+        self._brand_env = os.environ.get("SF_BRAND")
+        os.environ["SF_BRAND"] = "none"
         self.td = tempfile.TemporaryDirectory()
         job = self.job = Path(self.td.name) / "job"
         for d in ("input", "plan", "work"):
@@ -128,6 +131,10 @@ class CaptionRenderTest(unittest.TestCase):
 
     def tearDown(self):
         self.td.cleanup()
+        if self._brand_env is None:
+            os.environ.pop("SF_BRAND", None)
+        else:
+            os.environ["SF_BRAND"] = self._brand_env
 
     def stage(self, *args):
         p = subprocess.run([sys.executable, str(TOOLS / "render_edl.py"), "--job", str(self.job), "--stage", *args],

@@ -22,7 +22,7 @@ The finished file is H.264 High, yuv420p, a closed 2 s GOP, AAC 48 kHz, `+fastst
 bitrate capped at `output.max_bitrate_mbps` (default: the platform profile's cap, 12 Mbps up to 30 fps, 16 above).
 `finish` returns `file` (`bytes`, `mb`, `avg_mbps`, `video_mbps`, `max_bitrate_mbps`, `encode_s`, codecs), `platform`
 (profile id, `issues` against its limits, `notes`), `safe_zone_warnings` (texts/captions/overlays estimated outside the
-profile's safe zone), `audio` (voice chain used and its noise sample / compressor threshold, `ducking` mode,
+profile's safe zone), `brand` (name, logo drawn, loudness target and where it came from; null without a brand), `audio` (voice chain used and its noise sample / compressor threshold, `ducking` mode,
 `speech_source` transcript|vad, `speech_segments`, `voice_to_music_db` = voice minus music during speech (aim for
 about 10-20 dB under talk), `music_drop_in_speech_db` = the bed's measured drop) and `warnings` (all of the above plus
 file over 100 MB, video bitrate over the cap). Report the size
