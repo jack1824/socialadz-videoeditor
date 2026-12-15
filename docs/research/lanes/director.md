@@ -12,6 +12,8 @@ budget for this lane: $3.00 (one critic run for T13, one brief run for T11; stag
 | T11 | init-only: `doctor.mjs --sessions brief review` | 2 | $0.00 |
 | T11 | the one live brief run on a fresh gym copy (`zz-test-director-brief`), cap $1 | 1 | $0.5668 |
 | T10 | none (init-only `doctor.mjs --sessions brief plan motion studio`, $0) | 4 | $0.00 |
+| end | init-only `doctor.mjs --sessions` (all stages; brief is now included by default) | 12 | $0.00 |
+| **Total** | 2 live sessions + 22 init-only ($0) | 24 | **$1.3519** of $3.00 |
 
 ---
 

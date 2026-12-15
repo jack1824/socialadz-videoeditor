@@ -66,7 +66,7 @@ export async function checkStageSessions(stages, { maxSkills = 8 } = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes("--sessions")) {
   const { STAGES } = await import("./stages.mjs");
   const asked = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-  const rows = await checkStageSessions(asked.length ? asked : Object.keys(STAGES).filter((s) => s !== "brief"));
+  const rows = await checkStageSessions(asked.length ? asked : Object.keys(STAGES));
   for (const r of rows) {
     console.log(`${r.ok ? "✔" : "✘"} ${r.stage.padEnd(13)} model ${r.model} effort ${r.effort}  skills ${r.skills?.length ?? "?"}: ${(r.skills || []).join(", ")}  agents ${r.agents_count}${r.agent_tool === false ? " (no Agent tool)" : ""}  mcp [${(r.mcp_servers || []).join(", ")}]  cost $${r.cost_usd}${r.ok ? "" : "  <- " + r.problems.join("; ")}`);
   }
