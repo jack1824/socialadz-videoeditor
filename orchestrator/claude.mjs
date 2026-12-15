@@ -2,7 +2,7 @@
 import path from "node:path";
 import { ROOT, MAX_TURNS, PY } from "./config.mjs";
 import { makePolicy } from "./policy.mjs";
-import { stageSessionOptions, stageModel, stageBudget, stopMessage } from "./stages.mjs";
+import { stageSessionOptions, stageModel, stageBudget, stopMessage, stageInfo, stageAgent, agentPrompt } from "./stages.mjs";
 
 let sdk = null;
 async function loadSdk() {
@@ -51,6 +51,8 @@ export function sessionInfo(m) {
     agents_count: (m.agents || []).length,
     mcp_servers: (m.mcp_servers || []).map((s) => s.name),
     plugins: (m.plugins || []).map((p) => p.name),
+    // false for top-level stages (the specialist is the session; no subagents)
+    agent_tool: Array.isArray(m.tools) ? m.tools.some((t) => t === "Agent" || t === "Task") : null,
     ...(m.effort !== undefined ? { effort_applied: m.effort } : {}),
     session_id: m.session_id,
   };
@@ -61,13 +63,18 @@ export function sessionInfo(m) {
  */
 export function stageQueryOptions({ jobDir, stage, policy, abort, maxBudgetUsd }) {
   const { model, effort } = stageModel(stage);
+  const info = stageInfo(stage);
+  const agent = stageAgent(stage);
   const rel = path.relative(ROOT, jobDir).split(path.sep).join("/");
-  const append = [
+  const lines = [
     "You are running headless inside the StyleForge orchestrator. There is no human to answer questions during this run:",
     "make reasonable decisions, note assumptions in your summary, and finish the stage.",
     `Job folder (<job>): ${rel}  — repo root is the working directory.`,
     `Python command: ${PY}`,
-  ].join("\n");
+  ];
+  // Top-level stages: the specialist IS the session (no coordinator relaying to a subagent).
+  if (agent) lines.push("", `# Your role in this stage: ${agent} (.claude/agents/${agent}.md)`, agentPrompt(agent));
+  const append = lines.join("\n");
   return {
     cwd: ROOT,
     settingSources: ["project"], // load CLAUDE.md, .claude/agents, .claude/skills, .claude/settings.json from this repo only
@@ -77,7 +84,8 @@ export function stageQueryOptions({ jobDir, stage, policy, abort, maxBudgetUsd }
     // the per-job policy runs as a PreToolUse hook (before any allow rule in .claude/settings.json, also inside
     // subagents) and again as canUseTool
     ...(policy ? { canUseTool: policy, hooks: policy.hooks } : {}),
-    maxTurns: MAX_TURNS,
+    maxTurns: info.maxTurns || MAX_TURNS,
+    ...(agent ? { disallowedTools: ["Agent", "Task"] } : {}),
     model, // claude-opus-5-5 unless SF_MODEL is set
     effort,
     ...(maxBudgetUsd != null ? { maxBudgetUsd } : {}),
@@ -96,7 +104,7 @@ export async function inspectStageSession(stage, { jobDir = ROOT, timeoutMs = 90
   const { query } = await loadSdk();
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
-  const options = stageQueryOptions({ jobDir, stage, abort, policy: makePolicy(jobDir) });
+  const options = stageQueryOptions({ jobDir, stage, abort, policy: makePolicy(jobDir, undefined, { denyScripts: stageInfo(stage).denyScripts || [] }) });
   // the job policy hook is registered as in a real run (proves Claude Code accepts it, incl. onFailure "block")
   options.hooks = {
     ...options.hooks,
@@ -177,7 +185,7 @@ export async function runClaudeStage({ jobDir, stage, prompt, emit, abort, spent
     if (d.allowed) return;
     denials.push({ tool: d.tool, reason: d.reason });
     emit({ type: "denied", stage, tool: d.tool, reason: d.reason, via: d.via });
-  });
+  }, { denyScripts: stageInfo(stage).denyScripts || [] });
   emit({ type: "budget", stage, model, effort, max_budget_usd: budget.maxBudgetUsd, job_left_usd: budget.jobLeftUsd, limited_by: budget.limitedBy });
   const q = query({ prompt, options: stageQueryOptions({ jobDir, stage, policy, abort, maxBudgetUsd: budget.maxBudgetUsd }) });
 
@@ -225,7 +233,7 @@ export async function runClaudeStage({ jobDir, stage, prompt, emit, abort, spent
   const usage = finish();
   if (!result) throw Object.assign(new Error("Claude session ended without a result"), { usage });
   if (result.subtype !== "success") {
-    const text = stopMessage(stage, result.subtype, { costUsd: result.total_cost_usd || 0, budget, maxTurns: MAX_TURNS });
+    const text = stopMessage(stage, result.subtype, { costUsd: result.total_cost_usd || 0, budget, maxTurns: stageInfo(stage).maxTurns || MAX_TURNS });
     throw Object.assign(new Error(text), { usage, subtype: result.subtype });
   }
   return { text: result.result || "", cost: result.total_cost_usd || 0, sessionId: result.session_id, usage };
