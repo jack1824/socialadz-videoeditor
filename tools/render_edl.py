@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -169,18 +170,45 @@ def clip_duration(c: dict) -> float:
 
 
 # ---------------------------------------------------------------- assemble
-def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int, preset: str) -> tuple[Path, float]:
-    src = rp(job, c["src"])
-    if not src or not src.exists():
-        die(f"clip {i}: source not found: {c.get('src')}")
-    is_img = src.suffix.lower() in IMAGE_EXT
+STAB_SHIFT = 32    # deshake search range in source pixels (rx = ry; the filter allows 0-64)
+STAB_CROP = 0.03   # crop-in after deshake, a fraction of each side's length, hides most of the mirrored edge
+STAB_MAX_SIDE = 1920  # sources above this long side are scaled down before deshake (speed; shift is in these pixels)
+
+
+def stabilise_opts(c: dict) -> dict | None:
+    """clips[].stabilise (alias stabilize): true, or {"shift": 8-64 px, "crop": 0-0.2}. None when off."""
+    v = c.get("stabilise", c.get("stabilize"))
+    if not v:
+        return None
+    o = v if isinstance(v, dict) else {}
+    shift = int(max(4, min(64, float(o.get("shift", STAB_SHIFT)))))
+    crop = max(0.0, min(0.2, float(o.get("crop", STAB_CROP))))
+    return {"shift": shift, "crop": crop}
+
+
+def stabilise_filters(c: dict, src_w: int | None, src_h: int | None) -> list[str]:
+    """deshake (translation only: no rotation or rolling-shutter fix) with mirrored edges, then a centred crop-in."""
+    st = stabilise_opts(c)
+    if not st:
+        return []
+    vf = []
+    if src_w and src_h and max(src_w, src_h) > STAB_MAX_SIDE:
+        vf.append(f"scale={STAB_MAX_SIDE}:-2" if src_w >= src_h else f"scale=-2:{STAB_MAX_SIDE}")
+    vf.append(f"deshake=rx={st['shift']}:ry={st['shift']}:edge=mirror")
+    if st["crop"] > 0:
+        k = 1 - st["crop"]
+        vf.append(f"crop=trunc(iw*{k:.4f}/2)*2:trunc(ih*{k:.4f}/2)*2")
+    return vf
+
+
+def segment_filters(c: dict, is_img: bool, W: int, H: int, F: int, D: float,
+                    src_w: int | None = None, src_h: int | None = None) -> list[str]:
+    """The per-clip picture chain: (stabilise), speed, cover-scale + reframe crop, zoom, flash, fade, fps."""
     speed = float(c.get("speed", 1.0) or 1.0)
-    D = clip_duration(c)
     fx, fy = float(c.get("focus_x", 0.5)), float(c.get("focus_y", 0.5))
     z = c.get("zoom") or {}
     z0, z1 = float(z.get("from", 1.0)), float(z.get("to", z.get("from", 1.0)))
-
-    vf = [] if is_img else [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
+    vf = [] if is_img else stabilise_filters(c, src_w, src_h) + [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
     vf += [
         f"scale='if(gt(a,{W}/{H}),-2,{W})':'if(gt(a,{W}/{H}),{H},-2)'",
         f"crop={W}:{H}:'(iw-{W})*{fx:.4f}':'(ih-{H})*{fy:.4f}'",
@@ -194,13 +222,25 @@ def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int,
     if c.get("fade_in_black"):
         vf.append(f"fade=t=in:st=0:d={float(c['fade_in_black']):.3f}")
     vf += [f"fps={F}", "setsar=1", "format=yuv420p"]
+    return vf
+
+
+def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int, preset: str) -> tuple[Path, float]:
+    src = rp(job, c["src"])
+    if not src or not src.exists():
+        die(f"clip {i}: source not found: {c.get('src')}")
+    is_img = src.suffix.lower() in IMAGE_EXT
+    speed = float(c.get("speed", 1.0) or 1.0)
+    D = clip_duration(c)
+    mi = media_info(src) if not is_img else {}
+    vf = segment_filters(c, is_img, W, H, F, D, mi.get("width"), mi.get("height"))
 
     cmd = ["ffmpeg", "-y", "-v", "error"]
     if is_img:
         cmd += ["-loop", "1", "-framerate", str(F), "-t", f"{D:.4f}", "-i", str(src)]
     else:
         cmd += ["-ss", f"{float(c['in']):.4f}", "-t", f"{float(c['out']) - float(c['in']):.4f}", "-i", str(src)]
-    has_a = (not is_img) and media_info(src).get("has_audio") and not c.get("mute")
+    has_a = (not is_img) and mi.get("has_audio") and not c.get("mute")
     if not has_a:
         cmd += ["-f", "lavfi", "-t", f"{D:.4f}", "-i", "anullsrc=r=48000:cl=stereo"]
     fc = f"[0:v]{','.join(vf)}[v]"
@@ -258,24 +298,54 @@ def assemble(job: Path, plan: dict) -> dict:
         {"i": i, "src": c["src"], "start": round(starts[i], 3), "dur": round(durs[i], 3), "note": c.get("note")}
         for i, c in enumerate(plan["clips"])]}
     write_json(job / "work" / "timeline.json", timeline)
-    return {"assembled": str(out), "duration": round(L, 3), "clips": len(segs)}
+    stab = [i for i, c in enumerate(plan["clips"]) if stabilise_opts(c) and rp(job, c["src"]).suffix.lower() not in IMAGE_EXT]
+    return {"assembled": str(out), "duration": round(L, 3), "clips": len(segs), "stabilised_clips": stab}
 
 
 # ---------------------------------------------------------------- captions
-def captions(job: Path, plan: dict) -> dict:
+def captions(job: Path, plan: dict, retranscribe: bool = False) -> dict:
+    """work/captions.ass + work/captions.srt from work/transcript.json. The transcript is made (faster-whisper on
+    work/assembled.mp4) only when it is missing, belongs to another cut, or --retranscribe is given; word fixes made
+    in it (make_captions.py --edit, the studio) are kept and used."""
     cap = plan.get("captions") or {}
     if not cap.get("enabled"):
         return {"captions": "disabled"}
     if cap.get("file"):
         return {"captions": str(rp(job, cap["file"]))}
     o = plan["output"]
+    asm = job / "work" / "assembled.mp4"
+    tr = job / "work" / "transcript.json"
+    sig = timeline_sig(job)
+    note = None
+    have = None
+    if tr.exists() and not retranscribe:
+        try:
+            have = json.loads(tr.read_text())
+        except json.JSONDecodeError:
+            have = None
+    reuse = bool(have) and (have.get("timeline_sig") == sig or have.get("edited"))
+    if reuse and have.get("timeline_sig") != sig:
+        note = ("transcript.json has word fixes but was made for an earlier cut: kept as is; its times may not match "
+                "this cut (re-run with --retranscribe to start over, which drops the fixes)")
     style = json.dumps(cap.get("style") or {})
-    p = subprocess.run([sys.executable, str(Path(__file__).parent / "make_captions.py"), "--media", str(job / "work" / "assembled.mp4"),
-                        "--out", str(job / "work" / "captions.ass"), "--width", str(o["width"]), "--height", str(o["height"]),
-                        "--style", style, "--platform", profile_of(job, plan)["id"]], capture_output=True, text=True)
+    args = [sys.executable, str(Path(__file__).parent / "make_captions.py"), "--transcript", str(tr),
+            "--out", str(job / "work" / "captions.ass"), "--srt", str(job / "work" / "captions.srt"),
+            "--width", str(o["width"]), "--height", str(o["height"]), "--style", style,
+            "--platform", profile_of(job, plan)["id"], "--duration", f"{media_info(asm).get('duration', 0):.3f}"]
+    if not reuse:
+        args += ["--media", str(asm), "--timeline-sig", sig or ""]
+    p = subprocess.run(args, capture_output=True, text=True)
     if p.returncode != 0:
         return {"captions": "failed", "detail": (p.stdout + p.stderr)[-800:]}
-    return {"captions": str(job / "work" / "captions.ass")}
+    try:
+        r = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        r = {}
+    out = {"captions": str(job / "work" / "captions.ass"), "srt": str(job / "work" / "captions.srt"),
+           "transcript": str(tr), "transcribed": not reuse, "check": r.get("check")}
+    if note:
+        out["note"] = note
+    return out
 
 
 # ---------------------------------------------------------------- finish
@@ -413,6 +483,178 @@ def loudness_filter(job: Path, inputs: list[str], fc: list[str], mix: str, targe
     return dyn, {"mode": "dynamic", **info}
 
 
+# ---------------------------------------------------------------- voice chain + speech-aware ducking
+# FFmpeg filters only (S108): high-pass, FFT denoise, de-esser, gentle compression. The denoiser learns the noise
+# from the longest pause between speech regions: that pause is copied in front of the voice, afftdn samples it
+# (sample_noise), and the copy is trimmed off again, so the whole clip is cleaned with the learned profile. Without a
+# pause it tracks the noise instead. The compressor threshold sits a few dB above the measured speech level so it only
+# evens out loud syllables. Loudness is still set last, on the whole mix (loudness_filter).
+VOICE_CHAINS = {  # highpass Hz, afftdn options, deesser intensity, compressor ratio, threshold above speech (dB)
+    "light": {"hp": 80, "dn": "nr=18:nf=-50", "ds": 0.4, "ratio": 3, "above": 2.0, "attack": 10, "release": 150},
+    "strong": {"hp": 90, "dn": "nr=30:nf=-50:rf=-60", "ds": 0.6, "ratio": 4, "above": 0.0, "attack": 8, "release": 120},
+}
+NOISE_SAMPLE_MIN = 0.4  # shortest pause (s) the denoiser may learn the noise from
+
+
+def noise_window(segs: list[tuple[float, float]], L: float) -> tuple[float, float] | None:
+    """The longest stretch without speech (at least NOISE_SAMPLE_MIN, 0.1 s clear of words), capped at 2 s."""
+    edges = [0.0] + [x for a, b in sorted(segs) for x in (a, b)] + [max(L - 0.05, 0.0)]
+    best = None
+    for k in range(0, len(edges) - 1, 2):
+        a, b = edges[k] + 0.1, edges[k + 1] - 0.1
+        if b - a >= NOISE_SAMPLE_MIN and (best is None or b - a > best[1] - best[0]):
+            best = (a, b)
+    return (round(best[0], 3), round(min(best[1], best[0] + 2.0), 3)) if best else None
+
+
+def voice_graph(mode: str, segs, speech_db: float | None, L: float, gain_db: float) -> tuple[str, dict]:
+    """Filtergraph text from [0:a] (clip audio) through the voice chain, left open so the caller adds a label."""
+    head = f"[0:a]volume={gain_db}dB"
+    if mode not in VOICE_CHAINS:
+        return head, {}
+    v = VOICE_CHAINS[mode]
+    win = noise_window(segs, L) if segs else None
+    level = speech_db if speech_db is not None else -24.0
+    thr = min(1.0, max(0.001, 10 ** ((level + v["above"]) / 20)))
+    tail = (f"deesser=i={v['ds']},acompressor=threshold={thr:.4f}:ratio={v['ratio']}:attack={v['attack']}"
+            f":release={v['release']}")
+    if win:
+        w = win[1] - win[0]
+        expr = (f"{head},highpass=f={v['hp']},asplit=2[vcx][vcn];"
+                f"[vcn]atrim=start={win[0]:.3f}:end={win[1]:.3f},asetpts=PTS-STARTPTS[vcs];"
+                f"[vcs][vcx]concat=n=2:v=0:a=1,"
+                f"asendcmd=c='0.000 afftdn@dn sample_noise start;{w:.3f} afftdn@dn sample_noise stop',"
+                f"afftdn@dn={v['dn']},atrim=start={w:.3f},asetpts=PTS-STARTPTS,{tail}")
+    else:
+        expr = f"{head},highpass=f={v['hp']},afftdn={v['dn']}:tn=1,{tail}"
+    return expr, {"noise_profile_from": list(win) if win else "tracked", "speech_level_dbfs": speech_db,
+                  "compressor_threshold_dbfs": round(20 * __import__("math").log10(thr), 1)}
+
+
+def speech_level(job: Path, segs: list[tuple[float, float]], gain_db: float) -> float | None:
+    """RMS (dBFS) of the clip audio inside the speech regions, after the clip gain."""
+    import numpy as np
+    if not segs:
+        return None
+    a = decode_audio(job / "work" / "assembled.mp4", 16000, 1).astype(np.float64)
+    t = np.arange(len(a)) / 16000
+    m = np.zeros(len(a), bool)
+    for s0, s1 in segs:
+        m[(t >= s0) & (t < s1)] = True
+    return round(float(10 * np.log10(np.mean(a[m] ** 2) + 1e-12)) + gain_db, 1) if m.any() else None
+DUCK_ATTACK = 0.15   # music is fully down this long before the first word
+DUCK_HOLD = 0.40     # gaps between words shorter than this stay ducked (no pumping)
+DUCK_RELEASE = 0.60  # music comes back over this long after speech
+DUCK_DB = 10.0       # default depth (audio.duck_db)
+SR = 48000
+
+
+def timeline_sig(job: Path) -> str | None:
+    """Fingerprint of the assembled cut (sources, starts, lengths): output-time data like transcript.json is only
+    valid for the cut it was made from."""
+    try:
+        tl = json.loads((job / "work" / "timeline.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    key = [(c.get("src"), c.get("start"), c.get("dur")) for c in tl.get("clips") or []]
+    return hashlib.sha1(json.dumps([tl.get("duration"), key]).encode()).hexdigest()[:16]
+
+
+def merge_segments(segs: list[tuple[float, float]], hold: float) -> list[tuple[float, float]]:
+    out: list[list[float]] = []
+    for a, b in sorted(segs):
+        if out and a - out[-1][1] < hold:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(round(a, 3), round(b, 3)) for a, b in out]
+
+
+def decode_audio(src: Path, rate: int, channels: int, af: str | None = None):
+    import numpy as np
+    cmd = ["ffmpeg", "-v", "error", "-i", str(src), "-vn"] + (["-af", af] if af else []) + \
+          ["-ac", str(channels), "-ar", str(rate), "-f", "f32le", "-"]
+    p = subprocess.run(cmd, capture_output=True)
+    a = np.frombuffer(p.stdout, np.float32)
+    return a.reshape(-1, channels) if channels > 1 else a
+
+
+def speech_segments(job: Path) -> tuple[list[tuple[float, float]] | None, str | None]:
+    """Output-time speech regions of the clip audio: from work/transcript.json when it belongs to this cut, else
+    Silero VAD (bundled with faster-whisper) on work/assembled.mp4. (None, None) when neither is available."""
+    tr = job / "work" / "transcript.json"
+    if tr.exists():
+        try:
+            t = json.loads(tr.read_text())
+            if t.get("timeline_sig") and t["timeline_sig"] == timeline_sig(job):
+                return [(float(w["s"]), float(w["e"])) for w in t.get("words") or []], "transcript"
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+            pass
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps  # type: ignore
+    except Exception:
+        return None, None
+    audio = decode_audio(job / "work" / "assembled.mp4", 16000, 1)
+    if audio.size < 1600:
+        return [], "vad"
+    opts = VadOptions(threshold=0.5, min_speech_duration_ms=200, min_silence_duration_ms=300, speech_pad_ms=30)
+    ts = get_speech_timestamps(audio, opts)
+    return [(t["start"] / 16000, t["end"] / 16000) for t in ts], "vad"
+
+
+def duck_gain(times, segs: list[tuple[float, float]], depth_db: float):
+    """Linear music gain at `times`: down by depth_db during speech, ramping DUCK_ATTACK before each region and back
+    over DUCK_RELEASE after it; gaps under DUCK_HOLD are held down. Ramps are linear in dB."""
+    import numpy as np
+    f = np.zeros_like(times, dtype=np.float64)
+    for a, b in merge_segments(segs, DUCK_HOLD):
+        xs = [a - DUCK_ATTACK, a, b, b + DUCK_RELEASE]
+        lo, hi = np.searchsorted(times, xs[0]), np.searchsorted(times, xs[-1])
+        if hi > lo:
+            f[lo:hi] = np.maximum(f[lo:hi], np.interp(times[lo:hi], xs, [0, 1, 1, 0]))
+    return 10 ** (-depth_db * f / 20)
+
+
+def ducked_music(job: Path, music: Path, au: dict, L: float, segs: list[tuple[float, float]]) -> tuple[Path, float]:
+    """Music bed (start, gain, padded/trimmed to the cut) with the speech envelope applied, as raw float stereo."""
+    import numpy as np
+    mg, ms = float(au.get("music_gain_db", -4)), float(au.get("music_start", 0))
+    af = (f"atrim=start={ms:.3f},asetpts=PTS-STARTPTS,aresample={SR},aformat=channel_layouts=stereo,"
+          f"volume={mg}dB,apad,atrim=duration={L:.3f}")
+    m = decode_audio(music, SR, 2, af)
+    depth = float(au.get("duck_db", DUCK_DB))
+    g = duck_gain(np.arange(len(m)) / SR, segs, depth).astype(np.float32)
+    out = job / "work" / "audio" / "music_ducked.f32"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    (m * g[:, None]).astype(np.float32).tofile(out)
+    return out, depth
+
+
+def stem_levels(job: Path, inputs: list[str], parts: list[str], labels: list[str], segs) -> dict:
+    """RMS (dBFS) of each stem inside and outside the speech regions, from one audio-only pass."""
+    import numpy as np
+    d = job / "work" / "audio"
+    d.mkdir(parents=True, exist_ok=True)
+    outs = [d / f"stem_{k}.f32" for k in range(len(labels))]
+    cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(parts)]
+    for lab, f in zip(labels, outs):
+        cmd += ["-map", f"[{lab}]", "-ac", "1", "-ar", "8000", "-f", "f32le", str(f)]
+    p = subprocess.run(cmd, cwd=str(job), capture_output=True, text=True)
+    if p.returncode != 0:
+        return {"error": (p.stderr or "")[-300:]}
+    res = {}
+    for lab, f in zip(labels, outs):
+        a = np.fromfile(f, np.float32).astype(np.float64)
+        f.unlink()
+        t = np.arange(len(a)) / 8000
+        inside = np.zeros(len(a), bool)
+        for s0, s1 in segs:
+            inside[(t >= s0) & (t < s1)] = True
+        db = lambda x: round(float(10 * np.log10(np.mean(x ** 2) + 1e-12)), 1) if x.size else None  # noqa: E731
+        res[lab] = {"speech_db": db(a[inside]), "other_db": db(a[~inside])}
+    return res
+
+
 def finish(job: Path, plan: dict) -> dict:
     o = plan["output"]
     asm = job / "work" / "assembled.mp4"
@@ -426,28 +668,69 @@ def finish(job: Path, plan: dict) -> dict:
     n_in = 1
     fc: list[str] = []
     # ---- audio bed (inputs placed right after the assembled video)
-    if music and music.exists():
-        cmd += ["-i", str(music.resolve())]
+    has_music = bool(music and music.exists())
+    cg = float(au.get("clip_audio_gain_db", 0))
+    chain_mode = str(au.get("voice_chain") or "off").lower()
+    chain_mode = chain_mode if chain_mode in VOICE_CHAINS else "off"
+    duck_mode = str(au.get("ducking") or ("auto" if au.get("duck_music_under_speech", True) else "off")).lower()
+    want_speech = keep and (chain_mode != "off" or has_music)  # music: for timeline ducking and the voice/music ratio
+    segs, seg_src = speech_segments(job) if want_speech else (None, None)
+    ainfo: dict = {"voice_chain": chain_mode, "speech_source": seg_src,
+                   "speech_segments": len(merge_segments(segs, DUCK_HOLD)) if segs else (0 if segs is not None else None),
+                   "speech_s": round(sum(b - a for a, b in merge_segments(segs, DUCK_HOLD)), 2) if segs else None}
+    voice = f"[0:a]volume={cg}dB"
+    if chain_mode != "off" and segs is not None and not segs:
+        ainfo["voice_chain"] = f"{chain_mode} skipped: no speech found"
+    elif chain_mode != "off":
+        voice, ainfo["voice_chain_detail"] = voice_graph(
+            chain_mode, merge_segments(segs, DUCK_HOLD) if segs else None,
+            speech_level(job, segs, cg) if segs else None, L, cg)
+    duck = "none"
+    if has_music and keep:
+        duck = duck_mode if duck_mode in ("sidechain", "off") else \
+            ("timeline" if segs else "sidechain" if segs is None else "none")
+        if duck_mode in ("auto", "timeline") and segs is None:
+            ainfo["note"] = "no transcript and no VAD (faster-whisper missing): fell back to sidechain ducking"
+    ainfo["ducking"] = duck
+    stems: list[str] = []
+    if has_music:
         mi = n_in
         n_in += 1
-        mg, cg = float(au.get("music_gain_db", -4)), float(au.get("clip_audio_gain_db", 0))
-        ms = float(au.get("music_start", 0))
-        fc.append(f"[{mi}:a]atrim=start={ms:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={mg}dB,apad,atrim=duration={L:.3f}[m]")
-        if keep:
-            fc.append(f"[0:a]volume={cg}dB,asplit=2[voice][sc]")
-            if au.get("duck_music_under_speech", True):
-                fc.append("[m][sc]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350[md]")
-            else:
-                fc.append("[sc]anullsink;[m]anull[md]")
-            fc.append("[voice][md]amix=inputs=2:duration=first:normalize=0[abed]")
+        if duck == "timeline":
+            raw, ainfo["duck_db"] = ducked_music(job, music, au, L, segs)
+            cmd += ["-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", str(raw.resolve())]
+            fc.append(f"[{mi}:a]anull[mu]")
         else:
-            fc.append("[m]anull[abed]")
+            cmd += ["-i", str(music.resolve())]
+            mg, ms = float(au.get("music_gain_db", -4)), float(au.get("music_start", 0))
+            fc.append(f"[{mi}:a]atrim=start={ms:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={mg}dB,apad,atrim=duration={L:.3f}[m]")
+            if keep and duck == "sidechain":
+                fc.append(f"{voice},asplit=2[vo][sc]")
+                fc.append("[m][sc]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350[mu]")
+            else:
+                fc.append("[m]anull[mu]")
+        if keep:
+            if duck != "sidechain":
+                fc.append(f"{voice}[vo]")
+            stems = ["vo", "mu"]
+            mix_bed = "[vo][mu]amix=inputs=2:duration=first:normalize=0[abed]"
+        else:
+            mix_bed = "[mu]anull[abed]"
     elif keep:
-        fc.append("[0:a]anull[abed]")
+        mix_bed = f"{voice}[abed]"
     else:
         cmd += ["-f", "lavfi", "-t", f"{L:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
-        fc.append(f"[{n_in}:a]anull[abed]")
+        mix_bed = f"[{n_in}:a]anull[abed]"
         n_in += 1
+    if stems and segs:  # voice-to-music ratio and the bed's measured drop during speech
+        lv = stem_levels(job, cmd[4:], list(fc), stems, merge_segments(segs, DUCK_HOLD))
+        v, m = lv.get("vo") or {}, lv.get("mu") or {}
+        if v.get("speech_db") is not None and m.get("speech_db") is not None:
+            ainfo["voice_to_music_db"] = round(v["speech_db"] - m["speech_db"], 1)
+        if m.get("other_db") is not None and m.get("speech_db") is not None:
+            ainfo["music_drop_in_speech_db"] = round(m["other_db"] - m["speech_db"], 1)
+        ainfo["stems_db"] = lv
+    fc.append(mix_bed)
     # ---- sound effects
     sfx_labels = []
     for k, s in enumerate(plan.get("sfx") or []):
@@ -482,6 +765,13 @@ def finish(job: Path, plan: dict) -> dict:
     if p.returncode != 0:
         die("finish failed:\n" + (p.stderr or "")[-2500:])
     enc_s = round(time.time() - t0, 1)
+    srt = None
+    capc = plan.get("captions") or {}
+    if capc.get("enabled"):  # the burned captions as a sidecar next to the video
+        src_srt = rp(job, capc["file"]) if capc.get("file") else job / "work" / "captions.srt"
+        if src_srt and src_srt.exists() and src_srt.suffix.lower() == ".srt":
+            srt = out.parent / "captions.srt"
+            srt.write_bytes(src_srt.read_bytes())
     info = media_info(out)
     stats = output_stats(out)
     cap = float(o.get("max_bitrate_mbps") or 0)
@@ -493,7 +783,8 @@ def finish(job: Path, plan: dict) -> dict:
     warnings += [w for w in p_issues if w not in warnings and "export cap" not in w] + layout
     return {"output": str(out), "duration": info.get("duration"), "size": f"{info.get('width')}x{info.get('height')}",
             "loudness": {"target_lufs": target, **loud},
-            "file": {**stats, "max_bitrate_mbps": cap or None, "encode_s": enc_s},
+            "file": {**stats, "max_bitrate_mbps": cap or None, "encode_s": enc_s}, "audio": ainfo,
+            "captions_srt": str(srt) if srt else None,
             "platform": {"id": prof["id"], "resolved_from": prof.get("resolved_from"), "issues": p_issues,
                          "notes": p_notes},
             "safe_zone_warnings": layout,
@@ -580,6 +871,7 @@ def main():
     ap.add_argument("--stage", default="all", choices=["assemble", "captions", "finish", "all", "stills"])
     ap.add_argument("--times", default="", help="comma-separated seconds for --stage stills")
     ap.add_argument("--guides", action="store_true", help="stills: outline the platform safe zone in red")
+    ap.add_argument("--retranscribe", action="store_true", help="captions: transcribe again (drops word fixes)")
     a = ap.parse_args()
     need("ffmpeg")
     job = Path(a.job).resolve()
@@ -588,7 +880,7 @@ def main():
     if a.stage in ("assemble", "all"):
         res["assemble"] = assemble(job, plan)
     if a.stage in ("captions", "all"):
-        res["captions"] = captions(job, plan)
+        res["captions"] = captions(job, plan, a.retranscribe)
     if a.stage in ("finish", "all"):
         res["finish"] = finish(job, plan)
     if a.stage == "stills":
