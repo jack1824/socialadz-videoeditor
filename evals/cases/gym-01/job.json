@@ -1,0 +1,51 @@
+{
+  "id": "20261214-230417-1b37",
+  "type": "video",
+  "title": "gym",
+  "brief": "high-contrast, 30-second cinematic gym edit with gritty documentary realism and sharp rhythm pacing. Starts in a dimly lit iron gym before dawn: close-up of chalk dusting palms, heavy steel plates clinking onto a barbell, and sweat catching cold overhead spotlights. Mid-edit accelerates with fast whip-pans, low-angle tracking shots, and speed ramps during heavy compound lifts (deadlifts, barbell rows, dips), cutting on sharp percussion hits. Around 0:18, transitions into a moody slow-motion sequence showing muscle tension, controlled breathing, and droplets of sweat flying on a final heavy rep. Ends at 0:30 on a crisp hold—lifter racking the weight, chest rising, holding stillness as low bass fades out. Moody shadows, cool steel tones with warm rim light, subtle film grain, no text overlays, 9:16 vertical framing. Fast cuts on the beat.",
+  "referenceUrl": null,
+  "options": {
+    "aspect": "9:16",
+    "no_reference": true,
+    "captions": true,
+    "analyze_reference_speech": false
+  },
+  "status": "cancelled",
+  "createdAt": "2026-12-14T17:34:17.952Z",
+  "history": [
+    {
+      "stage": "prepare",
+      "startedAt": "2026-12-14T17:34:17.953Z",
+      "endedAt": "2026-12-14T17:34:28.539Z"
+    },
+    {
+      "stage": "analyze",
+      "startedAt": "2026-12-14T17:34:28.539Z",
+      "endedAt": "2026-12-14T17:34:28.540Z"
+    },
+    {
+      "stage": "plan",
+      "startedAt": "2026-12-14T17:34:28.540Z",
+      "endedAt": "2026-12-14T17:46:35.596Z"
+    },
+    {
+      "stage": "render",
+      "startedAt": "2026-12-14T17:46:57.676Z",
+      "endedAt": "2026-12-14T17:48:45.442Z"
+    },
+    {
+      "stage": "review",
+      "startedAt": "2026-12-14T17:48:45.443Z"
+    }
+  ],
+  "feedback": [],
+  "cost_usd": 3.581,
+  "updatedAt": "2026-12-14T17:49:28.536Z",
+  "stage": "review",
+  "planEditedByUser": true,
+  "summaries": {
+    "plan": "The edit plan and a rough cut are ready for your approval; the final video hasn't been rendered yet.\n\n1. **Cut:** 32 shots, about 29.75 s, vertical 1080x1920. It opens dark for 6 s, cuts fast every 0.5–0.75 s from 6 to 17 s with three whip-pans and two white flashes, then runs half-speed slow motion (real, from the 60 fps clips) from 17.45 s, and ends on a slow push-in on your shirtless photo.\n2. **Look:** a cool steel-teal grade with warm highlights, high contrast, grain and vignette. I checked it on stills in `work/stills/stills_sheet.jpg`: it's dark and moody but the lifter stays readable.\n3. **Sound:** you gave no music, so I added 16 sound effects instead: a dark boom at the start, hits on the flashes and key cuts, whooshes on the whips, a riser and low drop into the slow motion, and a low bass tail fading over the last 3.5 s.\n4. **The footage doesn't have the shots in your brief.** The three clips are about 21 s of mirror-selfie footage, with no chalk, no plates going onto a bar, no deadlifts, rows or dips, and no weight being racked. Shots of the plate rack, the drop to the barbell and the flexes stand in for them. Some moments are reused, the picture is soft (478 px wide footage blown up to 1080), and the stills look alike from shot to shot.\n5. **Captions and text are off,** even though captions were switched on, because your brief says \"no text overlays\" and the clips have no speech.\n6. **Plan changed during this stage:** a save while it ran trimmed shot 23 to 0.1 s and briefly cleared the sound effects. Most likely it was a Studio save. I kept the trim, the sound effects are back in, and the rough cut and stills now match. The shot table in `plan_summary.md` still shows the old times from shot 23 on.\n7. **Room sound is louder than planned:** with no music, the renderer ignores the planned −10 dB on clip sound and plays it at full level. It won't clip.\n\nFiles are in `workspace/jobs/20261214-230417-1b37/`:\n- `plan/edit_plan.json`\n- `plan/plan_summary.md`\n- `work/assembled.mp4`",
+    "render": "The final video is rendered at `workspace/jobs/20261214-230417-1b37/output/final.mp4`: 29.8 s, 1080×1920 vertical, with audio. I measured the finished file myself.\n\n- **Look:** I followed the approved plan without changes. It has the cool steel grade with warm skin and rim light, a slow-motion section around 0:18, and ends on the held final shot as the bass fades. There is no text on screen.\n- **Captions are off,** even though the job option asked for them. The brief says no text overlays, the plan has captions off, and the clips have no speech.\n- **No music:** there was no music file in `input/`, so the soundtrack is the clips' own room sound plus 16 sound effects. Clip sound plays at full level instead of the planned −10 dB, because the renderer does that when there's no music.\n- **Loudness:** the file measures about −14.6 LUFS with peaks at −1.4 dBFS, close to the −14 target. Peaks above −1 dBFS can distort on some platforms, so this is just inside that limit.\n- **Footage limits:** the clips are low-resolution mirror selfies, so they look soft at 1080 wide and some moments repeat. None of the shots the brief describes (chalk, deadlifts, racking the weight) are in the footage. One shot is still only 0.1 s long from your earlier Studio trim.\n- **File size:** the file is about 340 MB for 30 seconds. You may want to re-encode it smaller before uploading."
+  },
+  "error": null
+}

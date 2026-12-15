@@ -1,0 +1,409 @@
+{
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "path": "output/final.mp4",
+    "crf": 18,
+    "preset": "veryfast"
+  },
+  "clips": [
+    {
+      "src": "input/e.mp4",
+      "in": 0.2,
+      "out": 1.7,
+      "speed": 1,
+      "zoom": {
+        "from": 1,
+        "to": 1.12
+      },
+      "fade_in_black": 0.5,
+      "note": "OPEN dim: steel plate rack under cold top light, lifter in mirror"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 0,
+      "out": 1.25,
+      "speed": 1,
+      "zoom": {
+        "from": 1.12,
+        "to": 1.2
+      },
+      "note": "OPEN: cold overhead spots, lifter silhouette"
+    },
+    {
+      "src": "input/WhatsApp_Video_2026-12-14_at_22.48.37.mp4",
+      "in": 0.2,
+      "out": 1.45,
+      "speed": 1,
+      "zoom": {
+        "from": 1.2,
+        "to": 1.25
+      },
+      "note": "OPEN: wide dark iron gym"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 2.1,
+      "out": 3.1,
+      "speed": 1,
+      "zoom": {
+        "from": 1.12,
+        "to": 1.18
+      },
+      "note": "OPEN: tighter on rack + lifter"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 1.3,
+      "out": 2.3,
+      "speed": 1,
+      "zoom": {
+        "from": 1.3,
+        "to": 1.4
+      },
+      "note": "OPEN: arm curls up, punch-in"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 7,
+      "out": 7.9,
+      "speed": 1.8,
+      "flash": true,
+      "note": "ACCEL hit: natural whip-down to barbell on floor"
+    },
+    {
+      "src": "input/WhatsApp_Video_2026-12-14_at_22.48.37.mp4",
+      "in": 5.1,
+      "out": 5.85,
+      "speed": 1.5,
+      "transition_in": {
+        "type": "smoothleft",
+        "dur": 0.15
+      },
+      "note": "ACCEL: camera move, foreground lifter"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 2.3,
+      "out": 3.05,
+      "speed": 1,
+      "zoom": {
+        "from": 1,
+        "to": 1.15
+      },
+      "note": "ACCEL: flex"
+    },
+    {
+      "src": "input/WhatsApp_Image_2026-12-14_at_22.48.22.jpeg",
+      "duration": 0.5,
+      "focus_x": 0.5,
+      "zoom": {
+        "from": 1.15,
+        "to": 1
+      },
+      "note": "ACCEL punch: gym floor crowd photo"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 4.1,
+      "out": 4.85,
+      "speed": 1.5,
+      "zoom": {
+        "from": 1.08,
+        "to": 1.08
+      },
+      "note": "ACCEL: rack, movement behind"
+    },
+    {
+      "src": "input/WhatsApp_Video_2026-12-14_at_22.48.37.mp4",
+      "in": 1.5,
+      "out": 3,
+      "speed": 2,
+      "zoom": {
+        "from": 1.1,
+        "to": 1.3
+      },
+      "note": "ACCEL ramp: 2x push-in"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 3.05,
+      "out": 3.55,
+      "speed": 1,
+      "zoom": {
+        "from": 1.35,
+        "to": 1.35
+      },
+      "note": "ACCEL: tight arm"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 3.2,
+      "out": 4.1,
+      "speed": 1.8,
+      "zoom": {
+        "from": 1,
+        "to": 1.2
+      },
+      "transition_in": {
+        "type": "smoothup",
+        "dur": 0.15
+      },
+      "note": "ACCEL: whip up to rack"
+    },
+    {
+      "src": "input/WhatsApp_Video_2026-12-14_at_22.48.37.mp4",
+      "in": 5.85,
+      "out": 6.6,
+      "speed": 1,
+      "zoom": {
+        "from": 1.15,
+        "to": 1.15
+      },
+      "note": "ACCEL: low foreground pass"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 5,
+      "out": 6.5,
+      "speed": 2,
+      "zoom": {
+        "from": 1.1,
+        "to": 1.1
+      },
+      "note": "ACCEL ramp: people moving through gym at 2x"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 3.55,
+      "out": 4.05,
+      "speed": 1,
+      "flash": true,
+      "zoom": {
+        "from": 1.25,
+        "to": 1.35
+      },
+      "note": "ACCEL hit: bicep punch"
+    },
+    {
+      "src": "input/WhatsApp_Video_2026-12-14_at_22.48.37.mp4",
+      "in": 6.55,
+      "out": 7.3,
+      "speed": 1,
+      "note": "ACCEL: lifter turns"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 7.3,
+      "out": 7.95,
+      "speed": 1.3,
+      "transition_in": {
+        "type": "smoothleft",
+        "dur": 0.15
+      },
+      "note": "ACCEL: whip to floor bar again"
+    },
+    {
+      "src": "input/WhatsApp_Video_2026-12-14_at_22.48.37.mp4",
+      "in": 3,
+      "out": 4.5,
+      "speed": 2,
+      "zoom": {
+        "from": 1.3,
+        "to": 1.2
+      },
+      "note": "ACCEL ramp: 2x pull-out"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 5,
+      "out": 6.1,
+      "speed": 1.47,
+      "note": "ACCEL: flex wide"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 0,
+      "out": 1,
+      "speed": 2,
+      "zoom": {
+        "from": 1.4,
+        "to": 1.4
+      },
+      "note": "ACCEL: rack tight, 2x"
+    },
+    {
+      "src": "input/WhatsApp_Video_2026-12-14_at_22.48.37.mp4",
+      "in": 4.5,
+      "out": 5.25,
+      "speed": 1,
+      "zoom": {
+        "from": 1.2,
+        "to": 1.3
+      },
+      "note": "ACCEL: lifter in mirror"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 0.8,
+      "out": 1,
+      "speed": 2,
+      "zoom": {
+        "from": 1.4,
+        "to": 1.4
+      },
+      "note": "ACCEL: tight top light + face, 2x"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 6.25,
+      "out": 7,
+      "speed": 1,
+      "zoom": {
+        "from": 1.2,
+        "to": 1.2
+      },
+      "note": "ACCEL: rack"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 1.7,
+      "out": 2.4,
+      "speed": 1,
+      "zoom": {
+        "from": 1.3,
+        "to": 1.4
+      },
+      "note": "ACCEL end: last push before slow-mo"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 3.8,
+      "out": 4.6,
+      "speed": 0.5,
+      "mute": true,
+      "zoom": {
+        "from": 1.2,
+        "to": 1.35
+      },
+      "transition_in": {
+        "type": "dissolve",
+        "dur": 0.3
+      },
+      "note": "SLOW-MO 0.5x (60fps source): bicep tension"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 4,
+      "out": 4.6,
+      "speed": 0.5,
+      "mute": true,
+      "zoom": {
+        "from": 1.15,
+        "to": 1.22
+      },
+      "note": "SLOW-MO: lifter through the rack, breathing"
+    },
+    {
+      "src": "input/WhatsApp_Video_2026-12-14_at_22.48.37.mp4",
+      "in": 2.5,
+      "out": 3.1,
+      "speed": 0.5,
+      "mute": true,
+      "zoom": {
+        "from": 1.35,
+        "to": 1.4
+      },
+      "note": "SLOW-MO: lifter under cold light"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 1,
+      "out": 1.8,
+      "speed": 0.5,
+      "mute": true,
+      "zoom": {
+        "from": 1.3,
+        "to": 1.45
+      },
+      "note": "SLOW-MO: arm curls, muscle tension"
+    },
+    {
+      "src": "input/e.mp4",
+      "in": 7.4,
+      "out": 7.9,
+      "speed": 0.5,
+      "mute": true,
+      "note": "SLOW-MO: camera falls to the bar on the floor - final rep beat"
+    },
+    {
+      "src": "input/b.mp4",
+      "in": 4.6,
+      "out": 5.9,
+      "speed": 0.5,
+      "mute": true,
+      "zoom": {
+        "from": 1.15,
+        "to": 1.3
+      },
+      "note": "SLOW-MO: final flex, chest rising"
+    },
+    {
+      "src": "input/WhatsApp_Image_2026-12-12_at_22.45.07.jpeg",
+      "duration": 3.4,
+      "focus_x": 0.08,
+      "zoom": {
+        "from": 1,
+        "to": 1.06
+      },
+      "transition_in": {
+        "type": "dissolve",
+        "dur": 0.3
+      },
+      "note": "END HOLD: shirtless low-key portrait, warm rim light, stillness"
+    }
+  ],
+  "grade": {
+    "lut": "analysis/grade.cube"
+  },
+  "look": {
+    "contrast": 1.06,
+    "saturation": 1.05,
+    "brightness": 0,
+    "gamma": 1.06,
+    "vignette": true,
+    "grain": 8,
+    "sharpen": 0.4
+  },
+  "audio": {
+    "keep_clip_audio": true,
+    "clip_audio_gain_db": -10,
+    "duck_music_under_speech": false,
+    "fade_out": 1.5,
+    "target_lufs": -14
+  },
+  "captions": {
+    "enabled": false
+  },
+  "texts": [],
+  "overlays": [],
+  "sfx": [
+    {"src": "work/sfx/impact_low.wav", "start": 0.25, "gain_db": -10},
+    {"src": "work/sfx/riser.wav", "start": 4.034, "gain_db": -10},
+    {"src": "work/sfx/impact.wav", "start": 6.034, "gain_db": -3},
+    {"src": "work/sfx/whoosh_short.wav", "start": 6.284, "gain_db": -6},
+    {"src": "work/sfx/impact.wav", "start": 7.651, "gain_db": -8},
+    {"src": "work/sfx/click.wav", "start": 8.651, "gain_db": -7},
+    {"src": "work/sfx/whoosh_short.wav", "start": 9.668, "gain_db": -6},
+    {"src": "work/sfx/impact.wav", "start": 11.802, "gain_db": -3},
+    {"src": "work/sfx/whoosh_short.wav", "start": 12.802, "gain_db": -6},
+    {"src": "work/sfx/click.wav", "start": 13.402, "gain_db": -7},
+    {"src": "work/sfx/impact.wav", "start": 14.917, "gain_db": -8},
+    {"src": "work/sfx/riser.wav", "start": 15.451, "gain_db": -9},
+    {"src": "work/sfx/impact_low.wav", "start": 17.451, "gain_db": -2},
+    {"src": "work/sfx/swell_down.wav", "start": 17.65, "gain_db": -14},
+    {"src": "work/sfx/impact_low.wav", "start": 23.051, "gain_db": -6},
+    {"src": "work/sfx/end_boom.wav", "start": 26.351, "gain_db": -4}
+  ]
+}

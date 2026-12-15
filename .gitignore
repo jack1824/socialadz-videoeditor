@@ -10,3 +10,8 @@ workspace/
 # local FFmpeg binaries (see ADDONS.md for how to download them)
 bin/
 .ffmpeg-env/
+# eval cases: keep job.json/plan/qc/logs, never the media
+evals/cases/*/input/
+evals/cases/*/output/
+evals/cases/*/work/
+evals/reports/**/*.mp4

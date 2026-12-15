@@ -1,0 +1,64 @@
+{
+  "output": "/Users/arpitverma/Desktop/videoedit/styleforge/workspace/jobs/20261214-230417-1b37/output/final.mp4",
+  "media": {
+    "path": "/Users/arpitverma/Desktop/videoedit/styleforge/workspace/jobs/20261214-230417-1b37/output/final.mp4",
+    "kind": "video",
+    "duration": 29.782,
+    "has_audio": true,
+    "width": 1080,
+    "height": 1920,
+    "fps": 30.0,
+    "aspect": "9:16"
+  },
+  "loudness_lufs": -14.0,
+  "shots": {
+    "shot_count": 3,
+    "mean": 9.927,
+    "median": 6.033,
+    "min": 5.8,
+    "max": 17.949,
+    "p25": 5.917,
+    "p75": 11.991,
+    "cuts_per_second": 0.067,
+    "first_3s_cuts": 0,
+    "histogram_s": {
+      "<0.5": 0,
+      "0.5-1": 0,
+      "1-2": 0,
+      "2-4": 0,
+      ">=4": 3
+    }
+  },
+  "color": {
+    "lab_mean": [
+      11.284,
+      -1.529,
+      -2.145
+    ],
+    "lab_std": [
+      11.712,
+      1.744,
+      4.491
+    ],
+    "L_p02": 0.53,
+    "L_p50": 6.94,
+    "L_p98": 51.37,
+    "saturation_mean": 0.488,
+    "warmth_b_mean": -2.145,
+    "tint_a_mean": -1.529,
+    "contrast_L_std": 11.712,
+    "n_frames": 3
+  },
+  "compare_to_reference": {},
+  "black_segments": [],
+  "long_silences_s": [
+    4.413104,
+    2.159
+  ],
+  "issues": [],
+  "notes": [
+    "silent stretches (s): [4.413104, 2.159]"
+  ],
+  "passed": true,
+  "output_contact_sheet": "/Users/arpitverma/Desktop/videoedit/styleforge/workspace/jobs/20261214-230417-1b37/qc/output_contact_sheet.jpg"
+}
