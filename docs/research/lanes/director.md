@@ -11,7 +11,7 @@ budget for this lane: $3.00 (one critic run for T13, one brief run for T11; stag
 | T13 | the one live critic run on a gym copy (`zz-test-director-critic`), cap $1 | 1 | $0.7851 |
 | T11 | init-only: `doctor.mjs --sessions brief review` | 2 | $0.00 |
 | T11 | the one live brief run on a fresh gym copy (`zz-test-director-brief`), cap $1 | 1 | $0.5668 |
-| T10 | none | 0 | $0.00 |
+| T10 | none (init-only `doctor.mjs --sessions brief plan motion studio`, $0) | 4 | $0.00 |
 
 ---
 
@@ -196,46 +196,47 @@ budget for this lane: $3.00 (one critic run for T13, one brief run for T11; stag
 
 ## T10 integration: brand kit read by the orchestrator and the agents
 
-The evals-brand lane builds `brand/brand.json`, `tools/brand.py`, the brand-kit skill and the templates; its branch
-(`lane/evals-brand` @ 17801e0) had no brand files yet when this ran, so this side reads `brand/brand.json` optionally
-and degrades to "no kit" (nothing changes) when it is missing or unreadable.
+First version (22732db) read `brand/brand.json` itself because the evals-brand lane had not merged. After the lead
+merged it (f4b3e6d: `brand/brand.json` placeholder kit, `tools/brand.py`, brand-kit skill, end-card and lower-third
+templates, eval harness), the lane merged the lead branch (921cb29) and moved the integration onto `tools/brand.py`, as
+evals-brand's follow-ups #1-#4 describe (commit "T10: ... on tools/brand.py").
 
 **What changed**
-- `orchestrator/brand.mjs` (new): `readBrand`, `checkBrand` (object, <= 64 KB, `name` text, colours `#rrggbb`
-  (`colours` or `colors`), `logo.file` and font `file`/`licence_file` inside `brand/`, `tone.do/dont` and `cta.lines`
-  lists, numeric `intro_max_seconds`/`target_lufs`, `logo.opacity` 0-1; unknown fields are kept), `writeBrand`
-  (atomic), `brandSummary` (<= 10 lines: name/tagline, tone do/don't, CTA lines, colours, fonts, logo + placement,
-  intro cap + end card, loudness). `SF_BRAND_DIR` points tests elsewhere.
-- `orchestrator/server.mjs`: `GET /api/brand` -> `{brand, summary}` (`brand: null` without a kit); `PUT /api/brand`
-  `{brand}` (or the bare object) -> checks, writes `brand/brand.json`, returns the saved kit and summary; 400 with every
-  problem otherwise. Also (render-qc FU5): `options.platform` is checked against `data/platforms.json`'s organic ids
-  (unknown -> the file's default `reels`), `options.ad` becomes a boolean (dropped when false), and
-  `GET /api/platforms` serves the profiles file; `options.brief` (T11 switch) becomes a boolean.
-- `orchestrator/prompts.mjs`: the brand summary goes into the brief, plan, motion, studio and review (critic: the brand
-  dimension) prompts; with no kit the prompts are byte-identical to before (tested).
-- `.claude/agents/edit-planner.md`: brand kit rules win over the style profile's habits (logo/end card left to the
-  motion pass); platform numbers only from `tools/platforms.py`. `motion-designer.md`: brand fonts, colours, logo
-  placement and tone for every graphic; safe zone from `tools/platforms.py --job` (render-qc FU1), skill
-  `platform-profiles`. The creative-director (T11) already reads `brand/brand.json`.
-- Tests: `director.test.mjs` 10 (no kit -> no BRAND KIT in any prompt and identical prompts; a kit -> summary <= 10
-  lines in brief/plan/motion/studio/review; unknown fields kept; bad colour, logo outside brand/, non-list tone,
-  non-object, opacity out of range refused).
+- `orchestrator/brand.mjs`: `brandTool(args)` runs `tools/brand.py`; `brandSummary(options)` = `brand.py --summary
+  --platform <platform[_ad]>` (<= 10 lines; "" without a brand file, with `SF_BRAND=none`, with job option
+  `brand: false`, or on any error); `saveBrand(b)` writes a temp copy, runs `brand.py --check --file`, and renames it
+  over `brand/brand.json` only when valid.
+- `orchestrator/server.mjs` (evals-brand FU1): `GET /api/brand` -> brand.py's resolved brand (`{brand: null, note}`
+  without one); `PUT /api/brand {brand}` -> 400 with brand.py's errors, or `{ok, warnings}`; `POST /api/brand/logo`
+  and `/api/brand/font` (multer into `brand/logo`, `brand/fonts/uploads`, git-ignored by `brand/.gitignore`; only
+  png/svg/webp, ttf/otf + licence txt/md; others deleted, 400). Render-qc FU5: `options.platform` checked against
+  `data/platforms.json`'s organic ids (unknown -> its default, reels), `options.ad` boolean (dropped when false),
+  `GET /api/platforms`; `options.brief` (T11 switch) boolean.
+- `orchestrator/prompts.mjs` (FU2, scoped): `brandNote(job)` = "BRAND KIT (brand/brand.json, brand-kit skill; follow it
+  unless the user's brief says otherwise):" + the summary, in the brief, plan, motion, studio and review prompts (not in
+  every prompt: analyze, sound, repair and photo stages make no brand decisions).
+- `orchestrator/stages.mjs` (FU3): `brand-kit` in brief, plan, motion and studio (brief 3, plan 5, motion 8, studio 7
+  skills; init-only check confirms).
+- Agents (FU4): edit-planner and motion-designer get the brand line (intro cap, one CTA from `cta.lines`, make_title
+  already branded, end card via `render_template.py --template end-card ... --clip`, lower third via `--overlay`);
+  motion-designer preloads `brand-kit` + `platform-profiles` and takes the safe zone from `tools/platforms.py --job`
+  (render-qc FU1). Render-media follow-ups in edit-planner (stabilise only on shaky clips; `audio.voice_chain: light`
+  with speech; plan around `analysis/cleanup.json` kept takes) and video-editor (`make_captions.py --edit` on
+  `work/transcript.json`, never re-transcribe).
+- Tests: `director.test.mjs` 10: with `SF_BRAND=none` no prompt has a BRAND KIT note and prompts are identical; with
+  the repo kit all five prompts carry it (<= 10 lines), job option `brand: false` removes it; an invalid kit (bad
+  colour) gets 400 and `brand/brand.json` stays byte-identical (no temp file left); `flow.test.mjs` plan skill list.
 
-**Acceptance tests (T10, the parts this lane owns)**
-- "With no brand.json the pipeline behaves exactly as before": PASS (prompt equality test; `GET /api/brand` ->
-  `{"brand":null,"summary":""}`).
-- "With a filled brand.json, a new job's captions use the brand caption font and highlight colour" and "The end card
-  renders with the brand's CTA line inside the platform safe zone": tool side (make_captions/make_title/render_template,
-  templates) belongs to evals-brand; the orchestrator side (the summary reaches the planner and motion pass) is tested.
-- API by hand on port 4797 with `SF_BRAND_DIR` in the scratchpad: GET empty, PUT with a bad colour and `../x.png` -> 400
-  listing both, PUT valid -> saved + summary, `GET /api/platforms` -> default reels + 7 profiles.
-- `scripts/check.sh`: pass.
+**Acceptance tests (the orchestrator's part of T10)**
+- "With no brand.json the pipeline behaves exactly as before": PASS (`SF_BRAND=none` prompt equality; brand.py returns
+  `brand: null`).
+- The kit reaches the stages that make creative choices: PASS (prompt test; `doctor.mjs --sessions brief plan motion
+  studio`: brand-kit loaded, <= 8 skills, $0).
+- Captions in the brand font / end card in the safe zone: tool and template side, evals-brand (merged, tested there).
+- `scripts/check.sh`: pass (177 Python tests incl. the merged lanes').
 
 **Follow-ups (files I don't own)**
-- Brand settings page and logo/font upload (wave-4 UI lane): a Brand page that GETs/PUTs `/api/brand`; uploads into
-  `brand/` need a `POST /api/brand/files` (multer into `brand/`, names cleaned like job uploads) — add it together
-  with the page.
-- `.gitignore` (lead): `brand/*` except the example and README if the user wants the kit local by default (T10 step 2).
-- evals-brand (brand-kit skill / `tools/brand.py`): keep the field names `brandSummary()` reads (`name`, `tagline`,
-  `tone.do/dont`, `cta.default/lines`, `colours`, `fonts.<role>.{family,file,licence_file}`, `logo.{file,placement,
-  opacity}`, `intro_max_seconds`, `end_card.{template,seconds}`, `target_lufs`), or tell this lane the new names.
+- Brand page + template field placeholders (wave-4 UI lane, evals-brand FU7): a form over `GET/PUT /api/brand`, logo and
+  font uploads through `POST /api/brand/logo|font` (licence file required for fonts), then PUT with the new paths.
+- evals-brand FU5/FU6 (render-media/render-adv: `tools/make_captions.py` brand caption defaults + libass `fontsdir`;
+  `render_edl.py` brand loudness default and logo bug) are tool changes outside this lane.

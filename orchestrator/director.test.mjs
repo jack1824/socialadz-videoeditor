@@ -1,19 +1,15 @@
 // node --test orchestrator/director.test.mjs
 // T13 structured stage outputs, the rubric critic and time-coded notes. Tiny synthetic renders with the real tools;
 // Claude is replaced by a stand-in (no session, no cost). The critic stays ON in this file.
-import test, { after } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 delete process.env.SF_CRITIC;
-// T10: an empty brand folder for this file (the repo's brand/ is never touched by tests)
-const BRAND_TEST_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "workspace", "zz-test-director-brand");
-fs.rmSync(BRAND_TEST_DIR, { recursive: true, force: true });
-fs.mkdirSync(BRAND_TEST_DIR, { recursive: true });
-process.env.SF_BRAND_DIR = BRAND_TEST_DIR;
-after(() => fs.rmSync(BRAND_TEST_DIR, { recursive: true, force: true }));
+// T10: stage prompts in this file run without the repo's brand kit unless a test turns it on (tools/brand.py reads SF_BRAND)
+process.env.SF_BRAND = "none";
 const { JOBS_DIR } = await import("./config.mjs");
 const pipeline = await import("./pipeline.mjs");
 const { approve, revise, setClaudeRunner, criticFrames, archivePreviousQc } = pipeline;
@@ -358,37 +354,35 @@ test("gate 1: Skip plans from the text; a note rewrites the brief; brief: false 
   }
 });
 
-// ---------- T10: brand kit summary in the prompts ----------
+// ---------- T10: brand kit note in the prompts (tools/brand.py) ----------
 const brand = await import("./brand.mjs");
 
-test("brand kit: no brand.json = prompts exactly as before; a kit adds a short summary to brief/plan/motion/studio/review; bad kits are refused", () => {
-  const job = { type: "video", brief: "x", options: { aspect: "9:16" } };
+test("brand kit: no brand = prompts exactly as before; the repo kit adds its note to brief/plan/motion/studio/review; bad kits are not saved", () => {
+  const job = { type: "video", brief: "x", options: { aspect: "9:16", platform: "reels" } };
   const rel = "workspace/jobs/zz-test-dir-brand";
-  assert.equal(brand.readBrand(), null);
-  const before = { plan: prompts.plan(job, rel), motion: prompts.motion(job, rel), studio: prompts.studio(job, rel, "hi"), brief: prompts.brief(job, rel) };
-  for (const p of Object.values(before)) assert.ok(!/BRAND KIT/.test(p));
-  const kit = { name: "Iron Room", tone: { do: ["short, direct lines"], dont: ["emoji"] }, cta: { default: "Book a free session", lines: ["Train with us"] },
-    colours: { primary: "#111111", accent: "#e9a23b" }, fonts: { heading: { family: "Oswald", file: "fonts/Oswald.ttf", licence_file: "fonts/OFL.txt" } },
-    logo: { file: "logo.png", placement: "top-right", opacity: 0.9 }, intro_max_seconds: 1.5, extra_field: { kept: true } };
-  assert.deepEqual(brand.checkBrand(kit), []);
-  brand.writeBrand(kit);
+  const all = (j) => ({ plan: prompts.plan(j, rel), motion: prompts.motion(j, rel), studio: prompts.studio(j, rel, "hi"), brief: prompts.brief(j, rel),
+    review: prompts.review(j, rel, { frames: { hook: [], clips: [], previous: [] } }) });
+  const off = all(job);
+  for (const [k, p] of Object.entries(off)) assert.ok(!/BRAND KIT/.test(p), k);
+  const brandFile = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "brand", "brand.json");
+  const hasKit = fs.existsSync(brandFile);
+  delete process.env.SF_BRAND;
   try {
-    const sum = brand.brandSummary();
-    assert.ok(sum.split("\n").filter(Boolean).length <= 10);
-    assert.match(sum, /Brand: Iron Room/);
-    assert.match(sum, /CTA lines: Book a free session \| Train with us/);
-    assert.match(sum, /Fonts: heading Oswald/);
-    assert.match(sum, /Logo: brand\/logo\.png, top-right, opacity 0\.9/);
-    for (const [k, p] of Object.entries({ plan: prompts.plan(job, rel), motion: prompts.motion(job, rel), studio: prompts.studio(job, rel, "hi"), brief: prompts.brief(job, rel),
-      review: prompts.review(job, rel, { frames: { hook: [], clips: [], previous: [] } }) })) assert.match(p, /BRAND KIT \(brand\/brand\.json/, k);
-    assert.equal(brand.readBrand().extra_field.kept, true, "unknown fields are kept");
+    if (hasKit) {
+      const on = all(job);
+      for (const [k, p] of Object.entries(on)) assert.match(p, /BRAND KIT \(brand\/brand\.json, brand-kit skill/, k);
+      assert.ok(brand.brandSummary(job.options).split("\n").length <= 10);
+      assert.ok(!/BRAND KIT/.test(prompts.plan({ ...job, options: { ...job.options, brand: false } }, rel)), "job option brand: false");
+      const before = fs.readFileSync(brandFile, "utf8");
+      const bad = brand.saveBrand({ ...JSON.parse(before), colors: { primary: "red" } });
+      assert.equal(bad.status, 400);
+      assert.equal(fs.readFileSync(brandFile, "utf8"), before, "an invalid kit is never written");
+      assert.ok(!fs.existsSync(brandFile + ".tmp"));
+    }
+    assert.equal(brand.saveBrand([]).status, 400);
   } finally {
-    fs.rmSync(path.join(BRAND_TEST_DIR, "brand.json"), { force: true });
+    process.env.SF_BRAND = "none";
   }
-  assert.match(brand.checkBrand({ colours: { primary: "red" } }).join(), /colour primary must look like #1a2b3c/);
-  assert.match(brand.checkBrand({ logo: { file: "../../etc/passwd" } }).join(), /logo\.file must be a file inside brand\//);
-  assert.match(brand.checkBrand({ tone: { do: "be nice" } }).join(), /tone\.do must be a list/);
-  assert.match(brand.checkBrand([]).join(), /must be a JSON object/);
-  assert.match(brand.checkBrand({ logo: { opacity: 3 } }).join(), /opacity must be 0-1/);
-  assert.equal(prompts.plan(job, rel), before.plan, "back to no kit: identical prompt");
+  assert.equal(prompts.plan(job, rel), off.plan, "no brand: identical prompt");
+  assert.equal(brand.profileId({ platform: "tiktok", ad: true }), "tiktok_ad");
 });

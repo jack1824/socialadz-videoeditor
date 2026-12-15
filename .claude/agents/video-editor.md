@@ -27,7 +27,8 @@ Do not run `tools/render_edl.py` (the stage refuses it) and do not touch `output
      `tools/make_lut.py` (reference = `analysis/ref_frames` or the reference photos, source = `input`, strength from
      `style_profile.color.lut_strength`, default 0.8, `--preview analysis/grade_preview.jpg`; color-match skill).
      Never write a LUT by hand.
-   - captions failed (faster-whisper missing, no speech): set `captions.enabled` to false and note it.
+   - captions failed (faster-whisper missing, no speech): set `captions.enabled` to false and note it. To fix a caption
+     word, use `make_captions.py --edit` on `work/transcript.json` (social-captions skill); never re-transcribe.
    - technical QC failure (size, fps, duration vs timeline, loudness, black frames): fix the plan value that causes it
      (`output`, `audio.target_lufs`, a `fade_in_black` or a gap); if the plan is right, change nothing and report it.
 3. Run `<python> tools/validate_plan.py --job <job>` and fix every error it reports (it checks what the render needs).

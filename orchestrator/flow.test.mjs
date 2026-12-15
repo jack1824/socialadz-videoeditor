@@ -178,7 +178,7 @@ test("plan, motion and sound run their specialist as the session; render_edl is 
     assert.deepEqual(q.disallowedTools, ["Agent", "Task"]);
     assert.deepEqual(STAGES[stage].denyScripts, ["render_edl.py"]);
   }
-  assert.deepEqual(STAGES.plan.skills, ["plan-edit", "timeline-edit", "color-match", "platform-profiles"]);
+  assert.deepEqual(STAGES.plan.skills, ["plan-edit", "timeline-edit", "color-match", "platform-profiles", "brand-kit"]);
   for (const stage of Object.keys(STAGES)) assert.ok(!stageSkillUniverse(stage).includes("sound-effects"), stage);
   assert.equal(FLOW.video.pre.join(","), "prepare,preflight,analyze,brief,plan,rough_cut,motion,sound,preview");
 });

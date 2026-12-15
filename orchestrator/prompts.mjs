@@ -1,9 +1,12 @@
 import { noteLine } from "./notes.mjs";
 import { brandSummary } from "./brand.mjs";
 
-// T10: the brand kit summary (brand/brand.json) for the stages that make creative choices; "" without a kit, so prompts
-// are exactly as before.
-const brandNote = () => brandSummary();
+// T10: the brand kit note (tools/brand.py --summary for the job's platform) for the stages that make creative choices or
+// judge them; "" without a brand file, with SF_BRAND=none or job option brand: false, so prompts are as before.
+export const brandNote = (job) => {
+  const s = brandSummary(job?.options || {});
+  return s ? `BRAND KIT (brand/brand.json, brand-kit skill; follow it unless the user's brief says otherwise):\n${s}\n` : "";
+};
 
 // Stage prompts. Top-level stages (stages.mjs `topLevel`: repair, and plan/motion/sound from T06) run the specialist as
 // the session itself; the others hand the work to one project subagent (.claude/agents/*.md).
@@ -81,7 +84,7 @@ const finish = (what) =>
 export const prompts = {
   studio: (job, rel, message) => `Job folder: ${rel}
 ${brief(job)}
-${brandNote()}
+${brandNote(job)}
 The user is working in the timeline studio and asks:
 """${message}"""
 
@@ -106,7 +109,7 @@ The subagent must write ${rel}/analysis/style_profile.json (schema in the analyz
   // T11: the creative-director (top-level, read-only) returns the brief as structured output; gate 1 follows.
   brief: (job, rel) => `Job folder: ${rel}
 ${brief(job)}
-${brandNote()}${preflightNote(job)}
+${brandNote(job)}${preflightNote(job)}
 Write the creative brief for this edit before any cut is planned (you are the creative-director; your role is above; the
 creative-brief skill has the method).
 Read: ${rel}/job.json, ${rel}/analysis/preflight.json, ${rel}/analysis/footage/footage_index.json, and LOOK at every
@@ -120,7 +123,7 @@ and ${rel}/plan/shot_list.md, and the user approves it (or picks another hook, e
   // Top-level edit-planner (T06): plans and validates; the orchestrator renders the rough cut, stills and animatic.
   plan: (job, rel, ctx = {}) => `Job folder: ${rel}
 ${brief(job)}
-${brandNote()}${preflightNote(job)}${briefBlock(ctx.brief, rel)}${notesBlock(ctx.notes)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
+${brandNote(job)}${preflightNote(job)}${briefBlock(ctx.brief, rel)}${notesBlock(ctx.notes)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
 Write ${rel}/plan/edit_plan.json and ${rel}/plan/plan_summary.md (you are the edit-planner; your role is above).
 Inputs: ${rel}/analysis/style_profile.json and metrics.json (when there is a reference), ${rel}/analysis/footage/footage_index.json
 and the footage contact sheets.
@@ -138,7 +141,7 @@ Return the stage result (structured): \`summary\` for the user (max 8 lines), fi
 
   motion: (job, rel, ctx = {}) => `Job folder: ${rel}
 ${brief(job)}
-${brandNote()}
+${brandNote(job)}
 Motion pass (you are the motion-designer; your role is above). The planner asked for: ${ctx.request || "(see plan_summary.md)"}
 The plan is ${rel}/plan/edit_plan.json; the rough cut is rendered: ${rel}/work/assembled.mp4, clip start times in ${rel}/work/timeline.json.
 Make the graphics and place them in the plan. Do NOT run tools/render_edl.py (it is refused here): the orchestrator renders stills
@@ -188,7 +191,7 @@ Return the stage result (structured); its \`summary\` in at most 5 lines: the ca
     const n = f.hook.length + f.clips.length + f.previous.length;
     return `Job folder: ${rel}
 ${brief(job)}
-${brandNote()}
+${brandNote(job)}
 You are the critic (qc-reviewer; your role is above). The orchestrator rendered ${rel}/${ctx.output || "output/final.mp4"} and ran
 tools/qc.py: ${rel}/qc/qc_report.json holds the hard checks (passed, issues, checks, notes, platform, safe_zone, captions, reuse,
 upscale, soft). Never re-measure or re-judge what it measured.

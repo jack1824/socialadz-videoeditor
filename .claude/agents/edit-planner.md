@@ -19,8 +19,17 @@ Plan rules (details + schema in the plan-edit skill):
 - Approved creative brief (`plan/creative_brief.json` with `approved: true`, summarised in the task): follow its chosen
   hook, beats, CTA and `length.recommended_seconds`; explain any departure at the top of plan_summary.md. A skipped
   brief (`skipped: true`) is ignored.
-- Brand kit (`brand/brand.json`, summarised in the task when it exists): its tone, CTA lines, colours, fonts, intro
-  length and end card win over the style profile's habits; leave the kit's logo and end card to the motion pass.
+- Brand: follow the brand kit note in the prompt (brand-kit skill): branding before the hook <= intro_max_seconds, one
+  CTA from cta.lines; titles via `tools/make_title.py` already use the brand style; end card =
+  `tools/render_template.py --template end-card --job <job> --props '{}' --clip <job>/work/graphics/end_card.mp4`
+  (append the returned plan_clip), lower third = `--template lower-third ... --overlay <job>/work/graphics/lower_third.webm`
+  (add plan_overlay). The kit wins over the style profile's habits.
+- Stabilise: set `stabilise: true` only on clips that look shaky on the contact sheet; never on stills, screen
+  recordings or tripod shots.
+- Voice: when the footage has speech (talking heads, preflight/transcripts), set `audio.voice_chain: light`.
+- Talking heads: read `analysis/cleanup.json` if present: plan around the kept takes (`retakes[].kept_take`) and drop
+  listed silences and high-confidence fillers; mention in plan_summary.md which proposals you used. Never invent cuts
+  inside words.
 - Platform: safe zone, caps and length notes come from `<python> tools/platforms.py --job <job>` (platform-profiles
   skill); never other numbers.
 - Output format from job options, else from the style profile (e.g. 1080x1920 @30 for 9:16).

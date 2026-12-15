@@ -32,14 +32,14 @@ const READ_ONLY = ["Bash", "Write", "Edit", "NotebookEdit"]; // judges and direc
 export const STAGES = {
   analyze: { agents: ["style-analyst"], skills: ["analyze-reference"], effort: "medium", budget: "analyze" },
   // T11: the creative-director writes the creative brief (structured output -> plan/creative_brief.json) before planning.
-  brief: { agents: ["creative-director"], skills: ["creative-brief", "platform-profiles"], effort: "high", budget: "brief", topLevel: true, output: "creative_brief", disallow: READ_ONLY },
+  brief: { agents: ["creative-director"], skills: ["creative-brief", "platform-profiles", "brand-kit"], effort: "high", budget: "brief", topLevel: true, output: "creative_brief", disallow: READ_ONLY },
   // Plan, motion and sound run their specialist as the session itself (T06). The planner ends with tools/validate_plan.py;
   // the orchestrator renders the rough cut, stills and animatic after it (render_edl.py is refused in these stages).
   // motion / sound run only when the planner asks for them in plan/passes.json.
-  plan: { agents: ["edit-planner"], skills: ["plan-edit", "timeline-edit", "color-match", "platform-profiles"], effort: "high", budget: "plan", topLevel: true, denyScripts: NO_RENDER },
+  plan: { agents: ["edit-planner"], skills: ["plan-edit", "timeline-edit", "color-match", "platform-profiles", "brand-kit"], effort: "high", budget: "plan", topLevel: true, denyScripts: NO_RENDER },
   motion: {
     agents: ["motion-designer"],
-    skills: ["motion-graphics", "timeline-edit", "hyperframes", "hyperframes-cli", "lower-thirds", "animation-principles", "platform-profiles"],
+    skills: ["motion-graphics", "timeline-edit", "hyperframes", "hyperframes-cli", "lower-thirds", "animation-principles", "platform-profiles", "brand-kit"],
     effort: "medium",
     budget: "motion",
     topLevel: true,
@@ -52,7 +52,7 @@ export const STAGES = {
   review: { agents: ["qc-reviewer"], skills: ["qc-check", "platform-profiles"], effort: "high", budget: "critic", topLevel: true, output: "review", disallow: READ_ONLY },
   studio: {
     agents: ["edit-planner", "motion-designer", "sound-designer"],
-    skills: ["timeline-edit", "plan-edit", "motion-graphics", "sound-design"],
+    skills: ["timeline-edit", "plan-edit", "motion-graphics", "sound-design", "brand-kit"],
     effort: "medium",
     budget: "studio",
   },

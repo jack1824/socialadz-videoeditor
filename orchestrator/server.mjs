@@ -10,7 +10,7 @@ import { startJob, approve, revise, cancel, resume, markInterrupted, isStarterJo
 import { runDoctor } from "./doctor.mjs";
 import { mountStudio } from "./studio.mjs";
 import { readNotes, addNote, setNoteStatus } from "./notes.mjs";
-import { readBrand, checkBrand, writeBrand, brandSummary } from "./brand.mjs";
+import { brandTool, saveBrand } from "./brand.mjs";
 
 // Platform profiles (data/platforms.json, platform-profiles skill): the New edit choice is one of the organic ids;
 // `ad: true` picks its *_ad twin. Unknown ids fall back to the file's default (render-qc follow-up 5).
@@ -299,22 +299,36 @@ app.get("/api/doctor", async (req, res) => res.json(await runDoctor()));
 // Platform profiles for the New edit picker and the studio's safe-zone guide (data/platforms.json as it is).
 app.get("/api/platforms", (req, res) => res.json(platformCatalogue()));
 
-// Brand kit (T10): brand/brand.json. GET returns {brand, summary} ({brand: null} when there is none); PUT replaces it
-// after checks (JSON object, <= 64 KB, colours #rrggbb, logo/font files inside brand/, list fields are lists).
+// Brand kit (T10): brand/brand.json through tools/brand.py (the brand-kit skill documents every field).
+// GET -> the resolved brand ({brand: null} without one); PUT {brand} -> brand.py --check on a temp copy, saved only when
+// valid (400 with its errors otherwise); POST /api/brand/logo|font -> uploads into brand/logo or brand/fonts/uploads
+// (git-ignored); the page then sets logo.file / fonts.<role>.file + licence and PUTs the brand.
 app.get("/api/brand", (req, res) => {
-  const brand = readBrand();
-  res.json({ brand, summary: brand ? brandSummary(brand) : "" });
+  const r = brandTool([]);
+  res.status(r.status === 0 ? 200 : 400).json(r.json);
 });
 app.put("/api/brand", (req, res) => {
-  const b = req.body?.brand ?? req.body;
-  const errs = checkBrand(b);
-  if (errs.length) return res.status(400).json({ error: errs.join("; "), errors: errs });
-  try {
-    writeBrand(b);
-  } catch (e) {
-    return res.status(500).json({ error: `could not save brand/brand.json: ${e.message}` });
-  }
-  res.json({ ok: true, brand: readBrand(), summary: brandSummary(readBrand()) });
+  const r = saveBrand(req.body?.brand);
+  res.status(r.status).json(r.json);
+});
+const brandUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      const d = path.join(ROOT, "brand", req.params.kind === "logo" ? "logo" : path.join("fonts", "uploads"));
+      fs.mkdirSync(d, { recursive: true });
+      cb(null, d);
+    },
+    filename: (req, file, cb) => cb(null, safeName(file.originalname)),
+  }),
+  limits: { fileSize: 20 * 1024 ** 2, files: 4 },
+});
+app.post("/api/brand/:kind(logo|font)", brandUpload.array("files", 4), (req, res) => {
+  const allowed = req.params.kind === "logo" ? /\.(png|svg|webp)$/i : /\.(ttf|otf|txt|md)$/i;
+  const files = (req.files || []).map((f) => path.relative(ROOT, f.path).split(path.sep).join("/"));
+  const bad = files.filter((f) => !allowed.test(f));
+  bad.forEach((f) => fs.rmSync(path.join(ROOT, f), { force: true }));
+  if (bad.length) return res.status(400).json({ error: `not allowed: ${bad.join(", ")}` });
+  res.json({ ok: true, files });
 });
 
 mountStudio(app, getJobOr404);
