@@ -1,0 +1,679 @@
+[
+  {
+    "id": "T00",
+    "title": "Freeze the baseline before changing anything",
+    "lens": "ai-workflow",
+    "why": "Every later task is judged against today's behaviour. The only Claude-driven job on disk is workspace/jobs/20261214-230417-1b37 (plan $2.93 / 749 s, render $0.65 / 107 s, 17 policy denials, 87 skills per session, 340 MB final, QC found 3 of 32 shots). Sources: audit 2.3, S131.",
+    "files_to_change": [],
+    "new_files": ["evals/cases/gym-01/ (copy of job.json, input/, plan/, qc/, logs/events.jsonl; media git-ignored)", "evals/baseline/gym-01.json", "evals/README.md", ".gitignore entry for evals/cases/*/input and output"],
+    "steps": [
+      "Copy the gym job's job.json, input/, plan/edit_plan.json, plan/plan_summary.md, qc/qc_report.json and logs/events.jsonl into evals/cases/gym-01/. Do not modify the original job.",
+      "Write evals/baseline/gym-01.json with: per-stage cost, duration, turns, denial count, skills and agents loaded, render_edl invocation count, output bytes, bitrate, duration, LUFS, QC shot count vs plan clip count.",
+      "Document in evals/README.md how the numbers were extracted from events.jsonl so T24 can automate it."
+    ],
+    "acceptance_tests": [
+      "evals/baseline/gym-01.json exists and its numbers match the audit table in section 2.3.",
+      "git status shows no media files staged (inputs and outputs are ignored)."
+    ],
+    "effort": "S",
+    "depends_on": [],
+    "mac_notes": "Plain file copies. No installs.",
+    "cost": "free",
+    "licence": "The footage is the user's own; keep it out of git."
+  },
+  {
+    "id": "T01",
+    "title": "Give each stage an explicit skill list and keep dev plugins out of job sessions",
+    "lens": "ai-workflow",
+    "why": "Every job session loads 87 skills and 13 agents (session events) because claude.mjs uses settingSources ['project'] and .claude/settings.json enables 9 dev plugins; the Skill tool was called 0 times. Skill names and descriptions are in context every turn. Sources: S121, S128; audit 3.7.",
+    "files_to_change": ["orchestrator/claude.mjs", "orchestrator/pipeline.mjs", "orchestrator/prompts.mjs", ".claude/settings.json (only after the user answers open question Q1)"],
+    "new_files": ["orchestrator/stages.mjs (stage -> {agent, skills, model, effort, budget})"],
+    "steps": [
+      "Create a stage table: analyze -> [analyze-reference]; plan -> [plan-edit, timeline-edit, color-match]; motion -> [motion-graphics, hyperframes, hyperframes-cli, lower-thirds, animation-principles]; sound -> [sound-design, timeline-edit]; repair -> [render-edit, plan-edit]; review -> [qc-check]; studio -> [timeline-edit, plan-edit, motion-graphics, sound-design]; photo stages -> [color-match, photo-style].",
+      "Pass the list through the Agent SDK `skills` option on query(). Verify the option name and behaviour against the installed @anthropic-ai/claude-agent-sdk version before relying on it.",
+      "Emit skills_count, agents_count and mcp server names from the system/init message into the job log.",
+      "Plugins: ask the user (Q1) whether to remove enabledPlugins from the repo's .claude/settings.json (they stay installed at user scope) or keep them and exclude them per run. If per-run exclusion is chosen, confirm the SDK mechanism in the docs first; do not guess.",
+      "Remove global-only add-ons (ghost-editor, claude-shorts, ffmpeg-skill) and uninstalled ones (MotionClone, OpenChatCut) from what job prompts mention."
+    ],
+    "acceptance_tests": [
+      "Run one plan stage on evals/cases/gym-01: the session event reports at most 8 skills and no plugin skills (names containing ':').",
+      "No MCP server from a dev plugin (playwright, context7) appears in the init event of a job session.",
+      "An interactive `claude` session in the repo still lists the add-on skills (nothing was deleted from disk)."
+    ],
+    "effort": "S",
+    "depends_on": ["T00"],
+    "mac_notes": "No installs.",
+    "cost": "free; lowers Claude usage on every turn",
+    "licence": "none"
+  },
+  {
+    "id": "T02",
+    "title": "Fix the job permission policy: quote-aware parsing, read-only helpers, hook enforcement",
+    "lens": "ai-workflow",
+    "why": "policy.mjs:31 splits commands on ; | and newlines inside quoted strings, so valid ffmpeg filter graphs and multi-line python -c calls were denied: 17 denials in one job. Allow rules in .claude/settings.json (Edit(/workspace/**)) are evaluated before canUseTool, so cross-job writes skip the per-job check. Sources: S129, S122, S123; audit 2.3, 2.4, 3.7.",
+    "files_to_change": ["orchestrator/policy.mjs", "orchestrator/claude.mjs", ".claude/settings.json"],
+    "new_files": ["orchestrator/policy.test.mjs", "tools/jsonq.py (read-only JSON query helper)"],
+    "steps": [
+      "Replace the regex split with a small tokenizer that respects single quotes, double quotes, $'..' and heredocs, and only splits on unquoted && || ; | and newlines.",
+      "Add read-only commands to the allowlist: grep, rg, find (without -delete/-exec), sed -n, awk (no redirection), sort, uniq, cut, basename, dirname.",
+      "Keep denying network, privilege and delete commands. Make the denial message one line with the nearest allowed alternative.",
+      "Restrict `python -c` to code that does not write, delete, spawn processes or open sockets (deny on keywords such as open(..., 'w'), os.remove, subprocess, socket, shutil.rmtree), and add tools/jsonq.py so agents rarely need python -c.",
+      "Move enforcement into a PreToolUse hook passed through the SDK `hooks` option so it runs before allow rules and inside subagents; keep canUseTool as a second line. Verify the hook callback shape in the SDK docs.",
+      "Remove the broad Edit(/workspace/**) allow rule for pipeline runs, or narrow it so job A cannot write job B.",
+      "Turn the 17 real denied commands from evals/cases/gym-01/logs/events.jsonl into unit tests: the valid ones must pass, rm/curl ones must still fail."
+    ],
+    "acceptance_tests": [
+      "node orchestrator/policy.test.mjs passes: quoted ffmpeg filter graphs containing ; and | are allowed; `rm`, `curl`, redirects outside the job folder are denied.",
+      "A write to another job's folder from a job session is denied.",
+      "Re-running the plan stage on gym-01 produces fewer than 3 denials."
+    ],
+    "effort": "S",
+    "depends_on": ["T00"],
+    "mac_notes": "Pure Node. No installs.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T03",
+    "title": "Pin Opus 5.5 with an explicit effort and budget per stage; record real usage",
+    "lens": "ai-workflow",
+    "why": "The model is only set when SF_MODEL is set (claude.mjs:59), agents use model: inherit, effort is never set (Opus 5.5 defaults to medium) and there is no budget cap. README suggests Sonnet. The user wants Opus 5.5 on every creative or file-editing stage. Sources: S119, S127, S133, S126.",
+    "files_to_change": ["orchestrator/claude.mjs", "orchestrator/config.mjs", "orchestrator/stages.mjs", ".claude/agents/*.md", "README.md"],
+    "new_files": [],
+    "steps": [
+      "Default model for every Claude stage: 'claude-opus-5-5' (SF_MODEL may still override). Set `model: opus` in each agent file instead of inherit.",
+      "Set effort per stage: high for brief, plan and critic; medium for analyze, motion, sound, repair, photo.",
+      "Add maxBudgetUsd per stage (configurable; ask the user for ceilings, open question Q2) and lower maxTurns from 90 to 40.",
+      "Store per stage in job.json: model, effort, total_cost_usd, modelUsage (includes subagents), num_turns, duration_ms, permission denials.",
+      "Remove the 'SF_MODEL=sonnet' tip from README and explain the per-stage table."
+    ],
+    "acceptance_tests": [
+      "A job's events show model claude-opus-5-5 for every Claude stage with SF_MODEL unset.",
+      "job.json contains a usage entry per stage with modelUsage.",
+      "A stage that exceeds its budget stops with error_max_budget_usd and the job shows a clear message."
+    ],
+    "effort": "S",
+    "depends_on": ["T01"],
+    "mac_notes": "No installs.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T04",
+    "title": "Cap the export bitrate and check file size",
+    "lens": "content",
+    "why": "The gym final is 340,864,247 bytes for 29.8 s (about 92 Mbps): CRF 18 with grain and no maxrate (render_edl.py:393). YouTube recommends 8 Mbps for 1080p30; Instagram's API caps at 25 Mbps and 300 MB; TikTok ads at 500 MB. Sources: S2, S4, S7.",
+    "files_to_change": ["tools/render_edl.py", ".claude/skills/plan-edit/SKILL.md", ".claude/skills/render-edit/SKILL.md"],
+    "new_files": [],
+    "steps": [
+      "Add output.max_bitrate_mbps (default 12 for 1080p at up to 30 fps, 16 above) and pass -maxrate and -bufsize (2x) with the existing CRF.",
+      "Add -profile:v high, -g fps*2 (closed GOP), -ar 48000, keep +faststart.",
+      "After finish, report bytes, average bitrate and a warning when the file exceeds 100 MB or the cap.",
+      "Document the new field in plan-edit and render-edit."
+    ],
+    "acceptance_tests": [
+      "Re-render evals/cases/gym-01 with the same plan: final.mp4 is under 60 MB and average video bitrate is at or below the cap.",
+      "ffprobe shows H.264 High, yuv420p, 30 fps, AAC 48 kHz, moov atom at the front.",
+      "Loudness still measures -14 +/- 1 LUFS."
+    ],
+    "effort": "S",
+    "depends_on": ["T00"],
+    "mac_notes": "FFmpeg 9.1 in styleforge/bin; libx264 present.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T12",
+    "title": "Clean up dead-weight add-ons, licence traps and doc mismatches",
+    "lens": "vfx",
+    "why": "Remotion needs macOS 15 (this Mac is 14.0) yet its plugin and skill are loaded and offered; rembg's default model now needs a paid agreement for commercial use and photo_style.py calls remove() with the default; docs route jobs to add-ons they cannot reach. Sources: S72, S73, S83, S84; audit 2.4, 3.5.",
+    "files_to_change": [".claude/settings.json", "orchestrator/policy.mjs", ".claude/skills/motion-graphics/SKILL.md", ".claude/skills/addon-router/SKILL.md", ".claude/agents/motion-designer.md", ".claude/agents/edit-planner.md", "tools/photo_style.py", "requirements.txt", "README.md", "ADDONS.md"],
+    "new_files": [],
+    "steps": [
+      "Remove remotion@remotion from project enabledPlugins and extraKnownMarketplaces; remove 'remotion' and '@remotion/cli' from the npx allowlist in policy.mjs; drop Remotion rows from motion-graphics and the motion-designer agent. Leave the remotion-video skill on disk but out of stage skill lists.",
+      "photo_style.py: create an explicit rembg session with a permissive model (birefnet-general-lite, isnet-general-use or u2net) and never the default; note the reason next to the optional rembg line in requirements.txt.",
+      "requirements.txt: add upper bounds so a fresh install cannot pick macOS-15-only wheels (opencv-python-headless<5.1) and pin the torch/onnxruntime versions that are installed today.",
+      "addon-router: list only add-ons a job session can reach; move global and uninstalled ones to a short 'interactive sessions only' note.",
+      "Fix the LUT ownership mismatch (edit-planner.md:26 vs prompts.mjs:55): the orchestrator builds the LUT (see T05, T06).",
+      "Template gallery copy: say templates are intros and outros around original footage."
+    ],
+    "acceptance_tests": [
+      "grep -ri remotion orchestrator .claude/agents .claude/skills/motion-graphics returns nothing.",
+      "A photo job with remove_bg works and the log names the model used (not bria-rmbg).",
+      "pip install -r requirements.txt --dry-run on this Mac resolves only wheels tagged macOS 14 or lower."
+    ],
+    "effort": "S",
+    "depends_on": ["T01"],
+    "mac_notes": "macOS 14.0: Remotion unsupported; opencv 5.1 contrib wheels need macOS 15.",
+    "cost": "free",
+    "licence": "Removes a paid-licence trap (Remotion above 3 people) and a commercial-use trap (rembg default model)."
+  },
+  {
+    "id": "T08",
+    "title": "Platform profiles and one source of truth for safe zones",
+    "lens": "content",
+    "why": "There is no platform field, and safe-zone numbers differ across four files. The default caption position (y 0.72) is inside Meta's published bottom 35% no-text zone for Reels ads. Sources: S2, S4, S5, S6, S7, S8, S11; audit 3.1.",
+    "files_to_change": ["tools/make_captions.py", "tools/render_edl.py", "tools/render_template.py", "ui/app.js", "ui/index.html", "orchestrator/server.mjs", ".claude/agents/motion-designer.md", ".claude/agents/qc-reviewer.md", ".claude/skills/social-captions/SKILL.md", ".claude/skills/video-templates/SKILL.md", ".claude/skills/plan-edit/SKILL.md"],
+    "new_files": ["data/platforms.json", ".claude/skills/platform-profiles/SKILL.md", "tools/platforms.py (loader + safe-zone helpers)"],
+    "steps": [
+      "Write data/platforms.json with profiles reels, reels_ad, shorts, shorts_ad, tiktok, tiktok_ad and generic. Each has: safe_zone {top, bottom, left, right as fractions}, max_bitrate_mbps, max_file_mb, length_notes, cta_notes, music_rule, disclosure_notes, and a sources list with URL and date.",
+      "Use only published numbers: Meta ads top 0.14, bottom 0.35, sides 0.06. For platforms that publish overlays but no numbers, use the strictest published zone and mark it 'derived'. Do not use unverified community pixel figures.",
+      "Add a Platform choice to New edit (default: generic = strictest zone) and store options.platform.",
+      "Make captions, texts, overlays and templates read the zone from tools/platforms.py; default caption y becomes the centre of the lower third of the safe area.",
+      "Replace every hard-coded safe-zone number in agents and skills with 'the profile's safe zone'.",
+      "Move T04's bitrate cap into the profile."
+    ],
+    "acceptance_tests": [
+      "grep for 0.12, 0.15, 0.80, 0.72 and '18%' in .claude/agents and the listed skills finds no safe-zone statements.",
+      "With platform reels_ad, a default caption render places all caption pixels between y 0.14 and 0.65 (measure ink on a test frame).",
+      "Every profile entry in data/platforms.json has at least one source URL and date."
+    ],
+    "effort": "M",
+    "depends_on": ["T04"],
+    "mac_notes": "No installs.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T07",
+    "title": "QC v2: check against the timeline and the platform profile",
+    "lens": "director",
+    "why": "qc.py re-detects cuts (line 76) and found 3 shots in a 32-clip edit, then passed it. It has no bitrate, safe-zone, caption-speed or true-peak checks, and no pacing check without a reference. Sources: S61, S5, S131; audit 2.3, 3.4.",
+    "files_to_change": ["tools/qc.py", ".claude/skills/qc-check/SKILL.md"],
+    "new_files": [],
+    "steps": [
+      "Take shot boundaries from work/timeline.json; keep detection only as a cross-check and report disagreement.",
+      "Add hard checks: average bitrate and file size vs profile; true peak (ebur128 peak=true) at or below -1 dBTP; caption characters per second at or below 20 and at most 2 lines (parse captions.ass); text and caption ink inside the profile safe zone (render test frames with texts only and measure); black frames outside planned fades; freeze frames; reuse count per source range.",
+      "Add soft notes: first cut time, seconds until first on-screen text, longest shot, share of footage reused, upscale factor per clip.",
+      "Add a reference-leak check: no output frame hash matches a frame in reference/ and the output audio does not correlate with reference audio.",
+      "Write frames for the critic as separate JPGs (long edge 1280) at each clip midpoint (max 16) plus the first 3 s at 0.5 s steps."
+    ],
+    "acceptance_tests": [
+      "On evals/cases/gym-01 (old render): QC reports 32 planned shots, flags bitrate over cap and file size, and notes heavy reuse and a 2.26x upscale.",
+      "A test render with a caption at y 0.90 fails the safe-zone check for reels_ad.",
+      "A test render with a 30-character-per-second caption fails the reading-speed check."
+    ],
+    "effort": "M",
+    "depends_on": ["T08"],
+    "mac_notes": "FFmpeg build has ebur128, blackdetect, freezedetect; libvmaf is also present if a quality metric is wanted later.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T05",
+    "title": "Deterministic finish render; Claude only repairs failures",
+    "lens": "ai-workflow",
+    "why": "The render stage pays Claude to run fixed commands: $0.65 and 107 s on the gym job (prompts.mjs:60-65). The fix loop can add two more render and review rounds. Sources: S117; audit 2.3, 3.4, 3.7.",
+    "files_to_change": ["orchestrator/pipeline.mjs", "orchestrator/prompts.mjs", ".claude/agents/video-editor.md", "orchestrator/config.mjs", "ui/app.js"],
+    "new_files": [],
+    "steps": [
+      "New `finish` stage in the orchestrator: build the LUT if the plan references one and it is missing, then run render_edl assemble, captions (if enabled), finish, using runTool with progress events.",
+      "On a tool failure, run a `repair` Claude stage (video-editor agent, Opus 5.5, effort medium) with the failing command and stderr; allow one retry.",
+      "Set SF_MAX_FIX_ROUNDS default to 1 and trigger automatic fixes only for deterministic QC failures; send taste issues to the user as notes.",
+      "Update the job page stage strip and the video-editor agent description (repair only)."
+    ],
+    "acceptance_tests": [
+      "Approving the gym-01 plan renders final.mp4 with no Claude session in the render stage (no 'session' event) and cost 0 for that stage.",
+      "Breaking the plan on purpose (bad src path) triggers exactly one repair session that fixes or reports it.",
+      "Render stage wall time is within 10% of the raw tool time."
+    ],
+    "effort": "M",
+    "depends_on": ["T00"],
+    "mac_notes": "No installs.",
+    "cost": "free; removes one Claude stage per job",
+    "licence": "none"
+  },
+  {
+    "id": "T06",
+    "title": "Plan validator and deterministic rough cut after planning",
+    "lens": "editor",
+    "why": "render_edl.py ran about 12 times in one job because the main session and two subagents each rendered. The planner should plan; the orchestrator should validate and render once. Sources: audit 2.3, 3.3.",
+    "files_to_change": ["orchestrator/pipeline.mjs", "orchestrator/prompts.mjs", ".claude/agents/edit-planner.md", ".claude/agents/sound-designer.md", ".claude/agents/motion-designer.md", ".claude/skills/plan-edit/SKILL.md"],
+    "new_files": ["tools/validate_plan.py"],
+    "steps": [
+      "validate_plan.py: strict JSON, required fields, every src exists, in/out inside source duration, total length vs target, transition lengths, texts/overlays/sfx inside the timeline, overlay files exist, safe-zone positions vs profile, reuse limit, no grain/sharpen when upscale factor is above 1.5. Output JSON with errors and warnings.",
+      "Run the planner as the stage's top-level session (agent prompt appended to the system prompt) instead of main-session-plus-subagent; the planner ends by running validate_plan.py and fixing errors.",
+      "After a valid plan, the orchestrator runs assemble and stills (4-6 times chosen from the timeline: hook, each transition type, any text, the end) and burns short beat labels into a low-res 'animatic' copy for the approval screen.",
+      "Motion and sound passes run only if the brief or style profile asks for them; they may not call render_edl."
+    ],
+    "acceptance_tests": [
+      "validate_plan.py rejects a plan with out > source duration and accepts the gym-01 plan.",
+      "A plan stage on gym-01 shows at most 2 render_edl invocations (assemble, stills), both by the orchestrator.",
+      "The approval screen shows the animatic and the stills sheet."
+    ],
+    "effort": "M",
+    "depends_on": ["T02"],
+    "mac_notes": "No installs.",
+    "cost": "free; fewer agent turns",
+    "licence": "none"
+  },
+  {
+    "id": "T24",
+    "title": "Eval harness: frozen jobs, deterministic graders, cost and time regression",
+    "lens": "ai-workflow",
+    "why": "There is no way to tell whether a change helped. Anthropic's guidance: start with 20-50 tasks from real failures, prefer deterministic graders, grade dimensions separately, calibrate judges against humans. Sources: S131, S36, S68.",
+    "files_to_change": [],
+    "new_files": ["evals/run.py", "evals/graders.py", "evals/cases/*/case.json", "evals/reports/"],
+    "steps": [
+      "Define a case as: inputs, brief, options, expected properties (length range, must-have captions on/off, platform), and the frozen baseline numbers.",
+      "evals/run.py creates a job through the API for each case, waits at each gate, auto-approves, and collects stage usage, denials, renders and QC v2 output.",
+      "Graders: QC v2 hard checks (pass/fail each), cost and duration vs baseline, denial count, session skill count. Add the rubric judge from T13 later as a separate, optional grader with an UNKNOWN option.",
+      "Start with gym-01 plus synthetic cases (talking head with speech, landscape-to-vertical, photos only, template job, studio-only job). Add a case whenever a real job fails.",
+      "Each run costs Claude usage: print the estimate and require a --yes flag."
+    ],
+    "acceptance_tests": [
+      "python evals/run.py --case gym-01 --yes produces evals/reports/<date>/gym-01.json with per-stage cost, time, denials and QC results next to the baseline.",
+      "The report marks T01, T02, T04 and T05 improvements as numbers (skills loaded, denials, bytes, render cost)."
+    ],
+    "effort": "M",
+    "depends_on": ["T00", "T07"],
+    "mac_notes": "Runs against the local server on a private port. No installs.",
+    "cost": "Claude usage per run (about the cost of one job per case)",
+    "licence": "none"
+  },
+  {
+    "id": "T09",
+    "title": "Footage preflight with warnings before any Claude stage",
+    "lens": "editor",
+    "why": "The gym job had 21.5 s of 478x850 WhatsApp footage for a 30 s 1080x1920 edit; nothing warned the user, and grain and sharpen were added on top of a 2.26x upscale. HDR or log footage would be graded as SDR. Sources: audit 2.3, 3.3; S46, S47.",
+    "files_to_change": ["tools/index_footage.py", "orchestrator/pipeline.mjs", "ui/app.js", ".claude/agents/edit-planner.md"],
+    "new_files": ["tools/preflight.py"],
+    "steps": [
+      "preflight.py reads footage_index.json plus ffprobe colour tags and writes analysis/preflight.json: per clip upscale factor for the target size, fps, colour transfer (sdr, hlg, pq, unknown log), rotation, audio presence, speech presence, sharpness estimate (variance of Laplacian), exposure; job level: total usable seconds vs target, share of vertical footage, music present or not.",
+      "Warnings with plain wording, e.g. 'Your clips total 21 s but the edit is 30 s: shots will repeat' and 'These clips are 478 px wide; a 1080 px export will look soft'.",
+      "Show warnings on the job page right after prepare, with 'Continue' and 'Add more footage'.",
+      "Pass the flags to the planner (no grain/sharpen above 1.5x upscale; prefer shorter edits when footage is short)."
+    ],
+    "acceptance_tests": [
+      "On gym-01, preflight.json flags upscale 2.26, total footage 21.5 s vs target 30 s, and no music.",
+      "A synthetic HLG clip is flagged hlg.",
+      "The job page shows the warnings before the plan stage starts."
+    ],
+    "effort": "M",
+    "depends_on": ["T00"],
+    "mac_notes": "OpenCV and ffprobe only.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T18",
+    "title": "Look presets for jobs without a reference",
+    "lens": "editor",
+    "why": "With no reference there is no LUT source; on the gym job the planner tried to hand-build a LUT with numpy and was denied (events at 104-138 s). make_lut.py needs reference frames.",
+    "files_to_change": [".claude/skills/color-match/SKILL.md", ".claude/agents/edit-planner.md", "ui/studio.js"],
+    "new_files": ["tools/make_look.py", "data/looks.json"],
+    "steps": [
+      "make_look.py --list prints named looks (clean, warm film, cool steel, teal and warm, moody low-key, bright airy, black and white); --look NAME --out analysis/grade.cube writes a 33-point LUT and prints matching look values and a preview on a source frame.",
+      "Each look is defined by parameters in data/looks.json (lift/gamma/gain per channel, saturation, contrast curve), generated with numpy; no third-party LUT files.",
+      "Add a Look picker to the studio's project inspector."
+    ],
+    "acceptance_tests": [
+      "make_look.py --look 'cool steel' writes a valid .cube that render_edl applies without error.",
+      "Preview images for all looks render on a gym-01 frame and differ visibly.",
+      "The planner on a no-reference job picks a preset and makes no attempt to write a LUT by hand."
+    ],
+    "effort": "S",
+    "depends_on": [],
+    "mac_notes": "numpy only.",
+    "cost": "free",
+    "licence": "none (own parameters)"
+  },
+  {
+    "id": "T13",
+    "title": "Structured stage outputs, rubric critic and time-coded notes",
+    "lens": "director",
+    "why": "Stage results are free text; the reviewer gives one score from a downscaled contact sheet; feedback is one text box. Research: pairwise VLM judges agree with humans about 80% of the time, absolute scores need calibration, sparse frames hurt pacing judgement. Sources: S124, S132, S36, S68, S67, S131.",
+    "files_to_change": ["orchestrator/claude.mjs", "orchestrator/prompts.mjs", "orchestrator/pipeline.mjs", ".claude/agents/qc-reviewer.md", ".claude/skills/qc-check/SKILL.md", "ui/app.js", "ui/studio.js", "orchestrator/studio.mjs"],
+    "new_files": ["orchestrator/schemas/*.json", "qc/notes.json format documented in .claude/skills/qc-check/SKILL.md"],
+    "steps": [
+      "Add outputFormat JSON schemas (draft-07) per stage: files written, assumptions, warnings, and for the critic the review schema in audit section 5.6. Treat success without structured_output as failure.",
+      "Critic input: QC v2 report, 8-16 separate frames (not one sheet), the creative brief if present, brand kit, and frames of the previous render when one exists (ask for better/same/worse).",
+      "Rubric dimensions rated PASS / FIX / UNKNOWN with evidence and a location; at most 5 fixes, each doable with the plan schema.",
+      "Notes: add a 'Note at playhead' action in the studio and on the approval screen that stores {t_in, t_out, region, category, severity, text, resolved} in qc/notes.json; pass open notes to the planner in revision mode.",
+      "Calibration: have the user score 5 renders on the same rubric; store them in evals/ and report critic agreement per dimension."
+    ],
+    "acceptance_tests": [
+      "qc/review.json validates against the schema on gym-01.",
+      "The critic session reads separate frame files and no contact sheet larger than 2576 px.",
+      "A note added at 4.2 s in the studio appears in the next revision prompt and is marked resolved after the planner addresses it."
+    ],
+    "effort": "M",
+    "depends_on": ["T03", "T07"],
+    "mac_notes": "No installs.",
+    "cost": "Claude usage for the critic (one stage)",
+    "licence": "none"
+  },
+  {
+    "id": "T10",
+    "title": "Brand kit that every agent and tool reads",
+    "lens": "brand",
+    "why": "No brand concept exists anywhere (no logo, colours, fonts, CTA, tone). Platforms advise a clear CTA and consistent, native-feeling branding; Google says brand early, TikTok says keep early branding subtle. Sources: S8, S9, S10; audit 3.2.",
+    "files_to_change": ["orchestrator/server.mjs", "orchestrator/prompts.mjs", "ui/app.js", "ui/index.html", "tools/make_captions.py", "tools/make_title.py", "tools/render_template.py", ".claude/agents/*.md"],
+    "new_files": ["brand/brand.example.json", "brand/README.md", ".claude/skills/brand-kit/SKILL.md", "templates/end-card/ (HyperFrames template)", "templates/lower-third/ (HyperFrames template)"],
+    "steps": [
+      "Schema: name, logo {file, safe placement, min size, opacity}, colours {primary, accent, text, background}, fonts {heading, body, caption with files and licence files}, caption style, tone {do[], dont[]}, cta {lines[], default}, end_card {template, seconds}, intro_max_seconds, loudness target, per-platform overrides.",
+      "A Brand page in the UI to fill it in and upload logo and font files into brand/ (git-ignored by default; the user decides whether to commit).",
+      "Inject a 10-line brand summary into every stage prompt; tools read brand.json for caption font and colours, title colours and the end card.",
+      "Build two small HyperFrames templates (end card with CTA, lower third) rendered by render_template.py with brand props.",
+      "Save-as-series: store a plan skeleton with brand and template references under styles/ for reuse."
+    ],
+    "acceptance_tests": [
+      "With a filled brand.json, a new job's captions use the brand caption font and highlight colour without the brief mentioning them.",
+      "The end card renders with the brand's CTA line inside the platform safe zone at 9:16, 16:9 and 1:1.",
+      "With no brand.json the pipeline behaves exactly as before."
+    ],
+    "effort": "M",
+    "depends_on": ["T08"],
+    "mac_notes": "HyperFrames 0.8.159 already works here.",
+    "cost": "free",
+    "licence": "Fonts need their licence files next to them; logos are the user's."
+  },
+  {
+    "id": "T11",
+    "title": "Creative brief stage and an early approval gate",
+    "lens": "director",
+    "why": "The gym brief described shots that were never filmed; the plan cost $2.93 and 12 minutes before the user saw anything. Platforms ask for the proposition in the first 3 s, a hook within 6 s and one clear CTA. Sources: S8, S10, S30, S65; audit 3.1, 3.4.",
+    "files_to_change": ["orchestrator/pipeline.mjs", "orchestrator/prompts.mjs", "orchestrator/stages.mjs", "ui/app.js", ".claude/agents/edit-planner.md", "CLAUDE.md", "README.md"],
+    "new_files": [".claude/agents/creative-director.md", ".claude/skills/creative-brief/SKILL.md", "orchestrator/schemas/creative_brief.json"],
+    "steps": [
+      "Add the creative-director agent and skill per audit section 5.1 (Opus 5.5, effort high, tools Read/Write/Glob/Grep, structured output).",
+      "New flow for video jobs: prepare -> preflight -> analyze (if reference) -> brief -> gate 1 -> plan -> rough cut -> gate 2 -> finish -> qc -> critic -> gate 3.",
+      "Gate 1 screen: three hook options to pick from, the beat outline, the CTA, coverage table with gaps and a short shot list ('film these'), buttons: Approve, Edit text, Add footage, Skip brief next time.",
+      "The planner must follow the approved brief and explain departures.",
+      "Link the official inspiration libraries (TikTok Creative Center, Meta Ad Library, Google Ads Transparency Center) on the gate 1 screen; no scraping."
+    ],
+    "acceptance_tests": [
+      "On gym-01 the brief lists the chalk, plates and deadlift beats as gaps and proposes a shot list.",
+      "creative_brief.json validates against its schema and contains exactly 3 hook options and one CTA.",
+      "Approving the brief starts planning; 'Skip' goes straight to planning as today."
+    ],
+    "effort": "L",
+    "depends_on": ["T09", "T10", "T13"],
+    "mac_notes": "No installs.",
+    "cost": "One extra Claude stage per job (measure with T24)",
+    "licence": "none"
+  },
+  {
+    "id": "T14",
+    "title": "SFX library from CC0 kits, music slot rules and a rights record",
+    "lens": "sound",
+    "why": "The sound-designer spent 5.7 minutes and 29 shell calls improvising effects beyond the 9-sound synthetic kit. Two CC0 kits already sit in the repo. Business accounts cannot use general music libraries; platform libraries are platform-bound. Sources: S17, S18, S19, S20, S94, S95, S98, S99, S100, S101; audit 3.6.",
+    "files_to_change": [".claude/agents/sound-designer.md", ".claude/skills/sound-design/SKILL.md", "tools/make_sfx.py", "ui/studio.js", "orchestrator/studio.mjs", "README.md"],
+    "new_files": ["tools/sfx_library.py", "library/sfx/index.json", "library/sfx/LICENSES.md", "library/music/README.md", "rights.json format in .claude/skills/sound-design/SKILL.md"],
+    "steps": [
+      "Build library/sfx/ from the CC0 files in .claude/skills/sound-effects/sfx (keep its LICENSES.md entries) and vendor/ghost-editor/library/sfx/cc0-*.wav, converted to 48 kHz WAV, with index.json: category (whoosh, hit, riser, pop, click, ding, glitch, paper, ambience), duration, loudness, licence, source.",
+      "sfx_library.py --list [--category] and --copy NAME --job JOB (copies into work/sfx and appends a rights.json entry).",
+      "Sound-designer rules: pick from the library, no synthesis in jobs, one SFX per motivated event, rotate variants, 6-12 dB under speech.",
+      "Music: a library/music/ folder the user fills, each track with a sidecar licence JSON (source, licence, where it may be used, proof file). The studio shows a warning on export when the plan's music has no rights entry; block only when options.ad is true.",
+      "Never download music automatically. README lists safe sources with their limits."
+    ],
+    "acceptance_tests": [
+      "sfx_library.py --list shows at least 6 categories with 3 or more variants in the main ones, each with a licence field of CC0.",
+      "A sound pass on gym-01 places SFX only from the library and uses fewer than 8 Bash calls.",
+      "Exporting an 'ad' job with unlicensed music is blocked with a clear message; adding the licence sidecar unblocks it."
+    ],
+    "effort": "M",
+    "depends_on": ["T02"],
+    "mac_notes": "ffmpeg conversions only.",
+    "cost": "free. Optional paid music library for ads: Epidemic Sound Pro, price unverified (about $17 per month, third-party figure).",
+    "licence": "CC0 only inside the repo. Do not commit Mixkit, Sonniss, Pixabay or platform-library files."
+  },
+  {
+    "id": "T15",
+    "title": "Voice chain and speech-aware ducking",
+    "lens": "sound",
+    "why": "Clip audio gets gain only: no high-pass, denoise, de-ess or compression. Ducking is one fixed sidechain setting (render_edl.py:354). The FFmpeg build has highpass, afftdn, deesser, acompressor, speechnorm, alimiter. Sources: S108, S109, S105.",
+    "files_to_change": ["tools/render_edl.py", ".claude/skills/plan-edit/SKILL.md", ".claude/skills/sound-design/SKILL.md", "ui/studio.js"],
+    "new_files": [],
+    "steps": [
+      "audio.voice_chain: off | light | strong. light = highpass 80 Hz, afftdn with noise tracking, deesser, acompressor about 3:1. strong adds a higher denoise amount. Apply to clip audio only when preflight found speech.",
+      "audio.ducking: sidechain (today) | timeline. timeline builds a volume automation for music from speech segments (word timestamps or VAD): start 150 ms early, hold through gaps under 400 ms, release over 600 ms, depth from audio.duck_db (default 10).",
+      "Keep the measured loudness pass last. Report voice-to-music ratio in the finish result.",
+      "Optional, off by default: use the prebuilt DeepFilterNet arm64 binary as a pre-step if the user places it in styleforge/bin."
+    ],
+    "acceptance_tests": [
+      "On a noisy talking-head test clip, the noise floor in pauses drops by at least 6 dB with voice_chain light, and speech loudness range does not increase.",
+      "With ducking timeline, music level drops before the first word and does not pump between words (visual check of the waveform plus RMS in 100 ms windows).",
+      "Final loudness is -14 +/- 1 LUFS and true peak at or below -1 dBTP."
+    ],
+    "effort": "M",
+    "depends_on": [],
+    "mac_notes": "All filters are in the bundled FFmpeg. DeepFilterNet has no Python 3.12 wheel; only the prebuilt binary is an option.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T16",
+    "title": "Editable captions: fix words, re-align, check reading speed, export .srt",
+    "lens": "editor",
+    "why": "A wrong caption word cannot be corrected: make_captions.py transcribes and writes the file, and the studio exposes style only (ui/studio.js:533-535). Subtitle practice limits lines and reading speed. Sources: S61, S63, S8, S35.",
+    "files_to_change": ["tools/make_captions.py", "tools/render_edl.py", "ui/studio.js", "orchestrator/studio.mjs", ".claude/skills/social-captions/SKILL.md"],
+    "new_files": ["work/transcript.json format documented in the skill"],
+    "steps": [
+      "Save the word-level transcript as work/transcript.json and build captions from it.",
+      "Studio: a Captions panel listing chunks with editable text; edits update transcript.json.",
+      "When text changes, re-time only the edited words by spreading them over the original span; if more than a third of a chunk changes, re-align that span (stable-ts align() as an optional dependency; fall back to proportional timing).",
+      "Validation: at most 2 lines, characters per second at or below 20, minimum display time 0.4 s; auto-split chunks that fail.",
+      "Write output/captions.srt next to the video.",
+      "Numbers and symbols: flag for review."
+    ],
+    "acceptance_tests": [
+      "Changing one word in the studio changes the burned caption after 'Render final' without re-transcribing.",
+      "A 14-word sentence spoken in 2 s is split so no chunk exceeds 20 characters per second.",
+      "captions.srt loads in a player and matches the burned text."
+    ],
+    "effort": "M",
+    "depends_on": [],
+    "mac_notes": "faster-whisper 1.2.1 with av<19 already works. stable-ts is optional; test install on Python 3.12 first.",
+    "cost": "free",
+    "licence": "none (check stable-ts licence before adding it)"
+  },
+  {
+    "id": "T17",
+    "title": "Talking-head cleanup proposals: silences, fillers, retakes",
+    "lens": "editor",
+    "why": "No silence, filler or retake removal exists. Research shows even frontier models reach only F1 0.67 on filler removal and 0.54 on retakes, so cuts must be proposals a human accepts. Sources: S34, S35, S36, S37.",
+    "files_to_change": ["tools/index_footage.py", "tools/starter_plan.py", "ui/studio.js", ".claude/agents/edit-planner.md"],
+    "new_files": ["tools/cleanup_speech.py"],
+    "steps": [
+      "cleanup_speech.py --job JOB writes analysis/cleanup.json with three lists: silences over 0.6 s (VAD from faster-whisper's built-in Silero VAD), filler words from a per-language list matched on word timestamps, and repeated sentences (text similarity over 0.8 within 30 s; keep the last complete take).",
+      "The planner and starter_plan may use the proposals; the studio shows them as dashed regions with Accept and Ignore.",
+      "Never delete anything automatically. Keep 120 ms of padding around kept speech."
+    ],
+    "acceptance_tests": [
+      "On a test clip with two 2 s pauses, an 'um' and one repeated sentence, cleanup.json lists all four.",
+      "Accepting all proposals shortens the timeline and no word is cut mid-way (check boundaries against word timestamps)."
+    ],
+    "effort": "M",
+    "depends_on": ["T16"],
+    "mac_notes": "CPU only, wheels already installed. Whisper often omits fillers; state this limit in the UI.",
+    "cost": "free",
+    "licence": "Do not use CrisperWhisper weights (non-commercial)."
+  },
+  {
+    "id": "T19",
+    "title": "Detect HDR and log footage and convert to SDR before grading",
+    "lens": "editor",
+    "why": "render_edl.py has no colour-transfer handling; iPhone HDR clips would be graded as SDR and look wrong. The bundled FFmpeg has zscale and tonemap; libplacebo is absent. Sources: S46, S47, S48, S49.",
+    "files_to_change": ["tools/render_edl.py", "tools/common.py", "tools/make_lut.py", "tools/index_footage.py"],
+    "new_files": [],
+    "steps": [
+      "Read color_transfer, color_primaries and pix_fmt per source (preflight from T09).",
+      "For smpte2084 or arib-std-b67 sources, prepend: zscale to linear, format gbrpf32le, zscale primaries bt709, tonemap hable, zscale transfer and matrix bt709 with tv range, format yuv420p. Then the normal chain.",
+      "Contact sheets and LUT building must use the converted frames.",
+      "Tag all outputs bt709. For Apple Log, do not guess: flag it and ask the user for Apple's LUT.",
+      "Test with real iPhone HDR footage from the user; tune npl only on evidence."
+    ],
+    "acceptance_tests": [
+      "An HLG test clip renders with natural contrast (compare mean and std of luma with the same scene shot in SDR, within 15%).",
+      "SDR sources produce byte-identical segments to before the change.",
+      "ffprobe on the output shows bt709 primaries, transfer and matrix."
+    ],
+    "effort": "M",
+    "depends_on": ["T09"],
+    "mac_notes": "zscale and tonemap confirmed present in styleforge/bin/ffmpeg. CPU only; expect slower segment renders for HDR clips.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T22",
+    "title": "Export step: platform versions, cover frame, variants and a pre-publish checklist",
+    "lens": "brand",
+    "why": "One output per plan; no cover image, no A/B variants, no disclosure reminders. Platforms support paid A/B tests and Instagram Trial Reels; there is no organic A/B tool for Shorts or TikTok. Sources: S25, S26, S27, S28, S21, S24, S29, S1, S4.",
+    "files_to_change": ["tools/render_edl.py", "ui/studio.js", "orchestrator/studio.mjs", ".claude/skills/plan-edit/SKILL.md"],
+    "new_files": ["tools/export_versions.py"],
+    "steps": [
+      "plan.versions[]: {name, platform, aspect, overrides{...}}; export_versions.py renders each from the master plan with per-ratio crop focus, caption re-wrap, safe zone and overlay anchors.",
+      "Cover: pick a frame in the studio (or default to the hook text frame) and export cover.jpg at 1080x1920 with key content centred.",
+      "Make variant: copy the plan, change exactly one named element (hook text, first clip, CTA, cover) and write variants.json describing the difference.",
+      "Export dialog checklist (reminders only): music rights recorded, paid partnership or commercial-content label needed, AI label needed only for realistic generated people, voices or scenes, captions reviewed."
+    ],
+    "acceptance_tests": [
+      "A 9:16 master exports 1:1 and 16:9 versions with captions re-wrapped and inside each profile's safe zone.",
+      "cover.jpg exists and matches the chosen time.",
+      "A variant differs from its parent plan in exactly one field group and variants.json names it."
+    ],
+    "effort": "M",
+    "depends_on": ["T08", "T10"],
+    "mac_notes": "No installs.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T25",
+    "title": "Opt-in stabilisation per clip",
+    "lens": "vfx",
+    "why": "Handheld phone footage has no fix. The bundled FFmpeg lacks vid.stab but has deshake (translation only). Sources: S87, S88, S89.",
+    "files_to_change": ["tools/render_edl.py", ".claude/skills/plan-edit/SKILL.md", "ui/studio.js"],
+    "new_files": [],
+    "steps": [
+      "clips[].stabilize: true adds deshake (rx/ry 32, edge mirror) before scaling, plus a 3% crop-in.",
+      "Document the limit (no rotation or rolling-shutter correction). Mention Gyroflow CLI as a manual option; do not bundle it."
+    ],
+    "acceptance_tests": [
+      "On a shaky test clip, frame-to-frame translation (phase correlation) drops by at least 40%.",
+      "Clips without the flag render exactly as before."
+    ],
+    "effort": "S",
+    "depends_on": [],
+    "mac_notes": "deshake is built in. vid.stab cannot be added without rebuilding FFmpeg.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T23",
+    "title": "Hand-off export to an editor: OpenTimelineIO plus baked layers",
+    "lens": "editor",
+    "why": "There is no way to finish in Premiere, Resolve or Final Cut. OTIO has a Python 3.12 arm64 wheel; adapters carry cuts, tracks, linear speed and markers but not zooms, LUTs or ramps. Sources: S54, S55, S56, S57, S58, S60.",
+    "files_to_change": ["ui/studio.js", "orchestrator/studio.mjs", "requirements.txt"],
+    "new_files": ["tools/export_otio.py"],
+    "steps": [
+      "export_otio.py --job JOB writes output/handoff/: timeline.otio (video track with source ranges and linear speed, audio tracks for clip audio, music and SFX, markers for texts and notes), a media/ folder with relative links, and baked extras (captions as a transparent ProRes 4444 or an .srt, overlays as separate clips, the LUT file).",
+      "Also write a single-track EDL through OpenTimelineIO-Plugins as a fallback.",
+      "State clearly in the export dialog what does not transfer (zooms, grade, ramps, transitions other than dissolves)."
+    ],
+    "acceptance_tests": [
+      "timeline.otio opens with otio's own reader and clip count and durations match work/timeline.json.",
+      "The EDL has one event per clip with correct source in and out.",
+      "Manual check by the user in one NLE they own."
+    ],
+    "effort": "M",
+    "depends_on": [],
+    "mac_notes": "pip wheel OpenTimelineIO 0.18.1 (macosx_11_0_arm64). Test OpenTimelineIO-Plugins install on Python 3.12 before adding it to requirements.",
+    "cost": "free",
+    "licence": "Apache-2.0"
+  },
+  {
+    "id": "T20",
+    "title": "Subject-aware reframing",
+    "lens": "editor",
+    "why": "Reframing uses one fixed focus point guessed by the agent from a contact sheet (edit-planner.md:24). Face and saliency detection can set it per shot. Sources: S38, S39, S41, S42, S40, S45.",
+    "files_to_change": ["tools/index_footage.py", "tools/render_edl.py", ".claude/skills/plan-edit/SKILL.md", ".claude/agents/edit-planner.md", "ui/studio.js"],
+    "new_files": ["tools/find_subject.py"],
+    "steps": [
+      "find_subject.py samples each shot (every 3rd frame at 480 px), detects faces (Apple Vision through PyObjC first; MediaPipe as fallback), falls back to attention saliency, and writes per shot: a static focus point if the subject moves less than 5% of the frame, otherwise a smoothed path (EMA alpha 0.15) as keyframes.",
+      "Plan schema: clips[].focus_path [{t, x, y}] optional; render_edl turns it into a crop expression.",
+      "The planner uses detected focus by default; the studio shows and lets the user drag the focus point.",
+      "Measure speed on this Mac before making it default; if a 10 s clip takes more than 10 s, run it only for clips whose aspect differs from the output."
+    ],
+    "acceptance_tests": [
+      "On a landscape talking-head clip exported 9:16, the face centre stays within the middle 40% of the frame width for the whole clip.",
+      "Static shots get a single focus point (no drift).",
+      "Timing for a 10 s 1080p clip is recorded in the task notes."
+    ],
+    "effort": "L",
+    "depends_on": [],
+    "mac_notes": "pyobjc-framework-Vision has a universal2 wheel for Python 3.12; mediapipe 1.4.0 has an arm64 wheel. No published MacBook Air speeds: measure.",
+    "cost": "free",
+    "licence": "Avoid Ultralytics (AGPL) and InsightFace models (non-commercial)."
+  },
+  {
+    "id": "T21",
+    "title": "J/L cuts and speed ramps in the plan and renderer",
+    "lens": "editor",
+    "why": "Audio is locked to picture (render_edl.py:157-163) and speed is constant per clip (line 98). The gym brief asked for speed ramps and got constant 2x clips. Sources: S50, S51; audit 3.3.",
+    "files_to_change": ["tools/render_edl.py", ".claude/skills/plan-edit/SKILL.md", ".claude/skills/timeline-edit/SKILL.md", "ui/studio.js"],
+    "new_files": [],
+    "steps": [
+      "Audio offsets: clips[].audio_lead and audio_tail (seconds) let a clip's audio start before or end after its picture. Build the audio track separately from the picture track with short crossfades at audio edits.",
+      "Speed ramps: clips[].speed_ramp [{t, speed}] rendered as stepped sub-segments (8-12 steps per ramp) with matching atempo; optional tmix blur on sections above 1.5x.",
+      "Keep constant-speed clips on the existing fast path.",
+      "Studio: show audio extensions on the clip-audio lane and a simple ramp editor."
+    ],
+    "acceptance_tests": [
+      "A J-cut of 0.4 s: the next clip's audio is audible 0.4 s before its first frame; total duration unchanged.",
+      "A 1x to 3x ramp over 1 s has monotonic speed and audio stays in sync at the clip end (within one frame).",
+      "Plans without the new fields render byte-identical segments."
+    ],
+    "effort": "L",
+    "depends_on": [],
+    "mac_notes": "FFmpeg filters only. minterpolate is slow on CPU: use it only for short slow motion.",
+    "cost": "free",
+    "licence": "none"
+  },
+  {
+    "id": "T26",
+    "title": "Optional draft voice-over with a local TTS",
+    "lens": "sound",
+    "why": "A draft voice-over lets the user judge script timing before recording. Kokoro-82M has Apache-2.0 weights and installs as wheels through kokoro-onnx. macOS system voices, F5-TTS and XTTS are not licensed for published commercial work. Sources: S110, S111, S113, S114, S115.",
+    "files_to_change": ["ui/app.js", ".claude/skills/creative-brief/SKILL.md"],
+    "new_files": ["tools/draft_vo.py"],
+    "steps": [
+      "draft_vo.py --text or --brief JOB --out work/vo_draft.wav using kokoro-onnx; the model downloads on first use (about 80-300 MB): ask before downloading.",
+      "Mark the track as DRAFT in the timeline and block 'ad' export while a draft voice is still in the plan unless the user confirms.",
+      "Measure generation time on this Mac."
+    ],
+    "acceptance_tests": [
+      "A 60-word script produces a WAV between 20 and 30 s long.",
+      "The studio labels the clip as a draft voice."
+    ],
+    "effort": "M",
+    "depends_on": ["T11"],
+    "mac_notes": "kokoro-onnx 0.6.1 needs onnxruntime (macosx_14 wheel exists) and numpy 2. Speed on a MacBook Air is unmeasured.",
+    "cost": "free",
+    "licence": "Apache-2.0 weights; MIT wrapper."
+  },
+  {
+    "id": "T27",
+    "title": "Subject mask for text-behind-subject and clean cut-outs",
+    "lens": "vfx",
+    "why": "No background removal exists for video. Apple Vision provides person segmentation (macOS 12+) and foreground instance masks (macOS 14+) with no model download; SAM 2 on this Mac is unproven and slow; rembg's default model has a commercial-use restriction. Sources: S43, S41, S75, S76, S77, S82, S83.",
+    "files_to_change": ["tools/render_edl.py", ".claude/skills/plan-edit/SKILL.md", ".claude/skills/motion-graphics/SKILL.md"],
+    "new_files": ["tools/subject_mask.py"],
+    "steps": [
+      "subject_mask.py --clip SRC --in A --out B writes a mask video (grey, same size) using Apple Vision through PyObjC; fallback to rembg with an explicitly named permissive model.",
+      "Plan: texts[].behind_subject true and overlays[].behind_subject true composite the element between the background and the masked subject (maskedmerge or alphamerge).",
+      "Limit to short ranges (under 5 s) until timing on this Mac is known."
+    ],
+    "acceptance_tests": [
+      "On a clip with one person, a title marked behind_subject is hidden where the person overlaps it and visible elsewhere.",
+      "Processing time per second of 1080p video is recorded.",
+      "No model with a non-commercial or paid licence is downloaded."
+    ],
+    "effort": "L",
+    "depends_on": ["T20"],
+    "mac_notes": "macOS 14.0 has both Vision requests. SAM 3 needs CUDA; the SAM 2.1 MLX port needs Python 3.14.",
+    "cost": "free",
+    "licence": "Avoid MatAnyone (non-commercial), rembg default bria-rmbg (paid for commercial use), RobustVideoMatting only if GPL-3.0 is acceptable."
+  }
+]
