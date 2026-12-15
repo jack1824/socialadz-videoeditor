@@ -38,7 +38,34 @@ export async function runDoctor() {
   return { ok: checks.every((c) => c.ok || !c.required), python: PY, checks };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// `node doctor.mjs --sessions [stage ...]`: start each stage's job session init-only (a hook blocks the prompt, so
+// no model turn and no cost) and check what it loads: at most 8 skills, no plugin skills, no plugin MCP servers.
+export async function checkStageSessions(stages, { maxSkills = 8 } = {}) {
+  const { inspectStageSession } = await import("./claude.mjs");
+  const rows = [];
+  for (const stage of stages) {
+    const r = await inspectStageSession(stage);
+    const i = r.init || {};
+    const problems = [];
+    if (!r.init) problems.push("no init message");
+    if ((i.skills_count ?? 0) > maxSkills) problems.push(`${i.skills_count} skills (max ${maxSkills})`);
+    if (i.plugin_skills?.length) problems.push(`plugin skills: ${i.plugin_skills.join(", ")}`);
+    if (i.mcp_servers?.length) problems.push(`MCP servers: ${i.mcp_servers.join(", ")}`);
+    if (r.result?.num_turns) problems.push(`${r.result.num_turns} model turn(s) ran`);
+    rows.push({ stage, ok: !problems.length, problems, model: i.model, skills: i.skills, agents_count: i.agents_count, mcp_servers: i.mcp_servers, cost_usd: r.result?.cost_usd ?? null });
+  }
+  return rows;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes("--sessions")) {
+  const { STAGES } = await import("./stages.mjs");
+  const asked = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+  const rows = await checkStageSessions(asked.length ? asked : Object.keys(STAGES).filter((s) => s !== "brief"));
+  for (const r of rows) {
+    console.log(`${r.ok ? "✔" : "✘"} ${r.stage.padEnd(13)} model ${r.model}  skills ${r.skills?.length ?? "?"}: ${(r.skills || []).join(", ")}  agents ${r.agents_count}  mcp [${(r.mcp_servers || []).join(", ")}]  cost $${r.cost_usd}${r.ok ? "" : "  <- " + r.problems.join("; ")}`);
+  }
+  process.exit(rows.every((r) => r.ok) ? 0 : 1);
+} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const r = await runDoctor();
   for (const c of r.checks) {
     const mark = c.ok ? "✔" : c.required ? "✘" : "–";
