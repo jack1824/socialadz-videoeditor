@@ -150,3 +150,62 @@ Follow-ups (exact)
    after Render final. Note under the panel: "Fixes keep the timing of words you did not change."
 3. `.claude/agents/video-editor.md` (orch lanes): "To fix a caption word, use `make_captions.py --edit` on
    `work/transcript.json` (social-captions skill); never re-transcribe."
+
+## T17 (tool only): Talking-head cleanup proposals: silences, fillers, retakes
+
+What changed
+- `tools/cleanup_speech.py` (new): `--job JOB [--transcribe] [--lang] [--min-silence 0.6] [--pad 0.12] [--no-vad]`
+  or `--media F --transcript W --out O`. Per input video it reads the word transcript (index_footage's
+  `analysis/footage/clipNN_transcript.json` matched through `footage_index.json`, else its own
+  `analysis/cleanup/<name>.transcript.json`; `--transcribe` makes one with faster-whisper, word times snapped to VAD)
+  and writes `analysis/cleanup.json` with proposals in source time, each with an id for Accept / Ignore:
+  - `silences`: pauses >= 0.6 s between Silero VAD speech regions (or word gaps with `--no-vad`), 120 ms kept on
+    each side of speech, split around any word inside;
+  - `fillers`: per-language lists (en, hi; sure fillers `high`, "like / you know / I mean..." `low`), the cut takes
+    the filler plus its pauses but keeps up to 120 ms next to the neighbouring words and never enters them;
+  - `retakes`: a sentence whose content words come again within 30 s (token similarity >= 0.8, fillers ignored, not
+    relying on Whisper's punctuation); the last take is kept; `repeat` or `false start`;
+  - `if_all_accepted`: the kept ranges as plan clips `{src, in, out}`, seconds saved, and `check.words_cut_midway`.
+  - `note`: proposals only; Whisper often leaves filler words out of the transcript.
+  Nothing is cut or rewritten; it only writes the JSON.
+- `tests/test_cleanup.py` (new, 6): the four proposals on a scripted transcript, padding, no word touched, low
+  confidence + Hindi list, false start, accept-all keeps whole words only, job mode with footage_index mapping.
+
+Acceptance
+- Test clip with two 2 s pauses, an "um" and one repeated sentence (local fixture `zz-test-render-media-cleanup`:
+  macOS `say` "So here is the plan for today. <2 s> Um, we start with the intro. So here is the plan for today.
+  <2 s> Then we cut to the product.", 11.84 s; `--transcribe`, Whisper small + VAD): cleanup.json lists
+  **2 silences** (2.12 s each), **1 filler** ("Um,", high) and **1 retake** ("So here is the plan for today.",
+  repeat, similarity 1.0, later take kept): all four. Whisper kept the "Um" here; it often does not (stated in the note).
+  Whisper also punctuated the second take as part of the previous sentence ("intro, so here is..."), which the first
+  version (sentence-to-sentence matching) missed; matching on word windows fixed it. The committed test covers the
+  same case on a scripted transcript.
+- Accepting all proposals: 11.84 s -> 5.47 s; kept ranges [4.50-8.21], [10.09-11.84]; `words_cut_midway: []`
+  (every boundary lies in a pause; tested against word timestamps in `test_accepting_all_shortens_and_cuts_no_word_midway`).
+- `scripts/check.sh`: passes.
+
+Deviations
+- Silences come from Silero VAD through faster-whisper's bundled `get_speech_timestamps` (the spec's "VAD from
+  faster-whisper's built-in Silero VAD"), not from a separate VAD install.
+- Filler lists exist for English and Hindi/Hinglish only; other languages fall back to English. "so" is not listed
+  (too often a real word).
+
+Follow-ups (exact; files not owned)
+1. `tools/index_footage.py` (orch-flow): after `--transcribe`, when a clip has more than ~20 words, run
+   `cleanup_speech.py --job <job>` once and add `"cleanup": "analysis/cleanup.json"` to footage_index.json.
+2. `tools/starter_plan.py` (evals-brand): optional `--use-cleanup`: when `analysis/cleanup.json` exists, use
+   `clips[].if_all_accepted.clips` for that source instead of the whole clip (only when the user ticked "Remove
+   pauses and retakes" in New edit; default off).
+3. `orchestrator/studio.mjs` (ui lane): `GET /api/jobs/:id/cleanup` returns `analysis/cleanup.json` (404 if missing);
+   `POST /api/jobs/:id/cleanup/run` runs `cleanup_speech.py --job <job> --transcribe` through `runTool`, no Claude.
+4. `ui/studio.js` (ui lane): draw each proposal as a dashed region on the source/clip it belongs to (silence grey,
+   filler yellow, retake red) with Accept / Ignore; Accept splits the plan clip whose `[in, out]` covers the region
+   into the parts outside it (never auto-applied); "Accept all" uses `if_all_accepted.clips`. Show the note: "Whisper
+   often leaves out filler words, so some 'um's are not listed; the pauses around them usually are."
+5. `.claude/agents/edit-planner.md` (orch/director lanes): "For talking heads, read `analysis/cleanup.json` if present:
+   plan around the kept takes (`retakes[].kept_take`) and drop listed silences and high-confidence fillers; mention
+   in plan_summary.md which proposals you used. Never invent cuts inside words."
+
+## Claude usage
+
+T25, T15, T16, T17 (tool): $0 job-session usage (no orchestrator or Agent SDK sessions; all checks deterministic).
