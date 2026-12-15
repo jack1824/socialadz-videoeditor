@@ -52,7 +52,10 @@ export async function checkStageSessions(stages, { maxSkills = 8 } = {}) {
     if (i.plugin_skills?.length) problems.push(`plugin skills: ${i.plugin_skills.join(", ")}`);
     if (i.mcp_servers?.length) problems.push(`MCP servers: ${i.mcp_servers.join(", ")}`);
     if (r.result?.num_turns) problems.push(`${r.result.num_turns} model turn(s) ran`);
-    rows.push({ stage, ok: !problems.length, problems, model: i.model, skills: i.skills, agents_count: i.agents_count, mcp_servers: i.mcp_servers, cost_usd: r.result?.cost_usd ?? null });
+    const project = Object.entries(i.agent_models || {}).filter(([n]) => /^(style-analyst|edit-planner|motion-designer|sound-designer|video-editor|qc-reviewer|photo-editor)$/.test(n));
+    const notPinned = project.filter(([, m]) => m !== i.model).map(([n, m]) => `${n}=${m}`);
+    if (notPinned.length) problems.push(`agents not on ${i.model}: ${notPinned.join(", ")}`);
+    rows.push({ stage, ok: !problems.length, problems, model: i.model, effort: i.effort, skills: i.skills, agents_count: i.agents_count, mcp_servers: i.mcp_servers, cost_usd: r.result?.cost_usd ?? null });
   }
   return rows;
 }
@@ -62,7 +65,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes(
   const asked = process.argv.slice(2).filter((a) => !a.startsWith("--"));
   const rows = await checkStageSessions(asked.length ? asked : Object.keys(STAGES).filter((s) => s !== "brief"));
   for (const r of rows) {
-    console.log(`${r.ok ? "✔" : "✘"} ${r.stage.padEnd(13)} model ${r.model}  skills ${r.skills?.length ?? "?"}: ${(r.skills || []).join(", ")}  agents ${r.agents_count}  mcp [${(r.mcp_servers || []).join(", ")}]  cost $${r.cost_usd}${r.ok ? "" : "  <- " + r.problems.join("; ")}`);
+    console.log(`${r.ok ? "✔" : "✘"} ${r.stage.padEnd(13)} model ${r.model} effort ${r.effort}  skills ${r.skills?.length ?? "?"}: ${(r.skills || []).join(", ")}  agents ${r.agents_count}  mcp [${(r.mcp_servers || []).join(", ")}]  cost $${r.cost_usd}${r.ok ? "" : "  <- " + r.problems.join("; ")}`);
   }
   process.exit(rows.every((r) => r.ok) ? 0 : 1);
 } else if (process.argv[1] === fileURLToPath(import.meta.url)) {

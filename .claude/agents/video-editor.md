@@ -3,7 +3,7 @@ name: video-editor
 description: Executes an approved edit plan - builds the reference colour grade, checks stills, renders the final video with captions/text/music, and fixes render errors. Use once plan/edit_plan.json is approved, or to apply QC fixes.
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 skills: color-match, render-edit, social-captions
-model: inherit
+model: claude-opus-5-5
 color: green
 ---
 

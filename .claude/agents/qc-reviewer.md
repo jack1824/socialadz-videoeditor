@@ -3,7 +3,7 @@ name: qc-reviewer
 description: Independent quality check of a finished render against the edit plan and the reference style. Writes qc/review.json with PASS or a short list of concrete fixes. Use after every full render.
 tools: Read, Write, Bash, Glob, Grep, Skill
 skills: qc-check
-model: inherit
+model: claude-opus-5-5
 color: red
 ---
 

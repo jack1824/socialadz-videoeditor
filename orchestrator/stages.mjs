@@ -7,41 +7,103 @@
 // Interactive `claude` sessions in the repo are unchanged: they still load the plugins and every add-on skill.
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT } from "./config.mjs";
+import { ROOT, MODEL, JOB_BUDGET_USD, STAGE_BUDGETS_USD, MIN_STAGE_BUDGET_USD } from "./config.mjs";
 
 // agents: the project subagents (.claude/agents/<name>.md) the stage prompt delegates to.
 // skills: what the stage's main session lists and may invoke (the SDK `skills` option); keep it <= 8.
 // Skills an agent preloads (its frontmatter `skills:`) stay switched on for that agent.
+// effort: reasoning effort of the stage session (high for brief/plan/critic, medium otherwise). Agents without an
+//   `effort:` line inherit it; motion-designer and sound-designer pin medium in their frontmatter.
+// budget: key into STAGE_BUDGETS_USD (config.mjs). render/fix use the repair cap until T05 makes render deterministic.
 const VIDEO_EDITOR_SKILLS = ["render-edit", "plan-edit", "color-match", "social-captions"];
 const PHOTO_SKILLS = ["color-match", "photo-style"];
 
 export const STAGES = {
-  analyze: { agents: ["style-analyst"], skills: ["analyze-reference"] },
+  analyze: { agents: ["style-analyst"], skills: ["analyze-reference"], effort: "medium", budget: "analyze" },
   // T11 (creative brief) is not wired yet; the row exists so its budget and effort live in one place.
-  brief: { agents: [], skills: [] },
+  brief: { agents: [], skills: [], effort: "high", budget: "brief" },
   // The plan stage runs edit-planner, then motion-designer / sound-designer when the style calls for them.
   plan: {
     agents: ["edit-planner", "motion-designer", "sound-designer"],
     skills: ["plan-edit", "timeline-edit", "color-match", "motion-graphics", "sound-design", "hyperframes", "lower-thirds"],
+    effort: "high",
+    budget: "plan",
   },
   motion: {
     agents: ["motion-designer"],
     skills: ["motion-graphics", "timeline-edit", "hyperframes", "hyperframes-cli", "lower-thirds", "animation-principles"],
+    effort: "medium",
+    budget: "motion",
   },
-  sound: { agents: ["sound-designer"], skills: ["sound-design", "timeline-edit"] },
-  render: { agents: ["video-editor"], skills: VIDEO_EDITOR_SKILLS },
-  fix: { agents: ["video-editor"], skills: VIDEO_EDITOR_SKILLS },
-  repair: { agents: ["video-editor"], skills: ["render-edit", "plan-edit"] },
-  review: { agents: ["qc-reviewer"], skills: ["qc-check"] },
+  sound: { agents: ["sound-designer"], skills: ["sound-design", "timeline-edit"], effort: "medium", budget: "sound" },
+  render: { agents: ["video-editor"], skills: VIDEO_EDITOR_SKILLS, effort: "medium", budget: "repair" },
+  fix: { agents: ["video-editor"], skills: VIDEO_EDITOR_SKILLS, effort: "medium", budget: "repair" },
+  repair: { agents: ["video-editor"], skills: ["render-edit", "plan-edit"], effort: "medium", budget: "repair" },
+  review: { agents: ["qc-reviewer"], skills: ["qc-check"], effort: "high", budget: "critic" },
   studio: {
     agents: ["edit-planner", "motion-designer", "sound-designer", "video-editor"],
     skills: ["timeline-edit", "plan-edit", "motion-graphics", "sound-design"],
+    effort: "medium",
+    budget: "studio",
   },
-  photo_plan: { agents: ["photo-editor"], skills: PHOTO_SKILLS },
-  photo_render: { agents: ["photo-editor"], skills: PHOTO_SKILLS },
-  photo_review: { agents: ["qc-reviewer"], skills: ["qc-check", "photo-style"] },
-  photo_fix: { agents: ["photo-editor"], skills: PHOTO_SKILLS },
+  photo_plan: { agents: ["photo-editor"], skills: PHOTO_SKILLS, effort: "medium", budget: "photo" },
+  photo_render: { agents: ["photo-editor"], skills: PHOTO_SKILLS, effort: "medium", budget: "photo" },
+  photo_review: { agents: ["qc-reviewer"], skills: ["qc-check", "photo-style"], effort: "medium", budget: "photo" },
+  photo_fix: { agents: ["photo-editor"], skills: PHOTO_SKILLS, effort: "medium", budget: "photo" },
 };
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+/** Model, effort and stage budget cap of a stage. Env: SF_MODEL, SF_EFFORT_<STAGE>, SF_BUDGET_<KEY> (config.mjs). */
+export function stageModel(stage, env = process.env) {
+  const s = stageInfo(stage);
+  const e = env[`SF_EFFORT_${stage.toUpperCase()}`];
+  return {
+    model: MODEL,
+    effort: EFFORTS.includes(e) ? e : s.effort,
+    budgetKey: s.budget,
+    stageBudgetUsd: STAGE_BUDGETS_USD[s.budget],
+  };
+}
+
+export class BudgetError extends Error {}
+
+const money = (n) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
+
+/**
+ * Budget for the next run of `stage` when the job has already spent `spentUsd`:
+ * maxBudgetUsd = min(stage cap, job cap - spent). Throws BudgetError (a message for the user) when too little is left.
+ */
+export function stageBudget(stage, spentUsd = 0, { jobBudgetUsd = JOB_BUDGET_USD, minUsd = MIN_STAGE_BUDGET_USD } = {}) {
+  const { stageBudgetUsd, budgetKey } = stageModel(stage);
+  const spent = Math.max(0, Number(spentUsd) || 0);
+  const left = Math.round((jobBudgetUsd - spent) * 10000) / 10000;
+  if (left < minUsd) {
+    throw new BudgetError(
+      `Job budget used up: ${money(spent)} of ${money(jobBudgetUsd)} spent on Claude, so the '${stage}' stage was not started. ` +
+        `Raise SF_BUDGET_JOB (now ${jobBudgetUsd}) and restart the server, then press Resume.`,
+    );
+  }
+  const maxBudgetUsd = Math.min(stageBudgetUsd, left);
+  return {
+    maxBudgetUsd,
+    stageBudgetUsd,
+    jobBudgetUsd,
+    jobLeftUsd: left,
+    limitedBy: maxBudgetUsd < stageBudgetUsd ? "job" : "stage",
+    envVar: maxBudgetUsd < stageBudgetUsd ? "SF_BUDGET_JOB" : `SF_BUDGET_${budgetKey.toUpperCase()}`,
+  };
+}
+
+/** One-line message for a stage that stopped on its own budget / turn limit. */
+export function stopMessage(stage, subtype, { costUsd = 0, budget = null, maxTurns = null } = {}) {
+  if (subtype === "error_max_budget_usd" && budget) {
+    const what = budget.limitedBy === "job" ? `what was left of the job budget (${money(budget.maxBudgetUsd)} of ${money(budget.jobBudgetUsd)})` : `its ${money(budget.maxBudgetUsd)} budget`;
+    return `The '${stage}' stage stopped: it reached ${what} after spending ${money(costUsd)}. Raise ${budget.envVar} and restart the server, then press Resume (or simplify the request).`;
+  }
+  if (subtype === "error_max_turns") return `The '${stage}' stage stopped after ${maxTurns ?? "the maximum"} turns without finishing. Raise SF_MAX_TURNS or simplify the request, then press Resume.`;
+  return `Claude stage '${stage}' ended with ${subtype}`;
+}
 
 // Skills Claude Code itself adds on this machine (from its built-in plugins) that disableBundledSkills leaves on.
 // Found with `node doctor.mjs --sessions`; add a name here if a new one shows up in a job's session event.

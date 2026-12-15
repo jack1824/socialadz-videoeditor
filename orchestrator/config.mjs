@@ -14,8 +14,24 @@ export const TEMPLATES_DIR = process.env.SF_TEMPLATES_DIR ? path.resolve(process
 export const UI_DIR = path.join(ROOT, "ui");
 export const HOST = "127.0.0.1"; // local only - never bind to 0.0.0.0
 export const PORT = Number(process.env.SF_PORT || 4777);
-export const MODEL = process.env.SF_MODEL || undefined; // e.g. "opus" | "sonnet"; undefined = Claude Code default
-export const MAX_TURNS = Number(process.env.SF_MAX_TURNS || 90);
+// Model for every Claude stage (and the agents' frontmatter pins the same model). SF_MODEL overrides the stages.
+export const MODEL = process.env.SF_MODEL || "claude-opus-5-5";
+export const MAX_TURNS = Number(process.env.SF_MAX_TURNS || 40);
+
+// Budgets in USD (user decision Q2). Per job: all Claude stages of one job together, including revisions and studio
+// asks. Per stage: the cap of one stage run; a stage gets min(stage cap, what is left of the job budget).
+// Override with env: SF_BUDGET_JOB=8, SF_BUDGET_PLAN=3, SF_BUDGET_REPAIR=1, ... (keys below, upper-case).
+const usd = (v, d) => {
+  const n = Number(v);
+  return v != null && v !== "" && Number.isFinite(n) && n >= 0 ? n : d;
+};
+export const JOB_BUDGET_USD = usd(process.env.SF_BUDGET_JOB, 6);
+export const STAGE_BUDGET_DEFAULTS = { plan: 2.5, brief: 1, critic: 1, analyze: 1, motion: 1, sound: 1, repair: 0.75, studio: 0.75, photo: 1 };
+export const STAGE_BUDGETS_USD = Object.fromEntries(
+  Object.entries(STAGE_BUDGET_DEFAULTS).map(([k, d]) => [k, usd(process.env[`SF_BUDGET_${k.toUpperCase()}`], d)]),
+);
+// A stage is not started with less than this left in the job budget.
+export const MIN_STAGE_BUDGET_USD = 0.05;
 export const MAX_FIX_ROUNDS = Number(process.env.SF_MAX_FIX_ROUNDS || 2);
 
 fs.mkdirSync(JOBS_DIR, { recursive: true });

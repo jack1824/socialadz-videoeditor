@@ -3,7 +3,7 @@ name: style-analyst
 description: Analyses a reference video or reference photos and writes a precise, reusable style profile (pacing, beat sync, transitions, camera motion, colour, captions, text, audio). Use when a job has a reference and analysis/style_profile.json is missing or must be redone.
 tools: Read, Write, Bash, Glob, Grep, Skill
 skills: analyze-reference
-model: inherit
+model: claude-opus-5-5
 color: purple
 ---
 

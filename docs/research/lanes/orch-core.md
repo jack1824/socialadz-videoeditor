@@ -8,6 +8,9 @@ Branch `lane/orch-core`, from `2d4c329` (T00). Claude job-session budget for thi
 |---|---|---|---|
 | T01 | init-only sessions (UserPromptSubmit hook blocks the prompt: `num_turns` 0) - SDK experiments, `doctor.mjs --sessions` for all 13 stages, baseline comparison | 23 | $0.00 |
 | T02 | init-only sessions with the policy hook registered (`doctor.mjs --sessions plan studio`) | 2 | $0.00 |
+| T03 | init-only: `doctor.mjs --sessions` (13 stages) + 1 agent-model check | 14 | $0.00 |
+| T03 | the one live run: plan stage, `SF_BUDGET_PLAN=0.02` (stopped with `error_max_budget_usd`) | 1 | $0.2423 |
+| **Total** | | | **$0.2423** of $0.50 |
 
 ---
 
@@ -154,3 +157,67 @@ Branch `lane/orch-core`, from `2d4c329` (T00). Claude job-session budget for thi
 - `.claude/skills/lower-thirds/SKILL.md`: `npx playwright install chromium` is refused in job sessions (network).
 - Skills/agents that show `python -c` one-liners for reading JSON (`plan-edit`, `render-edit`, agents' "Validate cheaply")
   can point to `python3 tools/jsonq.py <file> <path>` instead.
+
+---
+
+## T03: Pin Opus 5.5 with an explicit effort and budget per stage; record real usage
+
+**What changed**
+- `orchestrator/config.mjs`: `MODEL` defaults to `claude-opus-5-5` (`SF_MODEL` overrides); `MAX_TURNS` 90 -> 40;
+  `JOB_BUDGET_USD` 6 (`SF_BUDGET_JOB`); `STAGE_BUDGETS_USD` plan 2.50, brief 1, critic 1, analyze 1, motion 1, sound 1,
+  repair 0.75, studio 0.75, photo 1 (`SF_BUDGET_<KEY>`); `MIN_STAGE_BUDGET_USD` 0.05.
+- `orchestrator/stages.mjs`: `effort` + `budget` key per stage (high: brief, plan, review/critic; medium: analyze, motion,
+  sound, render, fix, repair, studio, photo_*; `SF_EFFORT_<STAGE>` overrides). `stageModel()`, `stageBudget(stage, spent)`
+  (= min(stage cap, job cap - spent); throws `BudgetError` with a user message when < $0.05 is left), `stopMessage()`.
+  render/fix use the repair cap ($0.75) until T05 makes render deterministic (gym render cost $0.65 at the old default effort).
+- `orchestrator/claude.mjs`: `model`, `effort`, `maxBudgetUsd` on every query; a `budget` event before the run; the
+  `session` event carries the effort; `result` event carries `model_usage` and the denial count; returns `usage`
+  (`usageRecord()`: stage, model, effort, max_budget_usd, budget_limited_by, subtype, total_cost_usd, modelUsage,
+  num_turns, duration_ms, denials, denied[<=20], session_id, at). A stopped stage throws `stopMessage(...)` with `usage`
+  attached (the SDK itself throws "Claude Code returned an error result: Reached maximum budget ($0.02)" after the
+  result message; that is replaced with our message).
+- `orchestrator/pipeline.mjs`: `claudeRun()` passes the job's spend so far, and `recordUsage()` appends the usage entry and
+  adds the cost to `job.cost_usd` for successful AND failed/stopped runs (before, a failed stage's spend was lost).
+  Used by every Claude stage and studio Ask.
+- `.claude/agents/*.md`: `model: claude-opus-5-5` (was `inherit`) in all 7; `effort: medium` in motion-designer and
+  sound-designer (they run inside the high-effort plan stage). Why the full ID: the Claude Code sub-agents docs
+  (code.claude.com/docs/en/sub-agents, fetched 2026-12-16) list "`sonnet`, `opus`, `haiku`, `fable`, a full model ID such
+  as `claude-opus-5-5`, or `inherit`"; the SDK's `AgentDefinition.model` documents full IDs too; verified live:
+  `supportedAgents()` in an init-only session reports `claude-opus-5-5` for all 7 project agents.
+- `orchestrator/doctor.mjs --sessions`: also prints the effort and fails if a project agent is not on the session model.
+- `README.md`: SF_MODEL/SF_MAX_TURNS rows updated, SF_BUDGET_* / SF_EFFORT_* rows, the per-stage table (effort, budget,
+  skills), how budgets and usage records work; the `SF_MODEL=sonnet` tip removed. Safety section updated for T02.
+- `orchestrator/budget.test.mjs` (new, 10 tests; a fake `query()` stands in for the SDK).
+
+**Acceptance tests**
+- "Events show model claude-opus-5-5 for every Claude stage with SF_MODEL unset": `env -u SF_MODEL node doctor.mjs --sessions`:
+  all 13 stages report `model claude-opus-5-5` in `system/init` with the configured effort ($0, init-only).
+- "job.json contains a usage entry per stage with modelUsage" and "A stage that exceeds its budget stops with
+  error_max_budget_usd and the job shows a clear message": one live run of the plan stage settings (model, effort high,
+  7 skills, policy hook) with `SF_BUDGET_PLAN=0.02` on a `zz-test-` job and a probe prompt (two tool calls: a Bash
+  redirect to /tmp and a Write into another job):
+  - `budget` event: max_budget_usd 0.02, limited_by stage; `session`: claude-opus-5-5, 7 skills, no MCP, no plugin skills.
+  - both tool calls denied by the PreToolUse hook (`via: "hook"`), including the Write into another job that the project
+    allow rule `Edit(/workspace/**)` would have let through before T02; neither file exists afterwards.
+  - result `error_max_budget_usd` after 2 turns, $0.2423 (29,677 tokens of 1-hour cache writes for the first call; a
+    budget is checked after a call, so the first call always completes).
+  - job.json `usage[0]`: stage plan, model claude-opus-5-5, effort high, max_budget_usd 0.02, subtype error_max_budget_usd,
+    total_cost_usd 0.2423, modelUsage {claude-opus-5-5: $0.2421, claude-haiku-5-5: $0.0001 (Claude Code's own helper
+    call)}, num_turns 2, duration_ms 6236, denials 2. `job.cost_usd` 0.2423.
+  - job.error in that run was the SDK's text ("Claude Code returned an error result: Reached maximum budget ($0.02)"):
+    clear enough, but not ours. Fixed afterwards (claude.mjs ignores the SDK's throw once an error result arrived);
+    the fixed path is covered by `budget.test.mjs` test 9 with that exact SDK error, giving: "The 'plan' stage stopped:
+    it reached its $0.02 budget after spending $0.24. Raise SF_BUDGET_PLAN and restart the server, then press Resume
+    (or simplify the request)." Not re-run live to save budget.
+  - test jobs deleted.
+- `node --test orchestrator/budget.test.mjs`: 10/10; `scripts/check.sh`: pass.
+
+**Deviations**
+- The spec says `model: opus` in agent files; the user asked for the full ID if the docs allow it: they do, so `claude-opus-5-5`.
+- `render`/`fix` have no budget of their own in Q2; they use the repair cap ($0.75). If a Claude render runs out, raise
+  `SF_BUDGET_REPAIR` (T05 removes the Claude render).
+- photo_review uses medium effort (user: "medium for ... photo"), although it is a critic role.
+
+**Risks**
+- A budget only stops a session between model calls; one expensive call (or a long subagent run inside one Agent tool
+  call) can overshoot the cap. The first call of any stage costs ~$0.24 on this setup (cache write of ~30k tokens).

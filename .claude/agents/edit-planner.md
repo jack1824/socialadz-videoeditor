@@ -3,7 +3,7 @@ name: edit-planner
 description: Turns a style profile plus the user's own footage, photos, music and brief into a concrete, renderable edit plan (plan/edit_plan.json). Use after style analysis, or when the user asks for plan changes.
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 skills: plan-edit
-model: inherit
+model: claude-opus-5-5
 color: blue
 ---
 

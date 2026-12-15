@@ -198,8 +198,11 @@ Third-party skills run code on your machine - read their SKILL.md/scripts before
 | Variable | Default | Meaning |
 |---|---|---|
 | `SF_PORT` | 4777 | UI port (always bound to 127.0.0.1) |
-| `SF_MODEL` | Claude Code default | model for headless runs, e.g. `opus` or `sonnet` |
-| `SF_MAX_TURNS` | 90 | turn limit per stage |
+| `SF_MODEL` | `claude-opus-5-5` | model of every Claude stage (the project agents pin the same model in their frontmatter) |
+| `SF_MAX_TURNS` | 40 | turn limit per stage |
+| `SF_BUDGET_JOB` | 6 | USD cap for all Claude stages of one job together (revisions and studio asks included) |
+| `SF_BUDGET_<KEY>` | see below | USD cap of one stage run, e.g. `SF_BUDGET_PLAN=3` |
+| `SF_EFFORT_<STAGE>` | see below | reasoning effort of one stage: `low`, `medium`, `high`, `xhigh`, `max` |
 | `SF_MAX_FIX_ROUNDS` | 2 | QC → fix loops |
 | `SF_PY` | `.venv` python | Python command |
 | `SF_WHISPER_MODEL` | small | `base` (fast) … `large-v3` (accurate, best for Hindi/Hinglish) |
@@ -208,18 +211,42 @@ Third-party skills run code on your machine - read their SKILL.md/scripts before
 
 ## Usage and cost
 
-Each stage is a headless Claude Code run. Signed in with your Claude plan, Agent SDK runs draw on your
-plan's usage limits; with `ANTHROPIC_API_KEY` set they bill to the API. The UI shows the estimated cost per job.
-The measuring/rendering steps run locally and use no tokens, and so do template jobs from start to finish.
-Tip: `SF_MODEL=sonnet` for cheaper plan/render stages once you trust the flow.
+Each Claude stage is a headless Claude Code run on Claude Opus 5.5 (`claude-opus-5-5`). Signed in with your Claude plan,
+Agent SDK runs draw on your plan's usage limits; with `ANTHROPIC_API_KEY` set they bill to the API. The UI shows the
+estimated cost per job. The measuring/rendering steps run locally and use no tokens, and so do template jobs and
+"Open studio now" from start to finish.
+
+Every stage has an explicit effort, a budget cap and its own short list of skills (`orchestrator/stages.mjs`):
+
+| Stage | Effort | Budget key (default USD) | Skills the session loads |
+|---|---|---|---|
+| analyze | medium | analyze (1.00) | analyze-reference |
+| plan (+ motion/sound passes) | high | plan (2.50) | plan-edit, timeline-edit, color-match, motion-graphics, sound-design, hyperframes, lower-thirds |
+| render, fix | medium | repair (0.75) | render-edit, plan-edit, color-match, social-captions |
+| review | high | critic (1.00) | qc-check |
+| studio "Ask" | medium | studio (0.75) | timeline-edit, plan-edit, motion-graphics, sound-design (+ the agents' own skills) |
+| photo_plan / photo_render / photo_review / photo_fix | medium | photo (1.00) | color-match, photo-style (+ qc-check for review) |
+| brief (not wired yet), motion, sound, repair | high / medium | brief, motion, sound (1.00), repair (0.75) | see `stages.mjs` |
+
+A stage gets min(its cap, what is left of the job budget). A stage that reaches its cap stops with a message that names
+the variable to raise; with less than $0.05 of the job budget left, the next stage is not started. Every run (finished
+or stopped) adds a `usage` entry to `job.json`: model, effort, cap, cost, `modelUsage` (subagents included), turns,
+duration and blocked tool calls. Job sessions leave out the dev plugins that `.claude/settings.json` enables for
+interactive work, Claude Code's bundled skills and claude.ai connectors. Check what a stage loads, without a model turn
+and at no cost: `cd orchestrator && node doctor.mjs --sessions [stage ...]`.
 
 ## Safety
 
 - The server listens on 127.0.0.1 only and rejects requests for other host names.
-- Headless runs go through `orchestrator/policy.mjs`: Claude can read the repo, write only inside the current job
-  (and `styles/`), and run only `tools/*.py`, ffmpeg/ffprobe/yt-dlp and basic file commands. No deleting, no
-  network tools, no web fetching. Blocked calls show up in the log.
-- Python one-liners (`python -c`) are allowed for small checks; review `policy.mjs` if you want it stricter.
+- Headless runs go through `orchestrator/policy.mjs`, as a PreToolUse hook (it runs before the allow rules in
+  `.claude/settings.json` and inside subagents) and again as the permission callback: Claude can read the repo, write
+  only inside the current job (and `styles/`), and run only `tools/*.py`, ffmpeg/ffprobe, `npx hyperframes`, jq /
+  `tools/jsonq.py` and read-only helpers (ls, cat, grep, find, sed -n, awk, sort, ...). Commands are parsed with quotes,
+  heredocs and `$(...)` understood; every write target (redirects, cp/mv/mkdir, ffmpeg outputs, a tool's `--job`/`--out`)
+  must be inside the job. No deleting, no network, no shells. Blocked calls show up in the log with a one-line reason.
+- `python -c` code and `.py` files inside the job may read anything in the repo; they are refused if they delete, move,
+  start processes, use the network or exec/eval, and may write only to literal paths inside the job. This is a guard
+  against mistakes, not a sandbox.
 
 ## Rights
 

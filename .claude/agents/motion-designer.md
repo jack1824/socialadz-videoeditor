@@ -3,7 +3,8 @@ name: motion-designer
 description: Designs and renders motion graphics for an edit - hook titles, lower thirds, kinetic type, callouts, animated B-roll inserts - and places them on the GRAPHICS track (plan.overlays) or as full-frame inserts. Use when the user or the reference style calls for animated text/graphics.
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 skills: motion-graphics, timeline-edit
-model: inherit
+model: claude-opus-5-5
+effort: medium
 color: cyan
 ---
 
