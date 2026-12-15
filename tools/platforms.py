@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -48,7 +49,8 @@ def _load(path: str) -> dict:
 
 
 def load(path: str | Path | None = None) -> dict:
-    return _load(str(path or DATA))
+    """The profiles file: path, else $SF_PLATFORMS (tests), else data/platforms.json."""
+    return _load(str(path or os.environ.get("SF_PLATFORMS") or DATA))
 
 
 def ids(path=None) -> list[str]:

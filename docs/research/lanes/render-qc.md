@@ -146,3 +146,77 @@ Follow-ups (exact, for the owning lanes)
 7. `templates/magic-school/` (lead / template owner): add `"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.08,
    "right": 0.08}` to `template.json` (what its layout keeps today), then move the end line / tagline so the layout
    fits the `generic` zone (top >= 0.14, bottom >= 0.35) and update the declaration; check with `--guides` stills.
+
+## T07: QC v2: check against the timeline and the platform profile
+
+What changed
+- `tools/qc.py` rewritten (QC v2, `qc_version: 2`). Shots come from `work/timeline.json`; a quick ffmpeg scene
+  detector (192 px copy, inside the same decode pass) only cross-checks it (`timeline.detected_cuts`, `matched_cuts`,
+  `agreement`); PySceneDetect is used only when there is no timeline. Hard checks in `checks.<name>`: frame size, fps,
+  duration vs timeline, `timeline_current` (timeline clips/sources/lengths still match the plan), `platform`
+  (`platforms.check_output`: file size, platform bitrate limit, export cap, length, max resolution, fps range, codecs),
+  loudness (2.5 LU; note past 1 LU), true peak <= -1 dBTP (ebur128 peak=true), black frames outside planned fades,
+  frozen picture in video clips, all-silent output, caption reading speed (90th percentile of displayed chunks <= 20
+  characters/s; karaoke events merged into chunks; .ass and .srt) and lines (<= 2), captions missing, text + caption
+  ink inside the profile safe zone (texts/captions rendered alone on grey through `render_edl.video_graph` at 10 fps,
+  ink measured per frame), reference leak (gradient-correlation fingerprints of 33x32 thumbnails every 0.5 s; audio
+  4 s windows normalised cross-correlation vs the reference), pacing vs a reference. Soft notes: first cut, first
+  on-screen text, longest shot, heavy reuse, upscale per clip (with and without zoom), silences, overlay ink outside
+  the zone, aspect mismatch. Frames for the critic: `qc/critic_frames/clip_*` (<= 16 clip midpoints) and `hook_*`
+  (0-3 s every 0.5 s), long edge 1280, grabbed in one decode pass; contact sheet from all clip midpoints (<= 36).
+  `timings_s` per phase. All v1 fields kept (`output, media, loudness_lufs, shots, color, compare_to_reference,
+  black_segments, long_silences_s, issues, notes, passed, output_contact_sheet`); usages checked with grep in `ui/`,
+  `orchestrator/`, `.claude/`, `evals/` (UI reads only the sheet path; `evals/metrics.py` reads `passed`,
+  `shots.shot_count`, `loudness_lufs`, `media.duration`, `issues`).
+- `tools/platforms.py`: `SF_PLATFORMS` env var to point at another profiles file (tests).
+- `.claude/skills/qc-check/SKILL.md`: the v2 report format, field by field, and how to act on it.
+- `tests/test_qc_v2.py` (new): caption parsing/merging/CPS, .srt, reuse and cut agreement, a real 3-clip render
+  per case: shots from the timeline, caption at y 0.90 fails the safe zone for reels_ad, 30 characters/s fails the
+  reading speed, v1 fields + critic frames, stale timeline fails, size cap breaks the profile (via `SF_PLATFORMS`),
+  reference leak found (graded, resized copy + mixed audio) and not found (unrelated clip).
+
+Acceptance
+| | QC v1 on the old render (baseline) | QC v2 on the old render | QC v2 on the T04 render |
+|---|---|---|---|
+| shots | 3 (detected) | **32** (timeline; detector found 4 cuts, 2 matched) | 32 |
+| passed | true | **false** | true |
+| issues | none | 340.9 MB over Instagram Reels' 300 MB; 91.45 Mbps over its 25 Mbps limit; over the 12 Mbps export cap | none |
+| notes | silences | silences; no on-screen text; **heavy reuse** (24 of 32 clips, 73% of the running time; 26.8 s of footage from 20.85 s); **upscaled up to 2.26x** (3.28x with zoom) in 31 clips; detector agreement low | same notes |
+| QC run time (wall, shared Mac) | not re-timed | 57 s (first version with PySceneDetect: 311 s) | 19.5 s |
+
+- Commands: `python tools/qc.py --job workspace/zz-test-render-qc-gym --output output/final_baseline.mp4` and
+  `python tools/qc.py --job workspace/zz-test-render-qc-gym`.
+- A caption at y 0.90 fails the safe-zone check for reels_ad: `QcRenderTest.test_caption_at_y_090_fails_safe_zone_for_reels_ad`
+  (ink y reaches > 0.65; `checks.safe_zone_text.passed = false`, caption speed passes).
+- A 30-characters-per-second caption fails the reading-speed check: `QcRenderTest.test_30_cps_caption_fails_reading_speed`
+  (cps_p90 30; safe zone passes).
+- Leak check numbers: graded + resized copy of the reference with other noise mixed in: frame similarity 1.0, audio
+  correlation 0.975 -> leak; unrelated clip: 0.094 and 0.036 -> clean.
+- `scripts/check.sh`: passes (34 tests).
+
+Deviations
+- "Reuse count per source range" is measured (`reuse.max_uses`, per-clip reuse, share of running time) but reported
+  as a note, not a failure: with short footage reuse is a creative/footage decision (Q14), and the acceptance test asks
+  for a note.
+- Caption speed fails on the 90th percentile of chunks, not on any single chunk: word-timed captions of fast speech
+  always have a few short chunks above 20 cps, and no plan change can fix those; single fast chunks are listed in
+  `captions.too_fast` and a note.
+- The frame-leak check uses gradient correlation instead of a bit hash: a 1024-bit dHash scored a graded, resized copy
+  of the reference at 133 bits (not a match) because flat areas flip bits; gradient correlation separates 1.0 / 0.094.
+  It still misses crops (a 16:9 reference reframed to 9:16); documented in the skill.
+- The cut-detection cross-check uses ffmpeg's scene score in the shared decode pass instead of PySceneDetect (59 s of
+  the first 110 s run); PySceneDetect stays as the fallback when there is no timeline.
+
+Follow-ups
+1. `.claude/agents/qc-reviewer.md` (director lane, T13): step 2 should read `qc/critic_frames/` (separate frames,
+   long edge 1280) for captions/safe zones/framing and keep the contact sheets for pacing; step 3's safe-zone sentence
+   as in T08 follow-up 2; never re-judge what `checks` measured.
+2. `evals/metrics.py` (evals lane, T24): `qc.shots_detected` now reads the timeline's shot count in v2 reports; add
+   `"qc_version": qc.get("qc_version", 1)`, `"shots_detected": (qc.get("timeline") or {}).get("detected_cuts")` for
+   v2 and keep `shots.shot_count` as `shots_planned`; also record `file.mb`, `file.video_mbps`, `checks`.
+3. `orchestrator/pipeline.mjs` (orch-flow, T05): the review stage can run `tools/qc.py` deterministically and skip the
+   Claude fix round when `passed` is false only for platform/size issues (a re-render with the cap fixes those).
+
+## Claude usage
+
+T04, T08, T07: $0 job-session usage (no orchestrator or Agent SDK sessions were started; all checks are deterministic).
