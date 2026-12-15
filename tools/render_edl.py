@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -219,10 +220,64 @@ def atempo_chain(speed: float) -> str:
     return ",".join(parts)
 
 
+RAMP_STEPS = 10        # constant-speed pieces per changing section of a speed ramp (spec: 8-12)
+RAMP_BLUR_ABOVE = 1.5  # ramp_blur: frame blending (tmix) on pieces faster than this
+INTERP_MAX_S = 3.0     # interpolate (minterpolate) only short slow-motion clips: it is slow on CPU
+
+
+def ramp_steps(c: dict) -> list[tuple[float, float, float]] | None:
+    """clips[].speed_ramp [{t: seconds into the clip's source range, speed}] -> constant-speed pieces
+    (source start, source end, speed), relative to `in`. Speed is linear in source time between points and held
+    before the first / after the last; each changing section gets RAMP_STEPS pieces whose speed keeps that section's
+    exact duration (integral of ds / speed). None when the clip has no (valid) ramp."""
+    pts = c.get("speed_ramp")
+    if not isinstance(pts, list) or len(pts) < 2 or c.get("in") is None:
+        return None
+    try:
+        pts = sorted((float(p["t"]), max(0.05, float(p["speed"]))) for p in pts)
+    except (KeyError, TypeError, ValueError):
+        return None
+    span = float(c["out"]) - float(c["in"])
+    knots = [(0.0, pts[0][1])] + [(min(max(t, 0.0), span), v) for t, v in pts] + [(span, pts[-1][1])]
+    out = []
+    for (t0, v0), (t1, v1) in zip(knots, knots[1:]):
+        if t1 - t0 < 1e-4:
+            continue
+        n = 1 if abs(v1 - v0) < 1e-6 else RAMP_STEPS
+        for k in range(n):
+            a, b = t0 + (t1 - t0) * k / n, t0 + (t1 - t0) * (k + 1) / n
+            va, vb = v0 + (v1 - v0) * (a - t0) / (t1 - t0), v0 + (v1 - v0) * (b - t0) / (t1 - t0)
+            dur = (b - a) / va if abs(vb - va) < 1e-9 else (b - a) * math.log(vb / va) / (vb - va)
+            out.append((round(a, 5), round(b, 5), (b - a) / dur))
+    return out or None
+
+
+def src_to_out(c: dict, t_src: float) -> float:
+    """Output seconds (from the clip's first frame) of a source time inside the clip, speed and ramp included."""
+    t_in = float(c.get("in", 0) or 0)
+    steps = ramp_steps(c)
+    if not steps:
+        return (t_src - t_in) / float(c.get("speed", 1.0) or 1.0)
+    rel, out = t_src - t_in, 0.0
+    for a, b, v in steps:
+        if rel <= a:
+            break
+        out += (min(rel, b) - a) / v
+    if rel > steps[-1][1]:
+        out += (rel - steps[-1][1]) / steps[-1][2]
+    if rel < 0:
+        out = rel / steps[0][2]
+    return out
+
+
 def clip_duration(c: dict) -> float:
     if c.get("duration") is not None and ("in" not in c or "out" not in c):
         return float(c["duration"])
-    d = (float(c["out"]) - float(c["in"])) / float(c.get("speed", 1.0) or 1.0)
+    steps = ramp_steps(c)
+    if steps:
+        d = sum((b - a) / v for a, b, v in steps)
+    else:
+        d = (float(c["out"]) - float(c["in"])) / float(c.get("speed", 1.0) or 1.0)
     if d <= 0.04:
         die(f"clip has non-positive duration: {c}")
     return d
@@ -289,11 +344,11 @@ def color_pre(job: Path, c: dict, src: Path) -> tuple[list[str], dict | None]:
     return [], ({"log": True} if _LOG_CACHE[key] else None)
 
 
-def path_expr(points: list[dict], axis: str, t_in: float, speed: float) -> str:
+def path_expr(points: list[dict], axis: str, t_in: float, speed: float, c: dict | None = None) -> str:
     """ffmpeg expression of a focus_path axis over the segment's output time t: linear between keyframes, held before
-    the first and after the last. Keyframe t values are source seconds."""
+    the first and after the last. Keyframe t values are source seconds (mapped through the clip's speed or ramp)."""
     pts = sorted(points, key=lambda p: float(p["t"]))
-    T = [(float(p["t"]) - t_in) / speed for p in pts]
+    T = [src_to_out(c, float(p["t"])) if c is not None else (float(p["t"]) - t_in) / speed for p in pts]
     V = [min(max(float(p[axis]), 0.0), 1.0) for p in pts]
     expr = f"{V[-1]:.4f}"
     for k in range(len(pts) - 2, -1, -1):
@@ -310,7 +365,7 @@ def reframe_crop(c: dict, W: int, H: int, speed: float) -> str:
     path = c.get("focus_path")
     if isinstance(path, list) and path and all(isinstance(p, dict) and {"t", "x", "y"} <= set(p) for p in path):
         t_in = float(c.get("in", 0) or 0)
-        ux, uy = path_expr(path, "x", t_in, speed), path_expr(path, "y", t_in, speed)
+        ux, uy = path_expr(path, "x", t_in, speed, c), path_expr(path, "y", t_in, speed, c)
         return f"crop={W}:{H}:'clip(({ux})*iw-{W}/2,0,iw-{W})':'clip(({uy})*ih-{H}/2,0,ih-{H})'"
     fx, fy = float(c.get("focus_x", 0.5)), float(c.get("focus_y", 0.5))
     return f"crop={W}:{H}:'(iw-{W})*{fx:.4f}':'(ih-{H})*{fy:.4f}'"
@@ -322,7 +377,10 @@ def segment_filters(c: dict, is_img: bool, W: int, H: int, F: int, D: float,
     speed = float(c.get("speed", 1.0) or 1.0)
     z = c.get("zoom") or {}
     z0, z1 = float(z.get("from", 1.0)), float(z.get("to", z.get("from", 1.0)))
-    vf = [] if is_img else list(pre or []) + stabilise_filters(c, src_w, src_h) + [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
+    timing = ["__RAMP__"] if (not is_img and ramp_steps(c)) else [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
+    if not is_img and c.get("interpolate") and speed < 1 and not ramp_steps(c) and D <= INTERP_MAX_S:
+        timing.append(f"minterpolate=fps={F}:mi_mode=mci:mc_mode=aobmc:vsbmc=1")  # real in-between frames
+    vf = [] if is_img else list(pre or []) + stabilise_filters(c, src_w, src_h) + timing
     vf += [
         f"scale='if(gt(a,{W}/{H}),-2,{W})':'if(gt(a,{W}/{H}),{H},-2)'",
         reframe_crop(c, W, H, speed),
@@ -358,11 +416,32 @@ def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int,
     has_a = (not is_img) and mi.get("has_audio") and not c.get("mute")
     if not has_a:
         cmd += ["-f", "lavfi", "-t", f"{D:.4f}", "-i", "anullsrc=r=48000:cl=stereo"]
-    fc = f"[0:v]{','.join(vf)}[v]"
+    steps = ramp_steps(c) if not is_img else None
+    gain = float(c.get("gain_db", 0))
+    if steps:  # speed ramp: constant-speed pieces of the source, joined (picture and sound cut the same way)
+        k = vf.index("__RAMP__")
+        head, tail, n = vf[:k] or ["null"], vf[k + 1:], len(steps)
+        blur = bool(c.get("ramp_blur"))
+        fc = f"[0:v]{','.join(head)},split={n}" + "".join(f"[rs{j}]" for j in range(n))
+        for j, (a, b, v) in enumerate(steps):
+            tm = "tmix=frames=3," if blur and v > RAMP_BLUR_ABOVE else ""
+            fc += f";[rs{j}]trim=start={a:.5f}:end={b:.5f},{tm}setpts=(PTS-STARTPTS)/{v:.5f}[rp{j}]"
+        fc += ";" + "".join(f"[rp{j}]" for j in range(n)) + f"concat=n={n}:v=1:a=0[rv];[rv]{','.join(tail)}[v]"
+        if has_a:
+            # each piece of sound at its own tempo, then padded/trimmed to that piece's exact picture length, so the
+            # small loss atempo has at the end of a short piece cannot add up (unpadded: 0.24 s early after a 1 s ramp)
+            fc += f";[0:a]asplit={n}" + "".join(f"[ra{j}]" for j in range(n))
+            for j, (a, b, v) in enumerate(steps):
+                fc += (f";[ra{j}]atrim=start={a:.5f}:end={b:.5f},asetpts=PTS-STARTPTS,aresample=48000,"
+                       f"{atempo_chain(v)},apad,atrim=duration={(b - a) / v:.6f}[rq{j}]")
+            fc += (";" + "".join(f"[rq{j}]" for j in range(n)) + f"concat=n={n}:v=0:a=1,"
+                   f"aformat=channel_layouts=stereo,volume={gain}dB,apad,atrim=duration={D:.4f}[a]")
+    else:
+        fc = f"[0:v]{','.join(vf)}[v]"
     if has_a:
-        gain = float(c.get("gain_db", 0))
-        fc += (f";[0:a]asetpts=PTS-STARTPTS,{atempo_chain(speed)},aresample=48000,"
-               f"aformat=channel_layouts=stereo,volume={gain}dB,apad,atrim=duration={D:.4f}[a]")
+        if not steps:
+            fc += (f";[0:a]asetpts=PTS-STARTPTS,{atempo_chain(speed)},aresample=48000,"
+                   f"aformat=channel_layouts=stereo,volume={gain}dB,apad,atrim=duration={D:.4f}[a]")
         amap = "[a]"
     else:
         amap = "1:a"
@@ -374,6 +453,90 @@ def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int,
     run(cmd)
     real = media_info(out).get("duration", D)
     return out, float(real), cinfo
+
+
+JL_FADE = 0.02  # seconds of crossfade at an audio edit
+
+
+def jl_audio(job: Path, plan: dict, starts: list[float], durs: list[float], L: float) -> dict:
+    """J and L cuts: rebuild the cut's sound track with audio edits moved off the picture cuts.
+    clips[i].audio_lead = this clip's sound starts that much before its picture (J-cut, replaces the end of the
+    previous clip's sound); clips[i].audio_tail = this clip's sound runs on that much over the next clip's picture
+    (L-cut). Each clip's sound fills [its audio edit in, its audio edit out], taken from its source at the clip's
+    speed, with a short crossfade at every edit. The picture and the total length do not change."""
+    clips, n = plan["clips"], len(plan["clips"])
+    notes: list[str] = []
+    cut = [0.0] * (n + 1)
+    xf = [JL_FADE] * (n + 1)
+    for i in range(1, n):
+        overlap = max(0.0, starts[i - 1] + durs[i - 1] - starts[i])  # xfade transitions overlap their neighbours
+        cut[i] = starts[i] + overlap / 2
+        xf[i] = max(JL_FADE, overlap / 2)
+    cut[n] = L
+    lead = [float(c.get("audio_lead") or 0) for c in clips]
+    tail = [float(c.get("audio_tail") or 0) for c in clips]
+    for i, c in enumerate(clips):
+        if (lead[i] or tail[i]) and ramp_steps(c):
+            notes.append(f"clip {i}: audio_lead/audio_tail are ignored on a speed-ramped clip")
+            lead[i] = tail[i] = 0.0
+    e = [0.0] * (n + 1)
+    e[n] = L
+    for i in range(1, n):
+        want = cut[i] - lead[i] + tail[i - 1]
+        lo, hi = e[i - 1] + 0.05, cut[i + 1] - 0.05
+        e[i] = min(max(want, lo), hi)
+        if abs(e[i] - want) > 1e-3:
+            notes.append(f"audio edit {i - 1}/{i} clamped to {e[i]:.2f} s (asked {want:.2f} s)")
+    inputs, parts, labels = [], [], []
+    for i, c in enumerate(clips):
+        src = rp(job, c["src"])
+        if src.suffix.lower() in IMAGE_EXT or c.get("mute") or not media_info(src).get("has_audio"):
+            continue
+        wa, wb = max(0.0, e[i] - (xf[i] if i else 0)), min(L, e[i + 1] + (xf[i + 1] if i + 1 < n else 0))
+        if wb - wa < 0.02:
+            continue
+        sp = float(c.get("speed", 1.0) or 1.0)
+        sa = float(c["in"]) + (wa - starts[i]) * sp
+        sb = float(c["in"]) + (wb - starts[i]) * sp
+        pad = 0.0
+        if sa < 0:
+            notes.append(f"clip {i}: the source starts {-sa / sp:.2f} s too late for its J-cut: silence there")
+            pad, sa = -sa / sp, 0.0
+        k = len(labels)
+        inputs += ["-ss", f"{sa:.4f}", "-t", f"{max(sb - sa, 0.02):.4f}", "-i", str(src)]
+        fin = xf[i] if i else 0
+        fout = xf[i + 1] if i + 1 < n else 0
+        chain = [f"[{k}:a]asetpts=PTS-STARTPTS", atempo_chain(sp), "aresample=48000", "aformat=channel_layouts=stereo",
+                 f"volume={float(c.get('gain_db', 0))}dB"]
+        if pad:
+            chain.append(f"adelay={int(pad * 1000)}|{int(pad * 1000)}")
+        chain += ["apad", f"atrim=duration={wb - wa:.4f}"]
+        if fin:
+            chain.append(f"afade=t=in:d={fin * 2:.4f}")
+        if fout:
+            chain.append(f"afade=t=out:st={max(wb - wa - fout * 2, 0):.4f}:d={fout * 2:.4f}")
+        chain.append(f"adelay={int(round(wa * 1000))}|{int(round(wa * 1000))}")
+        parts.append(",".join(chain) + f"[j{k}]")
+        labels.append(f"[j{k}]")
+    wav = job / "work" / "jl_audio.wav"
+    if labels:
+        # apad=whole_dur, not apad + atrim: after a multi-input amix, "apad,atrim=duration" never ends (FFmpeg 9.1;
+        # it filled the disk once). The output -t below is a second, hard stop.
+        fc = ";".join(parts) + f";{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=longest," \
+             f"apad=whole_dur={L:.4f},atrim=duration={L:.4f}[ja]"
+        run(["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", fc, "-map", "[ja]", "-t", f"{L:.4f}",
+             "-c:a", "pcm_s24le", str(wav)])  # -t: a hard stop, whatever the graph does
+    else:
+        run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-t", f"{L:.4f}", "-i", "anullsrc=r=48000:cl=stereo",
+             "-c:a", "pcm_s24le", str(wav)])
+    asm = job / "work" / "assembled.mp4"
+    tmp = job / "work" / "assembled_jl.mp4"
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(asm), "-i", str(wav), "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+         "-c:a", "aac", "-b:a", "192k", "-t", f"{L:.4f}", str(tmp)])
+    tmp.replace(asm)
+    edits = [{"between": [i - 1, i], "picture_cut": round(cut[i], 3), "audio_cut": round(e[i], 3),
+              "offset": round(e[i] - cut[i], 3)} for i in range(1, n) if abs(e[i] - cut[i]) > 1e-3]
+    return {"audio_edits": edits, **({"notes": notes} if notes else {})}
 
 
 def assemble(job: Path, plan: dict) -> dict:
@@ -415,9 +578,18 @@ def assemble(job: Path, plan: dict) -> dict:
     timeline = {"duration": round(L, 3), "clips": [
         {"i": i, "src": c["src"], "start": round(starts[i], 3), "dur": round(durs[i], 3), "note": c.get("note")}
         for i, c in enumerate(plan["clips"])]}
+    jl = None
+    if any(float(c.get("audio_lead") or 0) or float(c.get("audio_tail") or 0) for c in plan["clips"]):
+        jl = jl_audio(job, plan, starts, durs, L)
+        timeline["audio_edits"] = jl["audio_edits"]
     write_json(job / "work" / "timeline.json", timeline)
     stab = [i for i, c in enumerate(plan["clips"]) if stabilise_opts(c) and rp(job, c["src"]).suffix.lower() not in IMAGE_EXT]
     res = {"assembled": str(out), "duration": round(L, 3), "clips": len(segs), "stabilised_clips": stab}
+    if jl:
+        res["jl_cuts"] = jl
+    ramps = [i for i, c in enumerate(plan["clips"]) if ramp_steps(c)]
+    if ramps:
+        res["speed_ramps"] = ramps
     if colour:
         res["hdr_clips"] = {i: v["hdr"] for i, v in colour.items() if v.get("hdr")}
         res["input_lut_clips"] = [i for i, v in colour.items() if v.get("input_lut")]
@@ -849,8 +1021,9 @@ def stem_levels(job: Path, inputs: list[str], parts: list[str], labels: list[str
     d.mkdir(parents=True, exist_ok=True)
     outs = [d / f"stem_{k}.f32" for k in range(len(labels))]
     cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(parts)]
+    L = float(media_info(job / "work" / "assembled.mp4").get("duration") or 0) or 3600.0
     for lab, f in zip(labels, outs):
-        cmd += ["-map", f"[{lab}]", "-ac", "1", "-ar", "8000", "-f", "f32le", str(f)]
+        cmd += ["-map", f"[{lab}]", "-t", f"{L:.3f}", "-ac", "1", "-ar", "8000", "-f", "f32le", str(f)]
     p = subprocess.run(cmd, cwd=str(job), capture_output=True, text=True)
     if p.returncode != 0:
         return {"error": (p.stderr or "")[-300:]}

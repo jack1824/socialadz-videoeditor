@@ -184,3 +184,48 @@ Follow-ups
    only with one clear person, ranges under 5 s."
 3. `tools/qc.py` (lead/director): the safe-zone ink scan draws behind-subject texts under the person too (it renders
    through video_graph), so text hidden by the person counts as not drawn; fine for the safe-zone check.
+
+## T21: J/L cuts and speed ramps in the plan and renderer
+
+What changed
+- `tools/render_edl.py`:
+  - `clips[].speed_ramp` [{t: source seconds into the clip, speed}]: `ramp_steps()` makes constant-speed pieces (10 per
+    changing section, 1 per held section) whose speeds keep each section's exact duration (integral of ds/v);
+    `clip_duration()` and `src_to_out()` use them (focus paths too). The segment is one graph: picture `split` ->
+    `trim` + `setpts` per piece (`tmix=frames=3` on pieces over 1.5x with `ramp_blur`) -> `concat` -> the usual chain;
+    sound `asplit` -> `atrim` + `atempo` per piece, each piece padded/trimmed to its exact picture length -> `concat`.
+    Constant-speed clips keep the old chain (the `__RAMP__` marker only appears with a ramp).
+  - `clips[].audio_lead` / `audio_tail`: `jl_audio()` rebuilds the cut's sound after assembling: each clip's sound
+    fills its own audio window (edits moved off the picture cuts, clamped to keep order), taken from its source at the
+    clip's speed, 20 ms crossfades (half the transition at xfades), remuxed into assembled.mp4 (video stream copied).
+    `timeline.json` gets `audio_edits`; assemble returns `jl_cuts` and `speed_ramps`.
+  - `clips[].interpolate` (speed < 1, <= 3 s): `minterpolate` (mci) after the speed change.
+- Skills: plan-edit (fields and limits), timeline-edit (how the lanes show them).
+- `tests/test_jl.py` (new, 5): ramp maths (monotonic pieces, exact duration, source->output mapping), interpolate
+  limits, a real J-cut and L-cut, a real 1->3x ramp checked frame by frame, old chain without the fields.
+
+Acceptance
+- J-cut 0.4 s (red clip with a 440 Hz tone, then a blue clip with 1800 Hz): the 1800 Hz tone starts at 1.60 s, the
+  picture still cuts at 2.00 s (red at 1.9 s), the 440 Hz tone ends at 1.60 s; total duration unchanged.
+- 1x -> 3x over 1 s of source, then 3x to 3 s: source frame shown by every output frame (grey level = frame number)
+  matches the ramp's analytic mapping within 1.5 frames, never goes backwards, ends at 3.0x; clip length 1.216 s
+  (ln 3 / 2 + 2/3). A click at source 2.9 s sounds at 1.1675 s, the picture shows source 2.9 s at 1.183 s: 15 ms apart
+  (one frame = 33 ms); video 1.200 s vs audio 1.216 s (the frame grid).
+- Plans without the new fields: segments and assembled.mp4 byte-identical to the pre-T21 renderer (2eea97a).
+- `scripts/check.sh`: passes.
+
+Incident (fixed before commit): the first `jl_audio` graph ended `amix (2 inputs) -> apad -> atrim=duration`; that
+combination never ends in FFmpeg 9.1 and wrote a 17.5 GB WAV into the test's temp folder until the disk was full
+("No space left on device"; freed again when the test's temp folder was removed, 16 GB free after). Other lanes may
+have seen write errors around 02:21-02:25. Fix: `apad=whole_dur` instead of `apad` + `atrim`, plus a hard output `-t`
+on that command and on the stem-level pass. The same pattern is not used anywhere else (single-input `apad,atrim`
+chains are fine and are bounded by the output `-t` too).
+Also: the first ramp sound version (atempo pieces joined as they came out) drifted 0.24 s early over a 1 s ramp
+(atempo loses a few ms at the end of each short piece); forcing each piece to its exact length fixed it.
+
+Follow-ups
+1. `ui/studio.js` (ui lane): clip inspector fields `audio_lead` / `audio_tail` (0-1.5 s) and the CLIP AUDIO lane drawing
+   the sound block shifted by them; a simple ramp editor (start speed, end speed, ramp length) writing
+   `speed_ramp: [{t: 0, speed: a}, {t: len, speed: b}]`; `ramp_blur` and `interpolate` checkboxes.
+2. `tools/validate_plan.py` (owner: orch-flow/lead): clip length with `speed_ramp` (use `render_edl.clip_duration`), and
+   warn when `audio_lead` exceeds the previous clip's length or the source has no sound before `in`.

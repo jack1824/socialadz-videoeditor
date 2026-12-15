@@ -43,6 +43,17 @@ Field notes
 - `transition_in.type`: `cut` or any ffmpeg xfade name: `fade, fadeblack, fadewhite, dissolve, wipeleft/right/up/down,
   slideleft/right/up/down, smoothleft/right/up/down, zoomin, circleopen, circleclose, radial, hblur, pixelize, squeezeh, squeezev,
   coverleft/right, revealleft/right`. A "whip pan" ≈ `smoothleft` 0.15–0.2 s. A "zoom transition" ≈ `zoomin` 0.2 s.
+- J/L cuts: `audio_lead: 0.4` = this clip's sound starts 0.4 s before its picture (J-cut: hear the next scene
+  first); `audio_tail: 0.3` = this clip's sound runs 0.3 s over the next clip's picture (L-cut). The audio edit moves,
+  the picture and the total length do not; edits get a 20 ms crossfade. Needs source sound before `in` (J) or after
+  `out` (L), else silence fills the gap (assemble notes it). Not on speed-ramped clips.
+- `speed_ramp: [{"t": 0, "speed": 1}, {"t": 0.8, "speed": 3}]` = speed changes smoothly through the clip (`t` =
+  seconds into the clip's source range, linear between points, held after the last); replaces `speed`. Rendered as
+  10 constant-speed steps per change with matching sound tempo; the clip's length is the integral of 1/speed
+  (`work/timeline.json` shows it). `ramp_blur: true` blends frames on steps faster than 1.5x (motion-blur look).
+  Typical: a 1 -> 3x ramp into a cut, or 3 -> 1x landing on the action.
+- `interpolate: true` on a slow-motion clip (`speed` < 1, at most 3 s long) makes real in-between frames
+  (`minterpolate`; slow on CPU, can warp fast motion). Without it slow motion repeats frames.
 - `flash: true` = white flash into the clip (0.12 s). Use where the reference has `flash_frames_at`.
 - `zoom` = smooth punch-in/out across the clip (1.0 = no zoom). Fast "punch" on an emphasis word: a short clip with from 1.0 → to 1.15.
 - `focus_x/focus_y` (0..1) choose the crop window when aspect changes (0 = left/top). Aim at the subject you saw.
