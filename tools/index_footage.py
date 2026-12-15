@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Index the user's own footage/photos so the planner can choose shots.
 
-For each video: duration, size, fps, audio, internal shot boundaries, motion per
-shot, and a labelled contact sheet (timestamps burned in) that the agent can
-look at. For images: size/aspect and one combined contact sheet.
+For each video: duration, size, fps, audio, colour (transfer sdr/hlg/pq/log, primaries, bit depth), rotation,
+internal shot boundaries, motion per shot, and a labelled contact sheet (timestamps burned in) that the agent can
+look at. For images: size/aspect and one combined contact sheet. tools/preflight.py turns this into warnings.
 
 Usage:
   python3 tools/index_footage.py --input JOB/input --out JOB/analysis/footage [--transcribe]
@@ -19,6 +19,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from analyze_reference import detect_cuts, luma_curve, transcribe_words  # noqa: E402
 from common import contact_sheet, extract_frames, list_media, media_info, ok, write_json  # noqa: E402
+from preflight import stream_info  # noqa: E402
 
 
 def index_video(p: Path, out: Path, idx: int, transcribe: bool) -> dict:
@@ -45,7 +46,9 @@ def index_video(p: Path, out: Path, idx: int, transcribe: bool) -> dict:
     fr = extract_frames(p, out / f"clip{idx:02d}_frames", times, width=360, prefix="t")
     sheet = out / f"clip{idx:02d}_sheet.jpg"
     contact_sheet(fr, sheet, cols=6, cell_w=280, labels=[f"{p.name[:14]} {t:.1f}s" for t in times])
-    entry = {"id": f"clip{idx:02d}", "path": str(p), **info, "segments": segments, "contact_sheet": str(sheet)}
+    color = stream_info(p)
+    entry = {"id": f"clip{idx:02d}", "path": str(p), **info, "rotation": color.get("rotation", 0), "color": color,
+             "segments": segments, "contact_sheet": str(sheet)}
     if transcribe and info.get("has_audio"):
         t = transcribe_words(p)
         if t:

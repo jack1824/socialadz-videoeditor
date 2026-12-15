@@ -1,5 +1,5 @@
-// Stage prompts. Each stage hands the work to one project subagent (.claude/agents/*.md)
-// so the main session stays a thin coordinator and every specialist starts with a clean context.
+// Stage prompts. Top-level stages (stages.mjs `topLevel`: repair, and plan/motion/sound from T06) run the specialist as
+// the session itself; the others hand the work to one project subagent (.claude/agents/*.md).
 
 const brief = (job) => {
   const o = job.options || {};
@@ -13,6 +13,25 @@ const brief = (job) => {
   const fb = (job.feedback || []).filter((f) => !f.applied);
   if (fb.length) lines.push(`USER FEEDBACK TO APPLY (newest last):\n${fb.map((f) => `- ${f.text}`).join("\n")}`);
   return lines.join("\n");
+};
+
+// Footage preflight (T09) for the planner: the warnings the user saw and the rules that follow from them.
+export const preflightNote = (job) => {
+  const p = job.preflight;
+  if (!p) return "";
+  const f = p.flags || {};
+  const lines = ["Footage check before planning (analysis/preflight.json; the user has seen these):"];
+  for (const w of p.warnings || []) lines.push(`- ${w.severity === "warn" ? "WARNING: " : ""}${w.text}`);
+  if (!(p.warnings || []).length) lines.push("- no problems found");
+  const rules = [];
+  if (f.no_grain_sharpen) rules.push(`no grain and no sharpen in plan.look (the footage is enlarged up to ${f.max_upscale}x)`);
+  if (f.prefer_shorter) {
+    rules.push(`the footage is shorter than the ${p.target_seconds} s target: prefer an honest edit of about ${f.suggested_seconds} s over ` +
+      `repeating shots, and list in plan_summary.md the shots to film to reach ${p.target_seconds} s`);
+  }
+  if (f.hdr_clips?.length) rules.push(`${f.hdr_clips.join(", ")} are HDR or log: keep the look gentle and say in the summary that they are graded as SDR`);
+  if (rules.length) lines.push(`Rules from it: ${rules.join("; ")}.`);
+  return lines.join("\n") + "\n";
 };
 
 const finish = (what) =>
@@ -29,10 +48,9 @@ The user is working in the timeline studio and asks:
 The current timeline is ${rel}/plan/edit_plan.json (the user may have edited it by hand - keep their manual changes unless the
 request says otherwise). ${rel}/work/timeline.json has each clip's start time in the output.
 Pick the right specialist and delegate (one or more, in order):
-- cuts, order, pacing, trims, transitions, zooms, captions, text → \`edit-planner\`
+- cuts, order, pacing, trims, transitions, zooms, captions, text, colour/look (grade, named looks) → \`edit-planner\`
 - animated titles, lower thirds, kinetic type, graphics, B-roll motion inserts → \`motion-designer\`
 - sound effects, music choice/offset, ducking, beat timing → \`sound-designer\`
-- colour/look → \`video-editor\` (grade/look values only, no full render)
 Every change must land in ${rel}/plan/edit_plan.json (valid JSON, schema in the plan-edit and timeline-edit skills).
 Then run: <python> tools/render_edl.py --job ${rel} --stage assemble   (rough cut for the studio preview; do NOT run finish).
 Reply in at most 5 lines: what changed, at which times.`,
@@ -45,38 +63,78 @@ Deterministic measurements are already done: ${rel}/analysis/metrics.json, ref_c
 The subagent must write ${rel}/analysis/style_profile.json (schema in the analyze-reference skill) and style_profile.md.` +
     finish(`${rel}/analysis/style_profile.json and style_profile.md`),
 
-  // LUT: the plan stage builds analysis/grade.cube when the plan references it and it is missing (edit-planner.md
-  // says the same); the video-editor reuses it. TODO(T05/T06): build the LUT in the orchestrator before planning.
+  // Top-level edit-planner (T06): plans and validates; the orchestrator renders the rough cut, stills and animatic.
   plan: (job, rel) => `Job folder: ${rel}
 ${brief(job)}
-${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
-Use the \`edit-planner\` subagent to write ${rel}/plan/edit_plan.json and ${rel}/plan/plan_summary.md for this job.
-Inputs: ${rel}/analysis/style_profile.json, ${rel}/analysis/metrics.json, ${rel}/analysis/footage/footage_index.json and the footage contact sheets.
-Do NOT render the final video in this stage. To give the user something to approve, after the plan is written run:
-  <python> tools/render_edl.py --job ${rel} --stage assemble   then   --stage stills --times <4-6 key output times>
-(assemble is a fast rough cut; skip captions here). If the grade LUT is referenced but missing, build it first with tools/make_lut.py (color-match skill) so stills show the look.
-If the style profile shows animated text/graphics, then use the \`motion-designer\` subagent; if it shows sound effects
-(or the brief asks for them), use the \`sound-designer\` subagent - both edit the same plan (GRAPHICS / SFX tracks).` +
-    finish(`plan_summary.md, edit_plan.json and work/stills/stills_sheet.jpg`),
+${preflightNote(job)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
+Write ${rel}/plan/edit_plan.json and ${rel}/plan/plan_summary.md (you are the edit-planner; your role is above).
+Inputs: ${rel}/analysis/style_profile.json and metrics.json (when there is a reference), ${rel}/analysis/footage/footage_index.json
+and the footage contact sheets.
+Look: with a reference, grade.lut = "analysis/grade.cube" (tools/make_lut.py, color-match skill); with no reference, pick a named
+look with tools/make_look.py --job ${rel} --look <name> and copy its plan_patch into plan.grade and plan.look. If the plan
+references a LUT that is missing, the orchestrator builds it before rendering (make_look.py from plan.grade.preset, else make_lut.py).
+Do NOT run tools/render_edl.py (it is refused here): after this stage the orchestrator validates the plan and renders the rough
+cut, stills and a labelled animatic for the user's approval.
+Before you finish, run: <python> tools/validate_plan.py --job ${rel}   and fix every error; fix warnings you can, and explain the
+rest in plan_summary.md.
+Extra passes: if the brief or the style profile asks for animated text/graphics, or for sound effects, write
+${rel}/plan/passes.json = {"motion": "<what to make, where>" or null, "sound": "<what to place, where>" or null}. The orchestrator
+then runs the motion-designer and/or sound-designer after the rough cut. Leave the file out when neither is needed.
+Reply with a short summary for the user (max 8 lines).`,
 
-  render: (job, rel) => `Job folder: ${rel}
+  motion: (job, rel, ctx = {}) => `Job folder: ${rel}
 ${brief(job)}
 
-The user APPROVED the plan in ${rel}/plan/edit_plan.json. Use the \`video-editor\` subagent to produce the final video
-(grade → assemble → captions if enabled → stills check → finish). Output path is plan.output.path (default ${rel}/output/final.mp4).` +
-    finish("the output video"),
+Motion pass (you are the motion-designer; your role is above). The planner asked for: ${ctx.request || "(see plan_summary.md)"}
+The plan is ${rel}/plan/edit_plan.json; the rough cut is rendered: ${rel}/work/assembled.mp4, clip start times in ${rel}/work/timeline.json.
+Make the graphics and place them in the plan. Do NOT run tools/render_edl.py (it is refused here): the orchestrator renders stills
+and the animatic with your graphics after this pass. Finish with <python> tools/validate_plan.py --job ${rel} and fix every error.
+Reply in at most 5 lines: each graphic, its file, time range and position.`,
+
+  sound: (job, rel, ctx = {}) => `Job folder: ${rel}
+${brief(job)}
+
+Sound pass (you are the sound-designer; your role is above). The planner asked for: ${ctx.request || "(see plan_summary.md)"}
+The plan is ${rel}/plan/edit_plan.json; the rough cut is rendered: ${rel}/work/assembled.mp4, clip start times in ${rel}/work/timeline.json.
+Place the sounds in the plan. Do NOT run tools/render_edl.py (it is refused here). Finish with
+<python> tools/validate_plan.py --job ${rel} (fix every error) and <python> tools/sfx_library.py --check-rights --job ${rel}.
+Reply in at most 5 lines: what you placed and where, and any rights warning.`,
+
+  // The video render is deterministic (pipeline.mjs `finish`). This runs only when a deterministic step failed:
+  // ctx = { for: stage being repaired, kind: "tool" | "validate" | "qc", command, error, issues }.
+  repair: (job, rel, ctx = {}) => {
+    const what = {
+      tool: "A render step that the orchestrator runs without Claude failed.",
+      validate: "The edit plan failed validation, so the orchestrator could not render it.",
+      qc: "The finished video failed technical QC checks (tools/qc.py).",
+    }[ctx.kind] || "A deterministic step failed.";
+    const detail = [
+      ctx.command ? `Failing command: ${ctx.command}` : "",
+      ctx.error ? `Error output (end):\n"""\n${String(ctx.error).slice(-2000)}\n"""` : "",
+      ctx.issues?.length ? `Failed checks:\n${ctx.issues.map((i) => `- ${i}`).join("\n")}` : "",
+    ].filter(Boolean).join("\n");
+    return `Job folder: ${rel}
+${brief(job)}
+
+REPAIR ONLY. ${what}
+${detail}
+
+Find the cause and fix it with the smallest change, normally in ${rel}/plan/edit_plan.json (bad times, a wrong or missing file
+path, invalid JSON, an unsupported value), or by rebuilding a missing input the plan needs (the LUT; see your role). Keep every
+creative decision of the plan. Then run <python> tools/validate_plan.py --job ${rel} and fix every error it reports.
+Do NOT run tools/render_edl.py and do not touch output/: the orchestrator re-runs the failed step once after you finish.
+If it cannot be fixed from the plan (footage the user must supply, a tool bug), change nothing and say why.
+Reply in at most 5 lines: the cause, what you changed (or why nothing), and anything the user should know.`;
+  },
 
   review: (job, rel) => `Job folder: ${rel}
 ${brief(job)}
 
-Use the \`qc-reviewer\` subagent to review the finished output against the plan and the reference. It must write ${rel}/qc/review.json.` +
+Use the \`qc-reviewer\` subagent to review the finished output against the plan and the reference. The orchestrator already
+ran tools/qc.py: its measurements are in ${rel}/qc/qc_report.json and ${rel}/qc/output_contact_sheet.jpg (do not re-run it).
+It must write ${rel}/qc/review.json. Its fixes are shown to the user as notes (no automatic fix round), so list only concrete
+plan changes.` +
     finish(`${rel}/qc/review.json`),
-
-  fix: (job, rel) => `Job folder: ${rel}
-${brief(job)}
-
-QC requested fixes in ${rel}/qc/review.json. Use the \`video-editor\` subagent to apply exactly those fixes to the plan and
-re-run only the render stages they affect, overwriting the output.` + finish("the updated output video"),
 
   photo_plan: (job, rel) => `Job folder: ${rel}
 ${brief(job)}

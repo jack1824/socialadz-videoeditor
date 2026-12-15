@@ -1,18 +1,25 @@
-// Job pipeline: deterministic prep in Python, creative stages via Claude subagents,
-// a human approval gate before the expensive render, then QC with bounded fix rounds.
+// Job pipeline: deterministic prep in Python, creative stages via Claude, a human approval gate, then a
+// deterministic finish render (tools only, no Claude) and QC. Claude runs after approval only to repair a step
+// that failed (`repair`, one session, then one retry) and as the critic (`review`).
 // Template jobs are fully local: prepare + tools/render_template.py, then straight to the studio.
 // "Open studio now" (a video job with options.studio_only) is local too: index the footage, build a starter
 // timeline with tools/starter_plan.py, then straight to the studio. No reference, no Claude.
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { ROOT, TOOLS, PY, PY_ABS, STYLES_DIR, MAX_FIX_ROUNDS } from "./config.mjs";
+import { ROOT, TOOLS, PY, PY_ABS, STYLES_DIR, MAX_FIX_ROUNDS, CRITIC_ENABLED, PREFLIGHT_GATE } from "./config.mjs";
 import { jobDir, readJob, updateJob, emit, readTemplate } from "./jobs.mjs";
 import { runClaudeStage } from "./claude.mjs";
 import { prompts } from "./prompts.mjs";
 
-const FLOW = {
-  video: { pre: ["prepare", "analyze", "plan"], post: ["render", "review"] },
+export const FLOW = {
+  // post: finish = render_edl assemble/captions/finish run by the orchestrator (no Claude); qc = tools/qc.py;
+  // review = the critic (Claude, qc-reviewer; SF_CRITIC=off skips it).
+  // pre: plan = the edit-planner (Claude) writes and validates the plan; rough_cut = validate_plan.py + render_edl
+  // assemble; motion / sound = Claude passes, only when plan/passes.json asks; preview = stills + labelled animatic.
+  // preflight = tools/preflight.py (footage vs the brief); with warnings the job waits at the preflight gate.
+  video: { pre: ["prepare", "preflight", "analyze", "plan", "rough_cut", "motion", "sound", "preview"], post: ["finish", "qc", "review"] },
   photo: { pre: ["prepare", "photo_plan"], post: ["photo_render", "photo_review"] },
   template: { pre: ["prepare", "render_template"], post: [] }, // no Claude call anywhere
   // video job with options.studio_only: no Claude call anywhere either. approve() renders the final video
@@ -24,8 +31,11 @@ export const isStarterJob = (job) => job?.type === "video" && job.options?.studi
 const flowKey = (job) => (isStarterJob(job) ? "studio" : job.type);
 const STARTER_ASPECTS = ["9:16", "16:9", "1:1", "4:5"];
 const PLAN_STAGE = { video: "plan", photo: "photo_plan" };
-const FIX_STAGE = { video: "fix", photo: "photo_fix" };
-const REVIEW_STAGE = { video: "review", photo: "photo_review" };
+// Photo jobs keep the critic-driven fix loop; video fixes come only from deterministic QC failures (qcFixRounds).
+const FIX_STAGE = { photo: "photo_fix" };
+const REVIEW_STAGE = { photo: "photo_review" };
+// Stage names of jobs made before the deterministic finish (job.json `stage`), mapped onto today's flow.
+export const LEGACY_STAGE = { render: "finish", fix: "finish" };
 
 // ---------- single-worker queue (renders are CPU heavy; one job at a time) ----------
 const queue = [];
@@ -147,6 +157,12 @@ export function splitToolOutput(text) {
   return { progress, result: parseToolResult(r.end()) };
 }
 
+// The command line as a job session would type it (repo-relative paths), for logs and repair prompts.
+function toolCommand(script, args) {
+  const rel = (a) => (String(a).startsWith(ROOT) ? path.relative(ROOT, String(a)) : String(a));
+  return [PY, path.isAbsolute(script) ? rel(script) : `tools/${script}`, ...args.map(rel)].join(" ");
+}
+
 function runTool(id, ctl, script, args) {
   return new Promise((resolve, reject) => {
     const file = path.isAbsolute(script) ? script : path.join(TOOLS, script);
@@ -191,7 +207,11 @@ function runTool(id, ctl, script, args) {
       if (held) send(held);
       const parsed = parseToolResult(out);
       if (code !== 0 || (parsed && parsed.ok === false)) {
-        return reject(new Error(`${name} failed: ${(parsed && parsed.error) || err.slice(-800) || out.slice(-800)}`));
+        const e = new Error(`${name} failed: ${(parsed && parsed.error) || err.slice(-800) || out.slice(-800)}`);
+        e.command = toolCommand(script, args); // for the repair prompt
+        e.stderr = err.slice(-4000);
+        e.result = parsed;
+        return reject(e);
       }
       resolve(parsed || {});
     });
@@ -231,9 +251,51 @@ async function prepare(id, ctl) {
       emit(id, { type: "info", text: "No reference - the plan will follow your brief only." });
     }
   }
-  const fa = ["--input", path.join(dir, "input"), "--out", path.join(analysis, "footage")];
-  if (job.type === "video" && o.captions) fa.push("--transcribe");
+  await indexFootage(id, ctl);
+}
+
+async function indexFootage(id, ctl) {
+  const job = readJob(id);
+  const dir = jobDir(id);
+  const fa = ["--input", path.join(dir, "input"), "--out", path.join(dir, "analysis", "footage")];
+  if (job.type === "video" && job.options?.captions) fa.push("--transcribe");
   await runTool(id, ctl, "index_footage.py", fa);
+}
+
+// ---------- footage preflight (no Claude) ----------
+// name:size:mtime of every file in input/: tells whether the user added footage at the preflight gate.
+export function inputSignature(dir) {
+  const d = path.join(dir, "input");
+  if (!fs.existsSync(d)) return "";
+  return fs.readdirSync(d).filter((f) => !f.startsWith(".")).sort().map((f) => {
+    try { const st = fs.statSync(path.join(d, f)); return `${f}:${st.size}:${Math.round(st.mtimeMs)}`; } catch { return f; }
+  }).join("|");
+}
+
+async function preflightStage(id, ctl) {
+  const dir = jobDir(id);
+  const job = readJob(id);
+  if (job.preflight?.sig && job.preflight.sig !== inputSignature(dir)) {
+    emit(id, { type: "info", text: "New footage - indexing your clips again." });
+    await indexFootage(id, ctl);
+  }
+  const r = await runTool(id, ctl, "preflight.py", ["--job", dir]);
+  const sig = inputSignature(dir);
+  updateJob(id, (j) => {
+    j.preflight = { warnings: r.warnings || [], flags: r.flags || {}, job: r.job || {}, target_seconds: r.target_seconds ?? null, sig, ack: j.preflight?.ack ?? null, at: new Date().toISOString() };
+  });
+  const warn = (r.warnings || []).filter((w) => w.severity === "warn");
+  for (const w of warn) emit(id, { type: "info", text: `Footage check: ${w.text}` });
+  if (!warn.length) emit(id, { type: "info", text: `Footage check: no problems${r.warnings?.length ? ` (${r.warnings.length} note(s))` : ""}.` });
+}
+
+// Stop before the first Claude stage when the footage has real problems, unless the user already continued with
+// exactly this footage (or the gate is off).
+export function preflightGate(job) {
+  const p = job?.preflight;
+  if (!PREFLIGHT_GATE || job?.options?.preflight_gate === false || !p) return false;
+  if (!(p.warnings || []).some((w) => w.severity === "warn")) return false;
+  return p.ack !== p.sig;
 }
 
 // Template jobs need no reference; footage is indexed only when the user added videos or photos.
@@ -290,10 +352,14 @@ export function recordUsage(id, usage) {
   });
 }
 
+// Tests swap in a stand-in for runClaudeStage (no Claude session, no cost).
+let runClaude = runClaudeStage;
+export function setClaudeRunner(fn) { runClaude = fn || runClaudeStage; }
+
 async function claudeRun(id, { jobDir: dir, stage, prompt, abort }) {
   const spentUsd = readJob(id).cost_usd || 0;
   try {
-    const res = await runClaudeStage({ jobDir: dir, stage, prompt, emit: (ev) => emit(id, ev), abort, spentUsd });
+    const res = await runClaude({ jobDir: dir, stage, prompt, emit: (ev) => emit(id, ev), abort, spentUsd });
     recordUsage(id, res.usage);
     return res;
   } catch (e) {
@@ -302,7 +368,7 @@ async function claudeRun(id, { jobDir: dir, stage, prompt, abort }) {
   }
 }
 
-async function claudeStage(id, ctl, stage) {
+async function claudeStage(id, ctl, stage, ctx) {
   const job = readJob(id);
   const dir = jobDir(id);
   const rel = path.relative(ROOT, dir).split(path.sep).join("/");
@@ -314,7 +380,16 @@ async function claudeStage(id, ctl, stage) {
     emit(id, { type: "info", text: "No reference to analyse - skipping." });
     return;
   }
-  const prompt = prompts[stage](job, rel).replaceAll("<python>", PY);
+  if (stage === "motion" || stage === "sound") {
+    const request = passRequest(dir, stage);
+    if (!request) {
+      emit(id, { type: "info", text: `No ${stage} pass requested by the plan - skipping.` });
+      return;
+    }
+    ctx = { ...(ctx || {}), request };
+  }
+  if (stage === "plan") fs.rmSync(path.join(dir, "plan", "passes.json"), { force: true }); // each plan run asks again
+  const prompt = prompts[stage](job, rel, ctx).replaceAll("<python>", PY);
   const res = await claudeRun(id, { jobDir: dir, stage, prompt, abort: ctl.abort });
   updateJob(id, (j) => {
     j.summaries = { ...(j.summaries || {}), [stage]: res.text };
@@ -322,7 +397,7 @@ async function claudeStage(id, ctl, stage) {
   });
 }
 
-async function runStage(id, ctl, stage) {
+async function runStage(id, ctl, stage, ctx) {
   updateJob(id, (j) => {
     j.status = "running";
     j.stage = stage;
@@ -332,11 +407,341 @@ async function runStage(id, ctl, stage) {
   if (stage === "prepare") await prepare(id, ctl);
   else if (stage === "render_template") await renderTemplate(id, ctl);
   else if (stage === "starter_plan") await starterPlan(id, ctl);
-  else await claudeStage(id, ctl, stage);
+  else if (stage === "preflight") await preflightStage(id, ctl);
+  else if (stage === "rough_cut") await roughCutStage(id, ctl);
+  else if (stage === "preview") await previewStage(id, ctl);
+  else if (stage === "finish") await finishStage(id, ctl);
+  else if (stage === "qc") await qcStage(id, ctl);
+  else await claudeStage(id, ctl, stage, ctx);
   updateJob(id, (j) => {
     const h = j.history[j.history.length - 1];
-    if (h) h.endedAt = new Date().toISOString();
+    if (h && !h.endedAt) h.endedAt = new Date().toISOString();
   });
+}
+
+// ---------- repair: the only Claude session a failed deterministic step gets ----------
+// ctx: { for: stage being repaired, kind: "tool" | "validate" | "qc", command, error, issues }. With `back`, the job
+// returns to ctx.for afterwards (a new history entry), so the retry shows under the stage it belongs to.
+async function repair(id, ctl, ctx, { back = true } = {}) {
+  updateJob(id, (j) => {
+    j.repair_for = ctx.for;
+    const h = j.history?.[j.history.length - 1];
+    if (h && !h.endedAt) Object.assign(h, { endedAt: new Date().toISOString(), failed: true }); // the attempt that failed
+  });
+  emit(id, { type: "info", text: `${ctx.for} step failed - one repair session (Claude) looks at it, then the step runs once more.` });
+  await runStage(id, ctl, "repair", ctx);
+  if (!back) return;
+  updateJob(id, (j) => {
+    j.stage = ctx.for;
+    j.history = [...(j.history || []), { stage: ctx.for, startedAt: new Date().toISOString(), retry: true }];
+  });
+  emit(id, { type: "stage", stage: ctx.for, retry: true });
+}
+
+// Runs `steps` (an async function); on a failure: one repair session, then `steps` once more. A second failure
+// stops the job with both errors. Cancel and budget stops are never "repaired".
+async function withRepair(id, ctl, stage, steps) {
+  try {
+    return await steps();
+  } catch (e) {
+    if (ctl.abort.signal.aborted || e.noRepair) throw e;
+    emit(id, { type: "error", text: String(e.message || e).slice(0, 600) });
+    try {
+      await repair(id, ctl, { for: stage, kind: e.kind || "tool", command: e.command, error: e.stderr && !e.result ? e.stderr : e.message, issues: e.issues });
+    } catch (r) {
+      if (ctl.abort.signal.aborted) throw r;
+      throw new Error(`${String(e.message || e)} - and the repair session could not fix it: ${String(r.message || r)}`);
+    }
+    try {
+      return await steps();
+    } catch (e2) {
+      if (ctl.abort.signal.aborted) throw e2;
+      throw new Error(`${String(e2.message || e2)} (still failing after one repair session; see the log)`);
+    }
+  }
+}
+
+// ---------- finish: the approved plan -> output video, no Claude ----------
+const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
+const insideDir = (p, dir) => p === dir || p.startsWith(dir + path.sep);
+
+// What work/assembled.mp4 depends on: clips, output size/fps/preset and the source files themselves.
+export function assembleKey(plan, dir) {
+  const srcs = [...new Set((plan?.clips || []).map((c) => String(c?.src || "")))].sort().map((src) => {
+    try { const st = fs.statSync(path.resolve(dir, src)); return [src, st.size, Math.round(st.mtimeMs)]; } catch { return [src, null]; }
+  });
+  const o = plan?.output || {};
+  return crypto.createHash("sha1").update(JSON.stringify({ clips: plan?.clips || [], output: [o.width, o.height, o.fps, o.preset], srcs })).digest("hex");
+}
+const ASSEMBLE_KEY = "work/assemble_key.json";
+function markAssembled(dir, plan) {
+  try {
+    const mtime = fs.statSync(path.join(dir, "work", "assembled.mp4")).mtimeMs;
+    fs.writeFileSync(path.join(dir, ASSEMBLE_KEY), JSON.stringify({ key: assembleKey(plan, dir), mtime, at: new Date().toISOString() }));
+  } catch {}
+}
+// true when work/assembled.mp4 (+ timeline.json) were made by the orchestrator from exactly this plan's clips
+export function assembledUpToDate(dir, plan) {
+  const k = readJson(path.join(dir, ASSEMBLE_KEY));
+  try {
+    return !!k && k.key === assembleKey(plan, dir) && k.mtime === fs.statSync(path.join(dir, "work", "assembled.mp4")).mtimeMs &&
+      fs.existsSync(path.join(dir, "work", "timeline.json"));
+  } catch { return false; }
+}
+
+// Build the plan's LUT when the plan references one that is missing: a named look (plan.grade.preset) with
+// make_look.py, else a reference match with make_lut.py. Returns what it did (for the log).
+async function ensureLut(id, ctl, plan) {
+  const dir = jobDir(id);
+  const g = plan?.grade || {};
+  if (!g.lut) return "none";
+  const abs = path.resolve(dir, String(g.lut));
+  if (fs.existsSync(abs)) return "exists";
+  if (!insideDir(abs, dir)) {
+    emit(id, { type: "info", text: `The plan's LUT ${g.lut} is outside the job folder and missing - rendering without it.` });
+    return "missing";
+  }
+  if (g.preset) {
+    const strength = Number.isFinite(Number(g.strength)) ? Math.min(1, Math.max(0, Number(g.strength))) : 1;
+    await runTool(id, ctl, "make_look.py", ["--job", dir, "--look", String(g.preset), "--strength", String(strength), "--out", abs]);
+    return "make_look";
+  }
+  const refFrames = path.join(dir, "analysis", "ref_frames");
+  const ref = fs.existsSync(refFrames) && fs.readdirSync(refFrames).length ? refFrames : firstMedia(path.join(dir, "reference")).length ? path.join(dir, "reference") : null;
+  if (ref) {
+    const ls = Number(readJson(path.join(dir, "analysis", "style_profile.json"))?.color?.lut_strength);
+    const strength = Number.isFinite(ls) && ls > 0 && ls <= 1 ? ls : 0.8;
+    await runTool(id, ctl, "make_lut.py", ["--reference", ref, "--source", path.join(dir, "input"), "--out", abs, "--strength", String(strength),
+      "--preview", path.join(dir, "analysis", "grade_preview.jpg")]);
+    return "make_lut";
+  }
+  emit(id, { type: "info", text: `The plan's LUT ${g.lut} is missing and there is no look preset or reference to build it from - rendering without it.` });
+  return "missing";
+}
+
+// ---------- plan check, rough cut, stills and animatic (after planning, no Claude) ----------
+// What the planner asked for in plan/passes.json ({"motion": "...", "sound": "..."}); null = no pass.
+export function passRequest(dir, stage) {
+  const v = readJson(path.join(dir, "plan", "passes.json"))?.[stage];
+  if (!v) return null;
+  if (typeof v === "string") return v.trim().slice(0, 600) || null;
+  if (typeof v === "object") return v.needed === false ? null : String(v.what || v.request || JSON.stringify(v)).slice(0, 600);
+  return v === true ? "(see plan_summary.md)" : null;
+}
+
+// tools/validate_plan.py; invalid -> an error the repair session gets (kind "validate", issues = the errors).
+async function validatePlan(id, ctl) {
+  const dir = jobDir(id);
+  try {
+    const r = await runTool(id, ctl, "validate_plan.py", ["--job", dir]);
+    updateJob(id, (j) => { j.plan_check = { valid: true, errors: [], warnings: r.warnings || [], duration: r.timeline?.duration ?? null, at: new Date().toISOString() }; });
+    if (r.warnings?.length) emit(id, { type: "info", text: `Plan check: ${r.warnings.length} warning(s): ${r.warnings.join("; ").slice(0, 700)}` });
+    return r;
+  } catch (e) {
+    const errors = e.result?.errors;
+    if (!Array.isArray(errors)) throw e;
+    updateJob(id, (j) => { j.plan_check = { valid: false, errors, warnings: e.result.warnings || [], at: new Date().toISOString() }; });
+    throw Object.assign(e, { kind: "validate", issues: errors });
+  }
+}
+
+async function assembleIfStale(id, ctl) {
+  const dir = jobDir(id);
+  const plan = readPlan(id);
+  if (assembledUpToDate(dir, plan)) {
+    emit(id, { type: "info", text: "The rough cut is up to date - reusing it." });
+    return false;
+  }
+  await runTool(id, ctl, "render_edl.py", ["--job", dir, "--stage", "assemble"]);
+  markAssembled(dir, plan);
+  return true;
+}
+
+async function roughCutStage(id, ctl) {
+  await withRepair(id, ctl, "rough_cut", async () => {
+    await validatePlan(id, ctl);
+    await assembleIfStale(id, ctl);
+  });
+  await afterRender(id, ctl, ["assemble"]); // waveform for the studio
+}
+
+// 4-6 still times from the real timeline: the hook, each transition type once, texts/overlays, the end; evenly
+// spread shots fill up to `min`. Times closer than 0.3 s to one already chosen are skipped.
+export function pickStillTimes(timeline, plan, { min = 4, max = 6 } = {}) {
+  const tl = timeline?.clips || [];
+  const L = Number(timeline?.duration) || 0;
+  if (!tl.length || !(L > 0)) return [0.5];
+  const clamp = (t) => Math.round(Math.min(Math.max(t, 0.05), Math.max(L - 0.1, 0.05)) * 100) / 100;
+  const first = [Math.min((Number(tl[0].dur) || 1) / 2, 1.0), L - 0.3]; // hook, end
+  const rest = [];
+  const seen = new Set();
+  (plan?.clips || []).forEach((c, i) => {
+    const t = c?.transition_in;
+    const typ = i > 0 && t?.type && t.type !== "cut" ? t.type : i > 0 && c?.flash ? "flash" : null;
+    if (!typ || seen.has(typ) || tl[i]?.start == null) return;
+    seen.add(typ);
+    const T = typ === "flash" ? 0.12 : Math.min(Number(t?.dur) || 0.3, (Number(tl[i].dur) || 0.6) / 2, 1) / 2;
+    rest.push(Number(tl[i].start) + T);
+  });
+  for (const t of [...(plan?.texts || []), ...(plan?.overlays || [])]) {
+    const s0 = Number(t?.start) || 0;
+    const e0 = Number(t?.end ?? s0 + 2);
+    rest.push((s0 + Math.min(e0, L)) / 2);
+  }
+  const out = [];
+  const add = (t) => {
+    const v = clamp(t);
+    if (out.length < max && out.every((o) => Math.abs(o - v) >= 0.3)) out.push(v);
+  };
+  [...first, ...rest].forEach(add);
+  for (const f of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+    if (out.length >= min) break;
+    const mid = tl.map((c) => Number(c.start) + Number(c.dur) / 2).reduce((a, b) => (Math.abs(b - f * L) < Math.abs(a - f * L) ? b : a), 0);
+    add(mid);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+// Labels burned into the animatic: "<n> <the clip's note>", short.
+export function animaticLabels(timeline, plan, maxChars = 26) {
+  return (timeline?.clips || []).map((c, i) => {
+    const note = String(plan?.clips?.[i]?.note || "").replace(/\s+/g, " ").trim();
+    const text = `${i + 1} ${note || path.basename(String(c.src || ""))}`;
+    return { start: Number(c.start) || 0, end: (Number(c.start) || 0) + (Number(c.dur) || 0), text: text.length > maxChars ? text.slice(0, maxChars - 1) + "…" : text };
+  });
+}
+
+function runFfmpeg(id, ctl, args, { cwd, what }) {
+  return new Promise((resolve, reject) => {
+    emit(id, { type: "tool", who: "orchestrator", name: "ffmpeg", detail: what });
+    const child = spawn("ffmpeg", args, { cwd });
+    ctl.child = child;
+    let err = "";
+    child.stderr.on("data", (d) => { err += d; if (err.length > 20000) err = err.slice(-8000); });
+    child.on("error", (e) => reject(new Error(`could not start ffmpeg: ${e.message}`)));
+    child.on("close", (code) => {
+      ctl.child = null;
+      if (code === 0) resolve();
+      else reject(Object.assign(new Error(`ffmpeg (${what}) failed: ${err.replace(/Fontconfig error[^\n]*\n/g, "").slice(-600)}`), { stderr: err.slice(-4000) }));
+    });
+  });
+}
+
+// A low-res copy of the rough cut with each shot's number + note and a running time code, for the approval screen.
+async function buildAnimatic(id, ctl, timeline, plan) {
+  const dir = jobDir(id);
+  const ldir = path.join(dir, "work", "animatic");
+  fs.rmSync(ldir, { recursive: true, force: true });
+  fs.mkdirSync(ldir, { recursive: true });
+  const W0 = Number(plan?.output?.width) || 1080, H0 = Number(plan?.output?.height) || 1920;
+  const short = 360;
+  const [w, h] = W0 <= H0 ? [short, Math.round((short * H0) / W0 / 2) * 2] : [Math.round((short * W0) / H0 / 2) * 2, short];
+  const fs1 = Math.max(12, Math.round(short / 17));
+  const draw = (extra) => `font='Sans':fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=6${extra}`;
+  const vf = [`scale=${w}:${h}`, "fps=15"];
+  animaticLabels(timeline, plan).forEach((l, i) => {
+    const f = `work/animatic/l_${String(i).padStart(3, "0")}.txt`;
+    fs.writeFileSync(path.join(dir, f), l.text);
+    vf.push(`drawtext=textfile=${f}:${draw(`:fontsize=${fs1}:x=10:y=12`)}:enable='between(t,${l.start.toFixed(3)},${l.end.toFixed(3)})'`);
+  });
+  vf.push(`drawtext=text='%{pts\\:hms}':${draw(`:fontsize=${Math.round(fs1 * 0.85)}:x=w-tw-10:y=h-th-12`)}`);
+  await runFfmpeg(id, ctl, ["-y", "-v", "error", "-i", "work/assembled.mp4", "-vf", vf.join(","), "-c:v", "libx264", "-preset", "veryfast",
+    "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", "work/animatic.mp4"], { cwd: dir, what: `animatic ${w}x${h}` });
+}
+
+async function previewStage(id, ctl) {
+  const dir = jobDir(id);
+  // motion / sound may have changed the plan (a full-screen insert changes the clips): check and re-assemble if needed
+  await withRepair(id, ctl, "preview", async () => {
+    await validatePlan(id, ctl);
+    await ensureLut(id, ctl, readPlan(id));
+    await assembleIfStale(id, ctl);
+  });
+  const plan = readPlan(id);
+  const timeline = readJson(path.join(dir, "work", "timeline.json"));
+  const times = pickStillTimes(timeline, plan);
+  try {
+    await runTool(id, ctl, "render_edl.py", ["--job", dir, "--stage", "stills", "--times", times.join(",")]);
+  } catch (e) {
+    if (ctl.abort.signal.aborted) throw e;
+    emit(id, { type: "info", text: `Stills could not be made (${String(e.message).slice(0, 300)}); the render will try the full plan.` });
+  }
+  try {
+    await buildAnimatic(id, ctl, timeline, plan);
+  } catch (e) {
+    if (ctl.abort.signal.aborted) throw e;
+    emit(id, { type: "info", text: `Animatic skipped: ${String(e.message).slice(0, 300)}` });
+  }
+}
+
+async function finishStage(id, ctl) {
+  const dir = jobDir(id);
+  let t0 = Date.now();
+  let toolMs = 0;
+  const timed = async (fn) => { const s = Date.now(); try { return await fn(); } finally { toolMs += Date.now() - s; } };
+  const render = (stage) => timed(() => runTool(id, ctl, "render_edl.py", ["--job", dir, "--stage", stage]));
+  let out = null;
+  await withRepair(id, ctl, "finish", async () => {
+    t0 = Date.now(); // timings of the attempt that succeeds (a repair in between is its own stage)
+    toolMs = 0;
+    const plan = readPlan(id);
+    if (!plan) throw Object.assign(new Error("No edit plan (plan/edit_plan.json is missing or not valid JSON)."), { command: `read ${path.relative(ROOT, dir)}/plan/edit_plan.json`, kind: "tool" });
+    await timed(() => ensureLut(id, ctl, plan));
+    await timed(() => assembleIfStale(id, ctl)); // the approved rough cut is reused when the clips did not change
+    if (plan.captions?.enabled) {
+      const r = await render("captions");
+      const c = r?.captions || {};
+      if (c.captions === "failed") {
+        throw Object.assign(new Error(`Captions failed: ${String(c.detail || "").slice(-600)}`), { command: `${PY} tools/render_edl.py --job ${path.relative(ROOT, dir)} --stage captions`, kind: "tool" });
+      }
+    }
+    const r = await render("finish");
+    out = r?.finish?.output || path.join(dir, plan.output?.path || "output/final.mp4");
+    if (!fs.existsSync(out)) throw Object.assign(new Error(`The render finished but ${path.relative(dir, out)} is missing.`), { kind: "tool" });
+  });
+  const wall = Date.now() - t0;
+  updateJob(id, (j) => {
+    const h = j.history[j.history.length - 1];
+    if (h) Object.assign(h, { tools_ms: toolMs, wall_ms: wall });
+  });
+  emit(id, { type: "info", text: `Rendered ${path.relative(dir, out)} without Claude in ${(wall / 1000).toFixed(1)} s (tools ${(toolMs / 1000).toFixed(1)} s).` });
+}
+
+// ---------- QC: deterministic checks; technical failures may get one automatic fix round ----------
+// Taste-level findings (pacing vs the reference, colour notes) never trigger a fix; they go to the user.
+const TASTE = /^(pacing off|average colour|colou?r )/i;
+export function qcVerdict(report) {
+  if (!report || typeof report !== "object") return { passed: true, hard: [], notes: [] };
+  const issues = Array.isArray(report.issues) ? report.issues.map(String) : [];
+  const notes = Array.isArray(report.notes) ? report.notes.map(String) : [];
+  const hard = report.passed === false ? issues.filter((i) => !TASTE.test(i)) : [];
+  return { passed: report.passed !== false, hard, notes: [...issues.filter((i) => TASTE.test(i)), ...notes] };
+}
+
+async function qcStage(id, ctl) {
+  const dir = jobDir(id);
+  const res = await runTool(id, ctl, "qc.py", ["--job", dir]);
+  const v = qcVerdict(readJson(path.join(dir, "qc", "qc_report.json")) || res);
+  updateJob(id, (j) => { j.qc = { passed: v.passed, hard: v.hard, notes: v.notes, at: new Date().toISOString() }; });
+  if (v.hard.length) emit(id, { type: "info", text: `QC: ${v.hard.length} technical problem(s): ${v.hard.join("; ").slice(0, 600)}` });
+  else emit(id, { type: "info", text: "QC: the technical checks passed." });
+  if (v.notes.length) emit(id, { type: "info", text: `QC notes for you: ${v.notes.join("; ").slice(0, 600)}` });
+  return v;
+}
+
+async function qcFixRounds(id, ctl) {
+  const dir = jobDir(id);
+  let v = qcVerdict(readJson(path.join(dir, "qc", "qc_report.json")));
+  let rounds = 0;
+  while (v.hard.length && rounds < MAX_FIX_ROUNDS) {
+    rounds++;
+    emit(id, { type: "info", text: `Automatic fix round ${rounds}/${MAX_FIX_ROUNDS} for the technical QC failures.` });
+    await repair(id, ctl, { for: "qc", kind: "qc", issues: v.hard, command: `${PY} tools/qc.py --job ${path.relative(ROOT, dir)}` }, { back: false });
+    await runStage(id, ctl, "finish");
+    await runStage(id, ctl, "qc");
+    v = qcVerdict(readJson(path.join(dir, "qc", "qc_report.json")));
+  }
+  if (v.hard.length) emit(id, { type: "info", text: `QC still reports technical problems${MAX_FIX_ROUNDS ? " after the automatic fix" : ""}: ${v.hard.join("; ").slice(0, 400)}` });
 }
 
 function reviewVerdict(id) {
@@ -348,8 +753,16 @@ async function runPost(id, ctl, fromStage) {
   const job = readJob(id);
   const type = job.type;
   const post = FLOW[flowKey(job)].post;
-  const start = Math.max(0, post.indexOf(fromStage));
-  for (const s of post.slice(start)) await runStage(id, ctl, s);
+  const start = Math.max(0, post.indexOf(LEGACY_STAGE[fromStage] || fromStage));
+  for (const s of post.slice(start)) {
+    if (s === "review" && type === "video" && !CRITIC_ENABLED) {
+      emit(id, { type: "info", text: "Critic switched off (SF_CRITIC=off) - no Claude review." });
+      continue;
+    }
+    await runStage(id, ctl, s);
+    if (s === "qc") await qcFixRounds(id, ctl);
+  }
+  // photo jobs: the critic's FIX verdict still drives the photo-editor (bounded by SF_MAX_FIX_ROUNDS)
   let rounds = 0;
   while (FIX_STAGE[type] && reviewVerdict(id) === "FIX" && rounds < MAX_FIX_ROUNDS) {
     rounds++;
@@ -357,29 +770,56 @@ async function runPost(id, ctl, fromStage) {
     await runStage(id, ctl, FIX_STAGE[type]);
     await runStage(id, ctl, REVIEW_STAGE[type]);
   }
+  if (type === "video" && reviewVerdict(id) === "FIX") {
+    emit(id, { type: "info", text: "The critic suggests changes (see Quality check). They are notes for you: send them as changes to re-plan." });
+  }
   updateJob(id, (j) => { j.status = "done"; j.stage = "done"; j.error = null; });
   emit(id, { type: "done" });
 }
 
 // ---------- public API ----------
+// The stages before a gate, from `fromStage`; stops at the preflight gate when the footage has warnings.
+async function runPre(id, ctl, fromStage) {
+  const key = flowKey(readJob(id));
+  const pre = FLOW[key].pre;
+  const start = fromStage ? Math.max(0, pre.indexOf(fromStage)) : 0;
+  for (const s of pre.slice(start)) {
+    await runStage(id, ctl, s);
+    if (s === "preflight" && preflightGate(readJob(id))) {
+      const n = readJob(id).preflight.warnings.filter((w) => w.severity === "warn").length;
+      updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "preflight"; j.error = null; });
+      emit(id, { type: "approval", gate: "preflight", text: `Footage check: ${n} thing${n > 1 ? "s" : ""} to know before Claude plans - continue, or add more footage.` });
+      return;
+    }
+  }
+  updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "approval"; j.error = null; }); // a resumed job drops its old error
+  emit(id, key === "template"
+    ? { type: "approval", text: "Template rendered - polish it in the studio." }
+    : key === "studio"
+      ? { type: "approval", text: "Starter timeline ready - opening the studio." }
+      : { type: "approval", text: "Plan ready - review it and approve, or send changes." });
+}
+
 export function startJob(id, fromStage) {
-  enqueue(id, async (ctl) => {
-    const key = flowKey(readJob(id));
-    const pre = FLOW[key].pre;
-    const start = fromStage ? Math.max(0, pre.indexOf(fromStage)) : 0;
-    for (const s of pre.slice(start)) await runStage(id, ctl, s);
-    updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "approval"; j.error = null; }); // a resumed job drops its old error
-    emit(id, key === "template"
-      ? { type: "approval", text: "Template rendered - polish it in the studio." }
-      : key === "studio"
-        ? { type: "approval", text: "Starter timeline ready - opening the studio." }
-        : { type: "approval", text: "Plan ready - review it and approve, or send changes." });
-  });
+  enqueue(id, (ctl) => runPre(id, ctl, fromStage));
+}
+
+const atPreflightGate = (job) => job?.status === "awaiting_approval" && job.stage === "preflight";
+
+// "Continue" at the preflight gate: with the same footage, go on to the Claude stages; with footage added since,
+// index and check it again first (the gate shows again if warnings remain).
+function continueFromPreflight(id) {
+  const job = readJob(id);
+  const same = job.preflight?.sig === inputSignature(jobDir(id));
+  if (same) updateJob(id, (j) => { j.preflight.ack = j.preflight.sig; });
+  emit(id, { type: "info", text: same ? "Continuing with this footage." : "Checking the footage you added." });
+  enqueue(id, (ctl) => runPre(id, ctl, same ? FLOW[flowKey(job)].pre[FLOW[flowKey(job)].pre.indexOf("preflight") + 1] : "preflight"));
 }
 
 export function approve(id) {
   const job = readJob(id);
   const type = job.type;
+  if (atPreflightGate(job)) return continueFromPreflight(id);
   // Starter timelines ("Open studio now") finish the way the studio does: approve runs the studio's Render final
   // (render_edl.py assemble + captions + finish, local, no Claude), and the job is done once output/final.mp4
   // exists. The Claude render/review stages never run for them.
@@ -398,8 +838,12 @@ export function revise(id, text) {
   if (isStarterJob(job)) throw new Error("Starter timelines are edited in the studio.");
   if (!PLAN_STAGE[job.type]) throw new Error("Template jobs are edited in the studio.");
   updateJob(id, (j) => { j.feedback = [...(j.feedback || []), { text, at: new Date().toISOString(), applied: false }]; });
+  if (atPreflightGate(job)) return continueFromPreflight(id); // a note at the footage gate goes to the planner
   enqueue(id, async (ctl) => {
-    await runStage(id, ctl, PLAN_STAGE[readJob(id).type]);
+    const j0 = readJob(id);
+    const pre = FLOW[flowKey(j0)].pre;
+    // the plan stage and everything after it before the gate (rough cut, passes, stills + animatic)
+    for (const s of pre.slice(pre.indexOf(PLAN_STAGE[j0.type]))) await runStage(id, ctl, s);
     updateJob(id, (j) => { j.status = "awaiting_approval"; j.stage = "approval"; });
     emit(id, { type: "approval", text: "Revised plan ready." });
   });
@@ -416,8 +860,9 @@ export function resume(id) {
   const job = readJob(id);
   if (job.type === "template" || isStarterJob(job)) return resumeLocal(job);
   const flow = FLOW[job.type];
-  const last = job.stage;
-  if (flow.post.includes(last) || ["fix", "photo_fix"].includes(last)) {
+  let last = LEGACY_STAGE[job.stage] || job.stage;
+  if (last === "repair") last = job.repair_for === "qc" || !job.repair_for ? "finish" : job.repair_for; // redo the repaired step
+  if (flow.post.includes(last) || ["photo_fix"].includes(last)) {
     enqueue(id, (ctl) => runPost(id, ctl, flow.post.includes(last) ? last : flow.post[0]));
   } else if (flow.pre.includes(last) || !hasPlan(job)) {
     startJob(id, flow.pre.includes(last) ? last : undefined);

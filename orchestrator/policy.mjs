@@ -340,10 +340,11 @@ function resolveFrom(cwd, p) {
 const isOption = (t) => t != null && t.startsWith("-") && t !== "-";
 
 class Checker {
-  constructor({ jobDir, root, stylesDir }) {
+  constructor({ jobDir, root, stylesDir, denyScripts = [] }) {
     this.jobDir = jobDir;
     this.root = root;
     this.stylesDir = stylesDir;
+    this.denyScripts = new Set(denyScripts); // tools/*.py this stage may not run (the orchestrator runs them)
     this.relJob = path.relative(root, jobDir).split(path.sep).join("/") || jobDir;
   }
 
@@ -615,6 +616,9 @@ class Checker {
       const toolsDir = path.join(this.root, "tools");
       if (inside(abs, toolsDir) || inside(abs, path.join(this.root, ".claude", "skills"))) {
         if (path.basename(abs) === "fetch_reference.py") return MSG.network;
+        if (this.denyScripts.has(path.basename(abs))) {
+          return `${path.basename(abs)} is not run in this stage: the orchestrator renders after it; check the plan with tools/validate_plan.py --job ${this.relJob}`;
+        }
         return this.toolArgs(rest, st);
       }
       if (inside(abs, this.jobDir) && abs.endsWith(".py")) {
@@ -654,7 +658,7 @@ class Checker {
     for (let k = 0; k < rest.length; k++) {
       const v = vals[k];
       if (v == null) continue;
-      const m = v.match(/^(--job|--out|--output|--out-dir|--outdir|-o)(=(.*))?$/);
+      const m = v.match(/^(--job|--out|--output|--out-dir|--outdir|-o|--preview|--sheet)(=(.*))?$/); // make_look/make_lut write --preview/--sheet
       if (!m) continue;
       const target = m[2] ? m[3] : rest[k + 1];
       const d = this.writeTarget(target, st, `${m[1]}`);
@@ -901,6 +905,7 @@ function receiverTarget(src, bare, at, argv, target, what, dotted = null) {
  * @param {{jobDir:string, cwd?:string, root?:string, stylesDir?:string, mcpServer?:{source?:string}}} ctx
  */
 export function toolVerdict(toolName, input = {}, ctx) {
+  const denyScripts = ctx.denyScripts || [];
   const root = ctx.root || ROOT;
   const stylesDir = ctx.stylesDir || STYLES_DIR;
   const cwd = ctx.cwd && path.isAbsolute(ctx.cwd) ? ctx.cwd : root;
@@ -924,7 +929,7 @@ export function toolVerdict(toolName, input = {}, ctx) {
     return null;
   }
   if (toolName === "Bash") {
-    return new Checker({ jobDir, root, stylesDir }).bash(String(input.command || ""), cwd);
+    return new Checker({ jobDir, root, stylesDir, denyScripts }).bash(String(input.command || ""), cwd);
   }
   if (toolName.startsWith("mcp__")) {
     const src = ctx.mcpServer?.source;
@@ -934,20 +939,20 @@ export function toolVerdict(toolName, input = {}, ctx) {
   return `${toolName} is not available in StyleForge jobs`;
 }
 
-export function bashVerdict(cmd, jobDir, { cwd = ROOT, root = ROOT, stylesDir = STYLES_DIR } = {}) {
-  return new Checker({ jobDir, root, stylesDir }).bash(String(cmd || ""), cwd);
+export function bashVerdict(cmd, jobDir, { cwd = ROOT, root = ROOT, stylesDir = STYLES_DIR, denyScripts = [] } = {}) {
+  return new Checker({ jobDir, root, stylesDir, denyScripts }).bash(String(cmd || ""), cwd);
 }
 
 /**
  * canUseTool callback for a job session, with a PreToolUse hook attached:
  *   const policy = makePolicy(jobDir, onDecision);  query({ options: { canUseTool: policy, hooks: policy.hooks } })
- * onDecision({tool, allowed, reason, via}) runs once per tool call.
+ * onDecision({tool, allowed, reason, via}) runs once per tool call. denyScripts: tools/*.py names this stage may not run.
  */
-export function makePolicy(jobDir, onDecision = () => {}, { root = ROOT, stylesDir = STYLES_DIR } = {}) {
+export function makePolicy(jobDir, onDecision = () => {}, { root = ROOT, stylesDir = STYLES_DIR, denyScripts = [] } = {}) {
   const verdicts = new Map(); // tool_use_id -> denial message | null (from the hook)
   const decide = (toolName, input, cwd, mcpServer) => {
     try {
-      return toolVerdict(toolName, input || {}, { jobDir, cwd, root, stylesDir, mcpServer });
+      return toolVerdict(toolName, input || {}, { jobDir, cwd, root, stylesDir, mcpServer, denyScripts });
     } catch (e) {
       return `the permission check failed (${e.message}); try a simpler command`;
     }

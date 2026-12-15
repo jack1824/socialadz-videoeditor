@@ -32,7 +32,8 @@ test("every stage has a budget key with a cap; studio and repair are $0.75 by de
   for (const stage of Object.keys(STAGES)) assert.ok(STAGE_BUDGETS_USD[STAGES[stage].budget] > 0, stage);
   assert.equal(STAGES.review.budget, "critic");
   assert.equal(STAGES.studio.budget, "studio");
-  assert.equal(STAGES.fix.budget, "repair");
+  assert.equal(STAGES.repair.budget, "repair");
+  assert.ok(!STAGES.render && !STAGES.fix, "the video render is deterministic (T05): no Claude render/fix stage");
 });
 
 test("a stage gets min(stage cap, job budget left); nothing left -> not started with a clear message", () => {
