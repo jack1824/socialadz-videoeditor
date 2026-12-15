@@ -5,6 +5,9 @@ description: Render plan/edit_plan.json to a finished video with tools/render_ed
 
 # Render an edit plan
 
+In jobs, render_edl.py is run by the orchestrator (rough cut after planning, finish after approval); plan, motion,
+sound and repair sessions are refused it. A repair session fixes the plan or inputs; the orchestrator re-runs the render.
+
 Run from the repo root. `<job>` = the job folder path given in the task (e.g. `workspace/jobs/20261213-ab12`):
 
 | Command | Result |
