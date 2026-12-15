@@ -14,7 +14,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { ROOT, STYLES_DIR } from "./config.mjs";
 
-const ALWAYS_ALLOW = new Set(["Agent", "Task", "Skill", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "ToolSearch"]);
+// StructuredOutput: how a stage returns its schema-checked result (outputFormat, T13); it has no side effects.
+const ALWAYS_ALLOW = new Set(["Agent", "Task", "Skill", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "ToolSearch", "StructuredOutput"]);
 const READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS"]);
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 // MCP servers from the repo's .mcp.json (source "project"/"local") or passed by the orchestrator ("sdk").

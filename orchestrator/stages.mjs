@@ -20,10 +20,14 @@ import { ROOT, MODEL, JOB_BUDGET_USD, STAGE_BUDGETS_USD, MIN_STAGE_BUDGET_USD } 
 // denyScripts: tools/*.py the stage's session may not run (the job policy refuses them), e.g. render_edl.py where the
 //   orchestrator renders after the stage.
 // maxTurns: turn cap of the stage (default SF_MAX_TURNS).
+// output: the stage's structured-output schema (orchestrator/schemas/<output>.json, default stage_result); a stage that
+//   ends without it counts as failed (T13).
+// disallow: tools the stage's session does not get (besides the Agent tool for top-level stages).
 // The video render is not a Claude stage: pipeline.mjs `finish` runs the tools; `repair` runs only when a tool fails.
 const VIDEO_EDITOR_SKILLS = ["render-edit", "plan-edit", "color-match", "social-captions"];
 const PHOTO_SKILLS = ["color-match", "photo-style"];
 const NO_RENDER = ["render_edl.py"];
+const READ_ONLY = ["Bash", "Write", "Edit", "NotebookEdit"]; // judges and directors look and decide; the orchestrator writes their result
 
 export const STAGES = {
   analyze: { agents: ["style-analyst"], skills: ["analyze-reference"], effort: "medium", budget: "analyze" },
@@ -32,10 +36,10 @@ export const STAGES = {
   // Plan, motion and sound run their specialist as the session itself (T06). The planner ends with tools/validate_plan.py;
   // the orchestrator renders the rough cut, stills and animatic after it (render_edl.py is refused in these stages).
   // motion / sound run only when the planner asks for them in plan/passes.json.
-  plan: { agents: ["edit-planner"], skills: ["plan-edit", "timeline-edit", "color-match"], effort: "high", budget: "plan", topLevel: true, denyScripts: NO_RENDER },
+  plan: { agents: ["edit-planner"], skills: ["plan-edit", "timeline-edit", "color-match", "platform-profiles"], effort: "high", budget: "plan", topLevel: true, denyScripts: NO_RENDER },
   motion: {
     agents: ["motion-designer"],
-    skills: ["motion-graphics", "timeline-edit", "hyperframes", "hyperframes-cli", "lower-thirds", "animation-principles"],
+    skills: ["motion-graphics", "timeline-edit", "hyperframes", "hyperframes-cli", "lower-thirds", "animation-principles", "platform-profiles"],
     effort: "medium",
     budget: "motion",
     topLevel: true,
@@ -44,7 +48,8 @@ export const STAGES = {
   sound: { agents: ["sound-designer"], skills: ["sound-design", "timeline-edit"], effort: "medium", budget: "sound", topLevel: true, denyScripts: NO_RENDER },
   // One Claude session when a deterministic step (validation, render, QC hard check) fails; the orchestrator retries once.
   repair: { agents: ["video-editor"], skills: VIDEO_EDITOR_SKILLS, effort: "medium", budget: "repair", topLevel: true, denyScripts: NO_RENDER, maxTurns: 20 },
-  review: { agents: ["qc-reviewer"], skills: ["qc-check"], effort: "high", budget: "critic" },
+  // T13: the rubric critic runs as the session; its structured output is written to qc/review.json by the orchestrator.
+  review: { agents: ["qc-reviewer"], skills: ["qc-check", "platform-profiles"], effort: "high", budget: "critic", topLevel: true, output: "review", disallow: READ_ONLY },
   studio: {
     agents: ["edit-planner", "motion-designer", "sound-designer"],
     skills: ["timeline-edit", "plan-edit", "motion-graphics", "sound-design"],

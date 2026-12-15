@@ -9,6 +9,7 @@ import { listTemplates, readTemplate, templateDir, templateDefaults, checkTempla
 import { startJob, approve, revise, cancel, resume, markInterrupted, isStarterJob } from "./pipeline.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { mountStudio } from "./studio.mjs";
+import { readNotes, addNote, setNoteStatus } from "./notes.mjs";
 
 const app = express();
 app.use(express.json({ limit: "5mb" }));
@@ -156,6 +157,30 @@ app.post("/api/jobs/:id/revise", (req, res) => {
   if (!["awaiting_approval", "done", "failed", "interrupted"].includes(j.status)) return res.status(409).json({ error: `job is ${j.status}` });
   revise(j.id, text.slice(0, 4000));
   res.json({ ok: true });
+});
+
+// ---------- time-coded notes (T13): qc/notes.json ----------
+app.get("/api/jobs/:id/notes", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (j) res.json({ notes: readNotes(jobDir(j.id)) });
+});
+
+app.post("/api/jobs/:id/notes", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  if (j.type === "photo") return res.status(409).json({ error: "Notes are for video edits." });
+  const r = addNote(jobDir(j.id), req.body || {}, { source: "user" });
+  if (r.error) return res.status(400).json({ error: r.error });
+  res.json({ ok: true, note: r.note, notes: readNotes(jobDir(j.id)) });
+});
+
+app.post("/api/jobs/:id/notes/:nid", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  if (!/^n\d{1,6}$/.test(req.params.nid)) return res.status(400).json({ error: "bad note id" });
+  const r = setNoteStatus(jobDir(j.id), req.params.nid, String(req.body?.status || ""));
+  if (r.error) return res.status(r.error === "no such note" ? 404 : 400).json({ error: r.error });
+  res.json({ ok: true, note: r.note, notes: readNotes(jobDir(j.id)) });
 });
 
 app.post("/api/jobs/:id/cancel", (req, res) => {

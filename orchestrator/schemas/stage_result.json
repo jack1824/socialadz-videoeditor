@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "styleforge/stage_result.json",
+  "title": "Result of a Claude stage",
+  "description": "What every StyleForge Claude stage returns as its structured output (the orchestrator stores it in job.json).",
+  "type": "object",
+  "required": [
+    "summary",
+    "files_written",
+    "assumptions",
+    "warnings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "For the user: what was done, in at most 8 short lines (markdown allowed)."
+    },
+    "files_written": {
+      "type": "array",
+      "maxItems": 60,
+      "items": {
+        "type": "string"
+      },
+      "description": "Job-relative paths of files written or changed."
+    },
+    "assumptions": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "string"
+      },
+      "description": "Decisions taken without the user (there is no one to ask during a run)."
+    },
+    "warnings": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "string"
+      },
+      "description": "Problems the user should know about (footage, rights, limits)."
+    },
+    "notes_addressed": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "string"
+      },
+      "description": "Ids of qc/notes.json notes this stage dealt with (plan revisions)."
+    }
+  }
+}

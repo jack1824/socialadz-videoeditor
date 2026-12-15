@@ -12,6 +12,7 @@ import { ROOT, TOOLS, PY, PY_ABS, STYLES_DIR, MAX_FIX_ROUNDS, CRITIC_ENABLED, PR
 import { jobDir, readJob, updateJob, emit, readTemplate } from "./jobs.mjs";
 import { runClaudeStage } from "./claude.mjs";
 import { prompts } from "./prompts.mjs";
+import { acceptedNotes, resolveNotes, notesFromReview } from "./notes.mjs";
 
 export const FLOW = {
   // post: finish = render_edl assemble/captions/finish run by the orchestrator (no Claude); qc = tools/qc.py;
@@ -388,11 +389,32 @@ async function claudeStage(id, ctl, stage, ctx) {
     }
     ctx = { ...(ctx || {}), request };
   }
-  if (stage === "plan") fs.rmSync(path.join(dir, "plan", "passes.json"), { force: true }); // each plan run asks again
+  if (stage === "plan") {
+    fs.rmSync(path.join(dir, "plan", "passes.json"), { force: true }); // each plan run asks again
+    ctx = { ...(ctx || {}), notes: acceptedNotes(dir) }; // time-coded notes the user accepted (T13)
+  }
+  if (stage === "review" && job.type === "video") {
+    const report = readJson(path.join(dir, "qc", "qc_report.json"));
+    ctx = { ...(ctx || {}), frames: criticFrames(dir, report), output: report?.output ? path.relative(dir, report.output) : (readPlan(id)?.output?.path || "output/final.mp4") };
+  }
   const prompt = prompts[stage](job, rel, ctx).replaceAll("<python>", PY);
   const res = await claudeRun(id, { jobDir: dir, stage, prompt, abort: ctl.abort });
+  const out = res.structured;
+  if (stage === "review" && job.type === "video" && out) {
+    // the critic's structured result IS qc/review.json; its fixes become open notes for the user (never applied automatically)
+    const review = { ...out, at: new Date().toISOString(), schema: "orchestrator/schemas/review.json" };
+    fs.mkdirSync(path.join(dir, "qc"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "qc", "review.json"), JSON.stringify(review, null, 2));
+    const outFile = path.join(dir, readPlan(id)?.output?.path || "output/final.mp4");
+    notesFromReview(dir, out, { render: fs.existsSync(outFile) ? fs.statSync(outFile).mtime.toISOString() : null });
+  }
+  const resolved = stage === "plan" && out?.notes_addressed?.length ? resolveNotes(dir, out.notes_addressed) : [];
+  if (resolved.length) emit(id, { type: "info", text: `Notes addressed by the plan: ${resolved.join(", ")}` });
   updateJob(id, (j) => {
     j.summaries = { ...(j.summaries || {}), [stage]: res.text };
+    if (out && stage !== "review") {
+      j.stage_results = { ...(j.stage_results || {}), [stage]: { files_written: out.files_written || [], assumptions: out.assumptions || [], warnings: out.warnings || [], at: new Date().toISOString() } };
+    }
     if (stage === PLAN_STAGE[j.type]) (j.feedback || []).forEach((f) => (f.applied = true));
   });
 }
@@ -718,8 +740,40 @@ export function qcVerdict(report) {
   return { passed: report.passed !== false, hard, notes: [...issues.filter((i) => TASTE.test(i)), ...notes] };
 }
 
+// Before QC of a new render: keep the last render's critic frames and review in qc/previous/ (A-vs-B for the critic).
+export function archivePreviousQc(dir) {
+  const src = path.join(dir, "qc", "critic_frames");
+  const jpgs = fs.existsSync(src) ? fs.readdirSync(src).filter((f) => f.endsWith(".jpg")) : [];
+  if (!jpgs.length) return false;
+  const prev = path.join(dir, "qc", "previous");
+  fs.rmSync(prev, { recursive: true, force: true });
+  fs.mkdirSync(path.join(prev, "critic_frames"), { recursive: true });
+  for (const f of jpgs) fs.renameSync(path.join(src, f), path.join(prev, "critic_frames", f));
+  for (const f of ["review.json", "qc_report.json"]) {
+    if (fs.existsSync(path.join(dir, "qc", f))) fs.copyFileSync(path.join(dir, "qc", f), path.join(prev, f));
+  }
+  return true;
+}
+
+// The frames the critic reads (T13): separate JPGs from QC v2, at most 20 per run: the hook frames, clip midpoints and,
+// when a previous render exists, a few of its clip frames for the A-vs-B comparison.
+export function criticFrames(dir, report, { max = 20 } = {}) {
+  const rel = (p) => path.relative(dir, path.isAbsolute(p) ? p : path.join(dir, p)).split(path.sep).join("/");
+  const exists = (p) => fs.existsSync(path.isAbsolute(p) ? p : path.join(dir, p));
+  const spread = (arr, n) => (arr.length <= n ? arr : Array.from({ length: n }, (_, i) => arr[Math.round((i * (arr.length - 1)) / Math.max(1, n - 1))]));
+  const hook = (report?.hook_frames || []).filter(exists).map(rel);
+  const clips = (report?.critic_frames || []).filter(exists).map(rel);
+  const pdir = path.join(dir, "qc", "previous", "critic_frames");
+  const prevAll = fs.existsSync(pdir) ? fs.readdirSync(pdir).filter((f) => /^clip_.*\.jpg$/.test(f)).sort().map((f) => `qc/previous/critic_frames/${f}`) : [];
+  const previous = spread(prevAll, prevAll.length ? 5 : 0);
+  const h = spread(hook, previous.length ? 5 : 7);
+  const c = spread(clips, Math.max(0, max - h.length - previous.length));
+  return { hook: h, clips: c, previous };
+}
+
 async function qcStage(id, ctl) {
   const dir = jobDir(id);
+  if (archivePreviousQc(dir)) emit(id, { type: "info", text: "Kept the previous render's frames for comparison (qc/previous/)." });
   const res = await runTool(id, ctl, "qc.py", ["--job", dir]);
   const v = qcVerdict(readJson(path.join(dir, "qc", "qc_report.json")) || res);
   updateJob(id, (j) => { j.qc = { passed: v.passed, hard: v.hard, notes: v.notes, at: new Date().toISOString() }; });

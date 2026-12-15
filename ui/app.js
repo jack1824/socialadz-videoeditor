@@ -857,6 +857,30 @@ function strip(job) {
   }).join("") + `</div>`;
 }
 
+// Critic rubric (T13, qc/review.json): one row per dimension, PASS / FIX / UNKNOWN with the evidence.
+const RUBRIC = [["hook", "Hook"], ["message", "Message"], ["pacing", "Pacing"], ["framing", "Framing"], ["captions", "Captions"],
+  ["audio", "Audio"], ["brand", "Brand"], ["cta", "Call to action"], ["brief_match", "Brief"]];
+function rubricTable(d) {
+  return `<table class="rubric"><thead><tr><th>Check</th><th>Result</th><th>Why</th></tr></thead><tbody>${RUBRIC.filter(([k]) => d[k]).map(([k, name]) =>
+    `<tr><td>${name}</td><td><span class="verdict ${esc(d[k].rating)}">${d[k].rating === "PASS" ? "OK" : d[k].rating === "FIX" ? "Fix" : "Can't tell"}</span></td><td>${esc(d[k].evidence)}${d[k].where ? ` <small>(${esc(d[k].where)})</small>` : ""}</td></tr>`).join("")}</tbody></table>`;
+}
+// Time-coded notes (qc/notes.json): critic notes wait for Accept / Dismiss; accepted ones go to the next re-plan.
+const fmtT = (n) => (n.t_in == null ? "whole edit" : `${Number(n.t_in).toFixed(1)}${n.t_out != null && n.t_out !== n.t_in ? `-${Number(n.t_out).toFixed(1)}` : ""} s`);
+const NOTE_STATUS = { open: "waiting for you", accepted: "will be applied", dismissed: "dismissed", resolved: "done" };
+function notesBlock(job, notes) {
+  const busy = ["running", "queued"].includes(job.status);
+  const accepted = notes.filter((n) => n.status === "accepted").length;
+  return `<h3>Notes</h3>
+    ${notes.length ? `<ul class="notes">${notes.map((n) => `<li data-note="${esc(n.id)}"><b>${esc(fmtT(n))}</b> ${esc(n.text)}${n.how ? ` <small>- ${esc(n.how)}</small>` : ""}
+      <small>(${esc(n.source === "critic" ? "critic" : n.source === "qc" ? "QC" : "you")}, ${esc(NOTE_STATUS[n.status] || n.status)})</small>
+      ${n.status === "open" ? `<button class="btn" data-note-set="accepted">Accept</button><button class="btn" data-note-set="dismissed">Dismiss</button>` : ""}
+      ${n.status === "accepted" && n.source !== "user" ? `<button class="btn" data-note-set="open">Undo</button>` : ""}</li>`).join("")}</ul>` : `<p class="hint">No notes yet.</p>`}
+    <form class="note-add" id="noteForm"><label>At <input name="t_in" type="number" min="0" step="0.1" placeholder="s" aria-label="Start time in seconds" style="width:5em" /></label>
+      <input name="text" placeholder="Add a note, e.g. hold the first shot longer" aria-label="Note" style="flex:1;min-width:12em" />
+      <button class="btn" type="submit">Add note</button></form>
+    ${accepted ? `<div class="approve-row"><button class="btn primary" id="replanNotesBtn"${busy ? " disabled" : ""}>Re-plan with ${accepted} accepted note${accepted > 1 ? "s" : ""}</button></div>` : ""}`;
+}
+
 // Footage preflight (T09, tools/preflight.py): warnings ("warn") first, then notes ("info").
 const pfWarn = (job) => (job.preflight?.warnings || []).filter((w) => w.severity === "warn");
 function preflightList(job) {
@@ -894,7 +918,8 @@ async function renderJob(job) {
   const isTpl = job.type === "template";
   const starter = isStarter(job);
   const local = isTpl || starter; // no Claude anywhere in these flows
-  const [planMd, styleMd, reviewTxt] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review")]);
+  const [planMd, styleMd, reviewTxt, notes] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review"),
+    job.type === "video" && !isStarter(job) ? api(`/api/jobs/${job.id}/notes`).then((r) => r.notes || []).catch(() => []) : Promise.resolve([])]);
   if (location.hash.match(/^#\/job\/([\w-]+)/)?.[1] !== job.id) return; // navigated away (e.g. into the studio) meanwhile
   let review = null;
   try { review = reviewTxt ? JSON.parse(reviewTxt) : null; } catch {}
@@ -934,12 +959,14 @@ async function renderJob(job) {
       ${job.status === "done" && !local ? `<div class="approve-row"><textarea id="fbText" rows="2" aria-label="Changes to make" placeholder="Want changes? Describe them and Claude will re-plan."></textarea><button class="btn" id="reviseBtn">Re-plan with changes</button></div>` : ""}
     </section>` : "";
 
-  const qc = review ? `
+  const qc = review || notes.length ? `
     <section class="panel review"><h2>Quality check</h2>
-      <p><span class="verdict ${esc(review.verdict)}">${review.verdict === "PASS" ? "Passed" : "Fixes requested"}</span>${review.score != null ? ` · score ${esc(review.score)}/10` : ""}</p>
-      ${review.notes_for_user ? `<p>${esc(review.notes_for_user)}</p>` : ""}
-      ${review.strengths?.length ? `<h3>Working well</h3><ul>${review.strengths.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
-      ${review.fixes?.length ? `<h3>Fixes</h3><ul>${review.fixes.map((f) => `<li>${esc(f.what)} <small>(${esc(f.where || "")})</small></li>`).join("")}</ul>` : ""}
+      ${review ? `<p><span class="verdict ${esc(review.verdict)}">${review.verdict === "PASS" ? "Passed" : "Changes suggested"}</span>${review.score != null ? ` · score ${esc(review.score)}/10` : ""}${review.compared_to_previous && review.compared_to_previous !== "n/a" ? ` · ${esc(review.compared_to_previous)} than the previous version` : ""}</p>` : ""}
+      ${review?.notes_for_user ? `<p>${esc(review.notes_for_user)}</p>` : ""}
+      ${review?.dimensions ? rubricTable(review.dimensions) : ""}
+      ${review?.strengths?.length ? `<h3>Working well</h3><ul>${review.strengths.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
+      ${!review?.dimensions && review?.fixes?.length ? `<h3>Fixes</h3><ul>${review.fixes.map((f) => `<li>${esc(f.what)} <small>(${esc(f.where || "")})</small></li>`).join("")}</ul>` : ""}
+      ${job.type === "video" && !local ? notesBlock(job, notes) : ""}
       ${img(job, "qc_sheet", "Your output, one frame per shot")}
     </section>` : "";
 
@@ -1002,6 +1029,20 @@ function bindJobActions(job) {
     try { await fn(); } catch (e) { alert(e.message); btn.disabled = false; }
   });
   guard($("#approveBtn"), () => post("approve"));
+  // notes (T13): accept / dismiss critic notes, add your own, re-plan with the accepted ones
+  document.querySelectorAll("[data-note-set]").forEach((b) => guard(b, async () => {
+    await post(`notes/${b.closest("[data-note]").dataset.note}`, { status: b.dataset.noteSet });
+    renderJob(await api(`/api/jobs/${job.id}`));
+  }));
+  $("#noteForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await post("notes", { t_in: f.t_in.value === "" ? null : Number(f.t_in.value), text: f.text.value });
+      renderJob(await api(`/api/jobs/${job.id}`));
+    } catch (err) { alert(err.message); }
+  });
+  guard($("#replanNotesBtn"), () => post("revise", { feedback: "Apply the accepted time-coded notes (qc/notes.json)." }));
   // preflight gate: "Add more footage" uploads into the job's input/ (studio library endpoint); "Continue" then
   // indexes and checks the footage again before any Claude stage
   const addBtn = $("#addFootageBtn"), addIn = $("#addFootageInput");

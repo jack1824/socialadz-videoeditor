@@ -41,8 +41,8 @@ test("repair runs as the video-editor itself: agent prompt appended, no Agent to
   assert.match(q.systemPrompt.append, /Repair only|on call for repairs/i);
   assert.deepEqual(q.disallowedTools, ["Agent", "Task"]);
   assert.equal(q.maxTurns, 20);
-  const review = stageQueryOptions({ jobDir: job, stage: "review" });
-  assert.equal(review.disallowedTools, undefined, "subagent stages keep the Agent tool");
+  const analyze = stageQueryOptions({ jobDir: job, stage: "analyze" });
+  assert.equal(analyze.disallowedTools, undefined, "subagent stages keep the Agent tool");
   const rel = path.relative(ROOT, job);
   const cmd = `.venv/bin/python tools/render_edl.py --job ${rel} --stage assemble`;
   assert.match(bashVerdict(cmd, job, { denyScripts: ["render_edl.py"] }), /not run in this stage.*validate_plan/);
@@ -178,7 +178,7 @@ test("plan, motion and sound run their specialist as the session; render_edl is 
     assert.deepEqual(q.disallowedTools, ["Agent", "Task"]);
     assert.deepEqual(STAGES[stage].denyScripts, ["render_edl.py"]);
   }
-  assert.deepEqual(STAGES.plan.skills, ["plan-edit", "timeline-edit", "color-match"]);
+  assert.deepEqual(STAGES.plan.skills, ["plan-edit", "timeline-edit", "color-match", "platform-profiles"]);
   for (const stage of Object.keys(STAGES)) assert.ok(!stageSkillUniverse(stage).includes("sound-effects"), stage);
   assert.equal(FLOW.video.pre.join(","), "prepare,preflight,analyze,plan,rough_cut,motion,sound,preview");
 });
