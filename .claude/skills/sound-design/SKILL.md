@@ -57,7 +57,9 @@ Rules
   an incomplete sidecar.
 - `beats.py --start <music_start>` gives `drop_at` (relative to the edit). To land the drop on output time T:
   `music_start_new = music_start + drop_at − T` (≥ 0).
-- Talking-head: `music_gain_db` −10 to −6 with `duck_music_under_speech: true`. Music-led montage: −3 to 0,
+- Talking-head: `music_gain_db` −10 to −6, `audio.ducking: "auto"` (music ducks only while someone speaks, keyed by
+  the transcript or voice detection; `duck_db` 8-12) and `audio.voice_chain: "light"` ("strong" for noisy rooms). Check
+  `voice_to_music_db` in the finish result: talk should sit 10-20 dB above the music. Music-led montage: −3 to 0,
   `keep_clip_audio: false` unless clip sound matters. `fade_out` 0.5–1.5 s.
 
 ## Rights record: `<job>/rights.json`
