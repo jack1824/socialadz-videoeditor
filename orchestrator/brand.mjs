@@ -32,6 +32,8 @@ export function brandSummary(options = {}) {
 /** Validate a brand object the UI wants to save (tools/brand.py --check on a temp file); saves it when valid. */
 export function saveBrand(b) {
   if (!b || typeof b !== "object" || Array.isArray(b)) return { status: 400, json: { ok: false, error: "brand must be an object" } };
+  // A kit saved from the Brand page is the user's own: it is no longer the shipped placeholder (unless they say so).
+  if (b.placeholder !== true) b = { ...b, placeholder: false };
   fs.mkdirSync(path.dirname(BRAND_FILE), { recursive: true });
   const tmp = `${BRAND_FILE}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(b, null, 2) + "\n");
