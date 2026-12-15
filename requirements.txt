@@ -21,6 +21,10 @@ ctranslate2==4.9.3        # faster-whisper's engine; tested build for macOS 14.0
 onnxruntime==1.32.0       # faster-whisper VAD; tested, has a macOS 14.0 arm64 wheel
 av>=12,<19                # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.1 still passes; tested 18.1.1
 
+# Hand-off export to other editors (tools/export_otio.py, T23); pure-Python wheels
+opentimelineio==0.18.1
+OpenTimelineIO-Plugins==0.18.1   # EDL / FCP XML adapters (pulls in pyaaf2, pure Python)
+
 # Optional (not installed by this file):
 # - photo background removal:  pip install "rembg>=2.0.60,<3"
 #   tools/photo_style.py always passes an explicit model (default isnet-general-use, Apache-2.0; see BG_MODELS there).
