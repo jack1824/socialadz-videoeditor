@@ -221,12 +221,14 @@ def preflight(job: Path, target: float | None = None) -> dict:
     for cls, what in (("hlg", "HDR (HLG)"), ("pq", "HDR (PQ / HDR10)")):
         hit = [c for c in clips if c.get("transfer_class") == cls]
         if hit:
-            add(f"hdr_{cls}", "warn", f"{names(hit)}: {what} video. It is graded as normal (SDR) video for now, so colours may look flat or "
-                "washed out. For the best result export these clips as SDR (HDR off / 'Most compatible' on the phone).", hit)
+            add(f"hdr_{cls}", "warn", f"{names(hit)}: {what} video. It is converted to normal (SDR) video before grading, so very bright "
+                "highlights are rolled off and colours may differ a little from the phone's HDR view. For exact colours export these "
+                "clips as SDR (HDR off / 'Most compatible' on the phone).", hit)
     logs = [c for c in clips if c.get("transfer_class") == "log"]
     if logs:
-        add("log", "warn", f"{names(logs)}: looks like log footage (flat colour profile). It needs the camera maker's conversion LUT "
-            "before grading; add it to your files or export the clips with a normal colour profile.", logs)
+        add("log", "warn", f"{names(logs)}: looks like log footage (flat colour profile). It is not converted automatically: it needs "
+            "the camera maker's conversion LUT (for Apple Log, Apple's Apple Log to Rec.709 LUT) before grading; add the .cube to "
+            "your files (the plan sets it as clips[].input_lut) or export the clips with a normal colour profile.", logs)
     # timing, rotation, sound, picture
     vfr = [c for c in clips if c.get("vfr")]
     if vfr:

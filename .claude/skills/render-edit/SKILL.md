@@ -12,7 +12,7 @@ Run from the repo root. `<job>` = the job folder path given in the task (e.g. `w
 
 | Command | Result |
 |---|---|
-| `<python> tools/render_edl.py --job <job> --stage assemble` | `work/seg_*.mp4`, `work/assembled.mp4`, `work/timeline.json` (start time of each clip in the output) |
+| `<python> tools/render_edl.py --job <job> --stage assemble` | `work/seg_*.mp4`, `work/assembled.mp4`, `work/timeline.json` (start time of each clip in the output); reports `hdr_clips` (tone-mapped to SDR), `log_clips` + `warnings` (log needs `clips[].input_lut`), `stabilised_clips` |
 | `... --stage captions [--retranscribe]` | `work/captions.ass` + `work/captions.srt` from `work/transcript.json` (transcribed with faster-whisper only when missing or made for another cut; word fixes are kept; social-captions skill). Skipped if captions are disabled |
 | `... --stage stills --times 0.4,2.1,5.0 [--guides]` | `work/stills/stills_sheet.jpg` — the finished look (grade, look, texts, captions) at those output times, no full encode; `--guides` draws the platform safe zone in red |
 | `... --stage finish` | `output/...mp4` — grade, look, overlay graphics, texts, captions, music mix + ducking, SFX, loudness normalisation |

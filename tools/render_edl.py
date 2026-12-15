@@ -30,7 +30,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import IMAGE_EXT, contact_sheet, die, ffprobe, media_info, need, ok, run, write_json  # noqa: E402
+from common import (HDR_NPL, IMAGE_EXT, contact_sheet, die, ffprobe, hdr_class, media_info, need, ok,  # noqa: E402
+                    run, tonemap_filters, write_json)
 import platforms  # noqa: E402
 
 XFADES = {"fade", "fadeblack", "fadewhite", "dissolve", "wipeleft", "wiperight", "wipeup", "wipedown",
@@ -75,7 +76,8 @@ def profile_of(job: Path, plan: dict) -> dict:
 
 
 # ---------------------------------------------------------------- export encode (bitrate cap, file size)
-BIG_FILE_BYTES = 100_000_000  # finish warns above this even when no platform limit is broken
+BIG_FILE_BYTES = 100_000_000
+BT709_TAGS = ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]  # finish warns above this even when no platform limit is broken
 
 
 def default_bitrate_cap(fps: float, profile: dict | None = None) -> float:
@@ -106,7 +108,7 @@ def final_video_args(o: dict, duration: float) -> list[str]:
         v = vbv_settings(cap, duration)
         args += ["-maxrate", f"{v['maxrate_kbps']}k", "-bufsize", f"{v['bufsize_kbps']}k",
                  "-x264-params", f"vbv-init={v['vbv_init']}"]
-    args += ["-profile:v", "high", "-g", str(max(1, round(F * 2))), "-flags", "+cgop",
+    args += ["-profile:v", "high", "-g", str(max(1, round(F * 2))), "-flags", "+cgop", *BT709_TAGS,
              "-r", str(o["fps"]), "-pix_fmt", "yuv420p"]
     return args
 
@@ -201,14 +203,43 @@ def stabilise_filters(c: dict, src_w: int | None, src_h: int | None) -> list[str
     return vf
 
 
+def abs_esc(p: Path) -> str:
+    return p.resolve().as_posix().replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
+_LOG_CACHE: dict = {}
+
+
+def color_pre(job: Path, c: dict, src: Path) -> tuple[list[str], dict | None]:
+    """Filters that bring a video source to SDR BT.709 before the clip chain, and what was done.
+    clips[].input_lut (a camera's .cube, e.g. Apple's Apple Log LUT) wins; HLG/PQ are tone-mapped; log footage without
+    a LUT is left alone and reported (never guessed)."""
+    if c.get("input_lut"):
+        lut = rp(job, c["input_lut"])
+        if not lut or not lut.exists():
+            die(f"input_lut not found: {c['input_lut']}")
+        return [f"lut3d=file='{abs_esc(lut)}'", "format=yuv420p"], {"input_lut": c["input_lut"]}
+    cls = hdr_class(src)
+    if cls:
+        return tonemap_filters(src), {"hdr": cls, "tonemap": "mobius", "npl": HDR_NPL}
+    key = str(src.resolve())
+    if key not in _LOG_CACHE:
+        try:
+            from preflight import stream_info  # noqa: E402
+            _LOG_CACHE[key] = stream_info(src).get("transfer_class") == "log"
+        except Exception:
+            _LOG_CACHE[key] = False
+    return [], ({"log": True} if _LOG_CACHE[key] else None)
+
+
 def segment_filters(c: dict, is_img: bool, W: int, H: int, F: int, D: float,
-                    src_w: int | None = None, src_h: int | None = None) -> list[str]:
-    """The per-clip picture chain: (stabilise), speed, cover-scale + reframe crop, zoom, flash, fade, fps."""
+                    src_w: int | None = None, src_h: int | None = None, pre: list[str] | None = None) -> list[str]:
+    """The per-clip picture chain: (to SDR), (stabilise), speed, cover-scale + reframe crop, zoom, flash, fade, fps."""
     speed = float(c.get("speed", 1.0) or 1.0)
     fx, fy = float(c.get("focus_x", 0.5)), float(c.get("focus_y", 0.5))
     z = c.get("zoom") or {}
     z0, z1 = float(z.get("from", 1.0)), float(z.get("to", z.get("from", 1.0)))
-    vf = [] if is_img else stabilise_filters(c, src_w, src_h) + [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
+    vf = [] if is_img else list(pre or []) + stabilise_filters(c, src_w, src_h) + [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
     vf += [
         f"scale='if(gt(a,{W}/{H}),-2,{W})':'if(gt(a,{W}/{H}),{H},-2)'",
         f"crop={W}:{H}:'(iw-{W})*{fx:.4f}':'(ih-{H})*{fy:.4f}'",
@@ -225,7 +256,7 @@ def segment_filters(c: dict, is_img: bool, W: int, H: int, F: int, D: float,
     return vf
 
 
-def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int, preset: str) -> tuple[Path, float]:
+def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int, preset: str) -> tuple[Path, float, dict | None]:
     src = rp(job, c["src"])
     if not src or not src.exists():
         die(f"clip {i}: source not found: {c.get('src')}")
@@ -233,7 +264,8 @@ def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int,
     speed = float(c.get("speed", 1.0) or 1.0)
     D = clip_duration(c)
     mi = media_info(src) if not is_img else {}
-    vf = segment_filters(c, is_img, W, H, F, D, mi.get("width"), mi.get("height"))
+    pre, cinfo = color_pre(job, c, src) if not is_img else ([], None)
+    vf = segment_filters(c, is_img, W, H, F, D, mi.get("width"), mi.get("height"), pre)
 
     cmd = ["ffmpeg", "-y", "-v", "error"]
     if is_img:
@@ -252,23 +284,26 @@ def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int,
     else:
         amap = "1:a"
     out = job / "work" / f"seg_{i:03d}.mp4"
+    tags = BT709_TAGS if pre else []  # converted clips are BT.709 now; SDR segments stay byte-identical
     cmd += ["-filter_complex", fc, "-map", "[v]", "-map", amap, "-t", f"{D:.4f}",
-            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-r", str(F),
+            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-r", str(F), *tags,
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", str(out)]
     run(cmd)
     real = media_info(out).get("duration", D)
-    return out, float(real)
+    return out, float(real), cinfo
 
 
 def assemble(job: Path, plan: dict) -> dict:
     o = plan["output"]
     W, H, F = int(o["width"]), int(o["height"]), int(o["fps"])
     (job / "work").mkdir(exist_ok=True)
-    segs, durs = [], []
+    segs, durs, colour = [], [], {}
     for i, c in enumerate(plan["clips"]):
-        s, d = render_segment(job, c, i, W, H, F, 16, o["preset"])
+        s, d, ci = render_segment(job, c, i, W, H, F, 16, o["preset"])
         segs.append(s)
         durs.append(d)
+        if ci:
+            colour[i] = ci
     inputs = []
     for s in segs:
         inputs += ["-i", str(s)]
@@ -299,7 +334,17 @@ def assemble(job: Path, plan: dict) -> dict:
         for i, c in enumerate(plan["clips"])]}
     write_json(job / "work" / "timeline.json", timeline)
     stab = [i for i, c in enumerate(plan["clips"]) if stabilise_opts(c) and rp(job, c["src"]).suffix.lower() not in IMAGE_EXT]
-    return {"assembled": str(out), "duration": round(L, 3), "clips": len(segs), "stabilised_clips": stab}
+    res = {"assembled": str(out), "duration": round(L, 3), "clips": len(segs), "stabilised_clips": stab}
+    if colour:
+        res["hdr_clips"] = {i: v["hdr"] for i, v in colour.items() if v.get("hdr")}
+        res["input_lut_clips"] = [i for i, v in colour.items() if v.get("input_lut")]
+        logs = [i for i, v in colour.items() if v.get("log")]
+        if logs:
+            res["log_clips"] = logs
+            res["warnings"] = [f"clips {logs} look like log footage (flat colour profile): they are not converted. Add the "
+                               "camera's conversion LUT as clips[].input_lut (for Apple Log: Apple's Apple Log to Rec.709 "
+                               "LUT), or export the clips with a normal colour profile."]
+    return res
 
 
 # ---------------------------------------------------------------- captions

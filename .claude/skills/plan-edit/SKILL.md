@@ -46,6 +46,11 @@ Field notes
 - `flash: true` = white flash into the clip (0.12 s). Use where the reference has `flash_frames_at`.
 - `zoom` = smooth punch-in/out across the clip (1.0 = no zoom). Fast "punch" on an emphasis word: a short clip with from 1.0 → to 1.15.
 - `focus_x/focus_y` (0..1) choose the crop window when aspect changes (0 = left/top). Aim at the subject you saw.
+- HDR clips (HLG / PQ, iPhone HDR) are converted to SDR BT.709 automatically before the clip chain and the grade
+  (zscale + Mobius tone curve, reference white 203 cd/m²); nothing to set. Highlights above white are rolled off.
+- `input_lut` (optional, video clips): a camera's conversion `.cube` applied first, for **log** footage (Apple Log,
+  S-Log...), which is never guessed: preflight and `assemble` flag it, and the user must supply the maker's LUT
+  (e.g. Apple's Apple Log to Rec.709 LUT). With `input_lut` set, HDR tone-mapping is skipped for that clip.
 - `stabilise: true` (opt-in, video clips only; `stabilize` also accepted) = FFmpeg `deshake` before the reframe, then a
   3% crop-in. Use it only on visibly shaky hand-held shots. Trade-offs: it removes **translation only** (no rotation,
   no rolling-shutter wobble); the crop-in costs about 3% of the frame and a little sharpness (more upscaling on small
