@@ -11,6 +11,8 @@ Port 4794 (not needed: everything ran through the pipeline module directly). Cla
 | T06 | init-only: `doctor.mjs --sessions plan motion sound repair studio` | 5 | $0.00 |
 | T05 | the one live run: `repair` on `zz-test-orch-flow-repair` (bad clip src), cap $0.75 | 1 | $0.2849 |
 | T09 | none (the gate stops before any Claude stage) | 0 | $0.00 |
+| end | init-only: `doctor.mjs --sessions` (all 11 stages) | 11 | $0.00 |
+| **Total** | 26 init-only sessions ($0, no model turn) + 1 live repair session | 27 | **$0.2849** of $1.00 |
 
 ---
 
@@ -268,3 +270,33 @@ Port 4794 (not needed: everything ran through the pipeline module directly). Cla
   `clips[].transfer_class`) to decide the HDR -> SDR chain; `tools/preflight.py stream_info()` is the probe.
 - README (director lane): `SF_PREFLIGHT_GATE=off` and the job option `preflight_gate: false`; the footage check step.
 - `ui/app.css` (UI lane, optional): `ul.preflight` uses default list styling; a warning colour for `li strong` would help.
+
+---
+
+## Wave-1 follow-ups applied (from docs/research/lanes/assets.md)
+
+| Follow-up | Where | Commit |
+|---|---|---|
+| edit-planner look presets via make_look.py; `color-match` in its skills | `.claude/agents/edit-planner.md` | T06 |
+| prompts.mjs:55 (LUT): no reference -> make_look.py | `prompts.plan` (look line) + `ensureLut()` builds a missing LUT from `plan.grade.preset` | T06 / T05 |
+| video-editor step 1: rebuild a missing LUT with make_look.py when `grade.preset` is set | `.claude/agents/video-editor.md` (repair table) | T05 |
+| sound-designer step 2: sfx_library.py (`--list`, one `--copy`, `--check-rights`) instead of make_sfx.py; steps 4 and 6 | `.claude/agents/sound-designer.md` | T06 |
+| doctor: optional opentimelineio check | `orchestrator/doctor.mjs` (`python: opentimelineio`, optional) | follow-ups |
+| `color-match` where the planner needs it; `sound-effects` in no job stage | `stages.mjs` plan = plan-edit, timeline-edit, color-match; studio gets it through edit-planner; `flow.test.mjs` 8 asserts no stage universe has `sound-effects`; `doctor --sessions`: no stage lists it | T06 |
+
+Also in the follow-ups commit: when the repair session itself cannot run (budget used up, Claude error), the job fails
+with both reasons ("... - and the repair session could not fix it: ..."), test 16.
+
+## Lane summary
+
+- New FLOW (video): `prepare -> preflight [gate if footage warnings] -> analyze* -> plan* -> rough_cut -> motion*? ->
+  sound*? -> preview -> [approval gate] -> finish -> qc (-> repair* + finish + qc, at most SF_MAX_FIX_ROUNDS=1, only for
+  technical failures) -> review*` (`*` = Claude; `?` = only when plan/passes.json asks; `repair*` also runs once when
+  rough_cut, preview or finish fail; `review` skipped with SF_CRITIC=off). Photo, template and studio-only flows are
+  unchanged.
+- Claude stages: analyze (style-analyst, subagent), plan (edit-planner, top-level), motion (motion-designer, top-level),
+  sound (sound-designer, top-level), repair (video-editor, top-level, $0.75), review (qc-reviewer, subagent), studio,
+  photo_*. No Claude: prepare, preflight, rough_cut, preview, finish, qc.
+- Test fixtures used and deleted at the end: `workspace/jobs/zz-test-orch-flow-gym`, `-gym2`, `-repair` (copies of the
+  baseline job / the eval case; MAIN workspace untouched) and the `zz-test-flow-*` jobs the node tests make and remove.
+- Ignored links made in this worktree (never committed): `orchestrator/node_modules`, `.venv`, `bin` -> MAIN.

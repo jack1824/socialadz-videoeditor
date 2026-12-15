@@ -26,6 +26,7 @@ export async function runDoctor() {
     pyMod("faster_whisper", false, "pip install faster-whisper (captions)"),
     pyMod("yt_dlp", false, "pip install yt-dlp (reference links)"),
     pyMod("rembg", false, "pip install rembg (photo background removal)"),
+    pyMod("opentimelineio", false, "pip install opentimelineio==0.18.1 OpenTimelineIO-Plugins==0.18.1 (hand-off export to other editors: tools/export_otio.py)"),
     check("claude CLI", "claude", ["--version"], { required: false, hint: "npm install -g @anthropic-ai/claude-code, then run `claude` once to log in" }),
   ];
   const ff = spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout || "";

@@ -446,7 +446,12 @@ async function withRepair(id, ctl, stage, steps) {
   } catch (e) {
     if (ctl.abort.signal.aborted || e.noRepair) throw e;
     emit(id, { type: "error", text: String(e.message || e).slice(0, 600) });
-    await repair(id, ctl, { for: stage, kind: e.kind || "tool", command: e.command, error: e.stderr && !e.result ? e.stderr : e.message, issues: e.issues });
+    try {
+      await repair(id, ctl, { for: stage, kind: e.kind || "tool", command: e.command, error: e.stderr && !e.result ? e.stderr : e.message, issues: e.issues });
+    } catch (r) {
+      if (ctl.abort.signal.aborted) throw r;
+      throw new Error(`${String(e.message || e)} - and the repair session could not fix it: ${String(r.message || r)}`);
+    }
     try {
       return await steps();
     } catch (e2) {

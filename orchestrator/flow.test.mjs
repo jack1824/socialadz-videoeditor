@@ -412,3 +412,18 @@ test("a note sent at the footage gate is kept for the planner and the job contin
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a repair session that cannot run (e.g. no budget left) fails the job with both reasons", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
+  const id = "zz-test-flow-repair3";
+  const dir = makeJob(id, [{ src: "input/gone.mp4", in: 0, out: 1 }]);
+  setClaudeRunner(async () => { throw new Error("Job budget used up: $5.98 of $6.00 spent on Claude"); });
+  try {
+    approve(id);
+    const j = await waitSettled(id);
+    assert.equal(j.status, "failed");
+    assert.match(j.error, /source not found: input\/gone\.mp4 - and the repair session could not fix it: Job budget used up/);
+  } finally {
+    setClaudeRunner(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
