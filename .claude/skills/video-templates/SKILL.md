@@ -78,8 +78,12 @@ Same props + same aspect = the same frames, every time (the HyperFrames contract
 
 ## Layout: safe zones and reflow
 
-- Design 9:16 at 1080x1920. Keep all text and key graphics inside **y 0.12-0.80** of the height (app chrome on top,
-  captions and buttons at the bottom) with **side margins of at least 8%** of the width.
+- Design 9:16 at 1080x1920. Keep all text and key graphics inside the **strictest platform safe zone**: the `generic`
+  profile in `data/platforms.json` (`<python> tools/platforms.py --profile generic` prints `safe_rect_px`). Never copy
+  the numbers into a template or this skill; read them from the profile.
+- Declare the zone the layout keeps clear in `template.json` as `"safe_zone": {"top": .., "bottom": .., "left": ..,
+  "right": ..}` (fractions, the same keys as a profile). `render_template.py` compares it with the job's profile and
+  warns (`safe_zone.warning`) when the profile is stricter or when the template declares nothing.
 - Reflow for 16:9 (1920x1080) and 1:1 (1080x1080) from a per-aspect layout table (positions and sizes as fractions
   of width/height or of min(W, H)); read the aspect from the frame size. Never pillarbox a 9:16 layout.
 - Look at a still of every aspect before calling it done.
@@ -145,7 +149,8 @@ App (local, no Claude anywhere in this flow):
 - [ ] `templates/<id>/template.json` valid; `id` = folder name; `props.schema.json` and `props.default.json` have
       exactly the field keys plus the reserved `aspect` (enum = `aspects`)
 - [ ] Renders twice with the same props give identical frames (no Math.random, Date, timers, network)
-- [ ] Every listed aspect checked on stills: text inside y 0.12-0.80 and 8% side margins in 9:16; reflowed, not pillarboxed
+- [ ] Every listed aspect checked on stills (`render_edl.py --stage stills --guides`): text inside the generic profile's
+      safe zone in 9:16; reflowed, not pillarboxed; `template.json` declares its `safe_zone`
 - [ ] Worst-case text (max length, wide letters, long word) fits in 2 lines in every aspect
 - [ ] Fonts are OFL/Apache/free, with licence files next to them; credits in README.md
 - [ ] Design, music and images are original; no third-party IP

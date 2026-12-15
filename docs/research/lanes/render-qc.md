@@ -42,3 +42,107 @@ Deviations
 - `vbv-init` scaling is an addition: without it a video that sits at the cap for its whole length averages up to
   `0.9 x bufsize / duration` over the cap (x264 starts with a 90% full buffer), which would break "average at or below
   the cap" for short videos.
+
+## T08: Platform profiles and one source of truth for safe zones
+
+What changed
+- `data/platforms.json` (new): profiles `reels` (default), `reels_ad`, `shorts`, `shorts_ad`, `tiktok`, `tiktok_ad`,
+  `generic`. Each: frame size/fps, `fps_range`, codecs, `safe_zone` {top, bottom, left, right, basis, note},
+  `max_bitrate_mbps` (12) / `max_bitrate_mbps_above_30fps` (16) with `bitrate_basis`, `platform_max_bitrate_mbps`
+  (Instagram 25 [S4]), `max_file_mb` (Instagram 300 [S4], TikTok ads 500 [S7], else null), min/max duration (Instagram
+  3-900 s [S4], Shorts <= 180 s and <= 1080p [S1]), `recommended_bitrate_mbps` for Shorts (8 / 12 [S2]), `length_notes`,
+  `cta_notes`, `music_rule`, `disclosure_notes`, and `sources` (id, title, URL, date shown, accessed, used_for) for every
+  source the profile cites (checked by a test against `docs/research/sources.md`).
+- Safe zone: `reels_ad` = Meta's published Reels ads zone (top 0.14, bottom 0.35, sides 0.06 [S5][S6], basis
+  `published`). Every other profile uses that same zone marked `derived`: TikTok and Google publish overlay files, not
+  numbers [S7], Meta publishes none for organic Reels, and the spec says use the strictest published zone and no
+  community pixel figures.
+- `tools/platforms.py` (new): `load`, `profile_id`, `get`, `resolve(job, plan)` (plan.output.platform -> job.json
+  options.platform + options.ad -> default reels; unknown names fall back with a note), `safe_fracs`, `safe_rect`,
+  `caption_y` (middle of the lower third of the safe area: 0.565), `text_y` (middle of its upper third: 0.225),
+  `caption_max_width`, `bitrate_cap`, `max_file_bytes`, `check_output` (size, platform bitrate limit, export cap,
+  duration, max resolution, aspect, fps range, codecs), CLI (`--list`, `--job`, `--profile`, `--platform --ad`).
+- `tools/render_edl.py`: plan defaults (size, fps, bitrate cap) come from the profile; captions get `--platform`;
+  default text y = profile `text_y`; `finish` adds `platform` {id, resolved_from, issues, notes}, `safe_zone_warnings`
+  (estimated text/caption/overlay boxes outside the zone) and folds them into `warnings`; `stills --guides` draws the
+  safe zone in red and stills return `platform` + `safe_zone_warnings`.
+- `tools/make_captions.py`: `--platform`; default y = profile `caption_y` (was 0.72, inside Meta's bottom 35% zone);
+  lines wrap/shrink to the safe width (min of 0.9 W and the zone width); result reports y, where it came from, the
+  line width and the safe rect.
+- `tools/render_template.py`: `zone_check` compares `template.json` `safe_zone` (new optional declaration) with the job's
+  profile; result gains `safe_zone`, `file`, `warnings`.
+- Skills: `platform-profiles` (new), `plan-edit` (`output.platform`, defaults, no numbers), `social-captions`,
+  `video-templates` (layout rule now "the generic profile's zone, read from the tool"; `template.json` `safe_zone`),
+  `render-edit` (`--guides`, finish fields).
+- Tests: `tests/test_platforms.py` (data/sources, helpers, CLI, no stray numbers in the skills, caption ink),
+  `tests/test_render_platform.py` (plan defaults from job/plan, text default, layout warnings, template zone check,
+  stills guides on a real render).
+
+Acceptance
+- grep for 0.12, 0.15, 0.80, 0.72 and 18% in this lane's skills: no safe-zone statements left (remaining hits are
+  transition durations: `smoothleft 0.15-0.2 s`, `flash 0.12 s`). In `.claude/agents/` two remain:
+  `motion-designer.md:22` and `qc-reviewer.md:18` (not this lane's files; exact replacements in Follow-ups).
+  `tests/test_platforms.py::NoStraySafeZoneNumbersTest` enforces it for the lane's skills.
+- reels_ad default captions (`make_captions.py --platform reels_ad`, 6 chunks incl. a 12-M word, rendered with libass
+  on a grey frame, ink measured): ink rows 989-1178 = y 0.515-0.614 (zone 0.14-0.65), columns 67-1013 = x 0.062-0.938
+  (zone 0.06-0.94): PASS. The old default (y 0.72) measures y 0.670-0.768: outside. Test:
+  `CaptionPlacementTest`.
+- Every profile has >= 1 source with URL and date (`DataTest.test_every_profile_cites_url_and_date`): PASS.
+- Gym copy: `render_edl.py --stage stills --times 1,10,25 --guides` draws the zone; profile `reels` (default),
+  `safe_zone_warnings: []` (the gym plan has no text).
+- `scripts/check.sh`: passes.
+
+Deviations
+- Default profile is `reels` (user decision Q3), not `generic` as the T08 spec said; `generic` exists as the strictest.
+- Organic profiles carry the same zone as the Meta ad zone (derived, per the spec's "strictest published" rule), so
+  `options.ad` changes limits/notes but not the zone today. If the user wants looser organic placement, it needs a
+  published source first.
+- UI (Platform choice in New edit), `server.mjs` and the two agent files are not this lane's: exact changes below.
+- `render_template.py` cannot move text inside a template (text is baked into the HyperFrames scene); it compares the
+  template's declared zone with the profile and warns. magic-school declares none and its README says it keeps
+  y 0.12-0.80 / 8% sides, which is looser than every profile at the top (0.12 < 0.14) and bottom (0.20 < 0.35).
+
+Follow-ups (exact, for the owning lanes)
+1. `.claude/agents/motion-designer.md:21-22` (orch-core/orch-flow/director): replace
+   `centre position as fractions). Keep text inside safe zones on 9:16 (y between 0.12 and 0.80).` with
+   `centre position as fractions). Keep text and logos inside the job's platform safe zone: run`
+   `` `<python> tools/platforms.py --job <job>` `` `and use safe_rect_px (platform-profiles skill); check with stills --guides.`
+   and add `platform-profiles` to its `skills:` line.
+2. `.claude/agents/qc-reviewer.md:17-18`: replace
+   `caption readability/placement/safe zones (keep text out of the bottom ~18% and top ~10%` /
+   `on 9:16 where platform UI sits)` with `caption readability/placement/safe zones (qc_report.json "safe_zone" and`
+   `"platform" hold the measured result against the job's platform profile; never use other numbers)`, and add
+   `platform-profiles` to `skills:`.
+3. `ui/index.html` (ui lane), after the Format fieldset (line ~214):
+   ```html
+   <fieldset class="field">
+     <legend id="platL">Platform</legend>
+     <div class="seg" role="radiogroup" aria-labelledby="platL">
+       <label><input type="radio" name="platform" value="reels" checked /><span>Reels</span></label>
+       <label><input type="radio" name="platform" value="shorts" /><span>Shorts</span></label>
+       <label><input type="radio" name="platform" value="tiktok" /><span>TikTok</span></label>
+       <label><input type="radio" name="platform" value="generic" /><span>Any</span></label>
+     </div>
+     <label class="check"><input type="checkbox" name="ad" /> <span>This is a paid ad <small>(stricter text zone and ad limits)</small></span></label>
+   </fieldset>
+   ```
+   and the same two controls in the template form (`options: { aspect }` at `ui/app.js:789` becomes
+   `options: { aspect, platform, ad }`).
+4. `ui/app.js:512` (ui lane): after `const options = { aspect: aspect() };` add
+   `options.platform = form.querySelector('input[name="platform"]:checked')?.value || "reels";`
+   `if (F.ad?.checked) options.ad = true;`. Optional: show `profile.length_notes` next to the length chips (from a
+   `GET /api/platforms` that returns `data/platforms.json`).
+5. `orchestrator/server.mjs:61` (ui lane, wave 4): validate before `writeJob`:
+   ```js
+   const PLATFORMS = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "platforms.json"), "utf8"));
+   const base = Object.keys(PLATFORMS.profiles).filter((k) => !k.endsWith("_ad"));
+   if (!base.includes(options.platform)) options.platform = PLATFORMS.default;
+   options.ad = [true, "true"].includes(options.ad);
+   ```
+   (same in `createTemplateJob`), plus `GET /api/platforms` serving the file for the UI.
+6. `orchestrator/prompts.mjs` `brief(job)` (orch lanes): add
+   `` lines.push(`Platform profile: ${o.platform || "reels"}${o.ad ? " (ad)" : ""} - safe zone, caps and limits: <python> tools/platforms.py --job <job> (platform-profiles skill).`) ``
+   and add `platform-profiles` to the plan/render/review stage skill lists from T01.
+7. `templates/magic-school/` (lead / template owner): add `"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.08,
+   "right": 0.08}` to `template.json` (what its layout keeps today), then move the end line / tagline so the layout
+   fits the `generic` zone (top >= 0.14, bottom >= 0.35) and update the declaration; check with `--guides` stills.

@@ -9,7 +9,10 @@ Stages:
   captions  -> work/captions.ass from assembled audio (needs faster-whisper)
   finish    -> output video: LUT grade, look, overlay graphics, text, captions, music + ducking, SFX, loudness
   all       -> assemble + captions (if enabled) + finish
-  stills    -> preview frames of the finished look at given times without a full encode
+  stills    -> preview frames of the finished look at given times without a full encode (--guides: safe zone box)
+
+Platform: the job's profile (tools/platforms.py, data/platforms.json) sets the default frame size, the bitrate cap,
+the default text and caption positions, and the safe zone that finish/stills warn about.
 
 Usage:
   python3 tools/render_edl.py --job JOB --stage all
@@ -27,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import IMAGE_EXT, contact_sheet, die, ffprobe, media_info, need, ok, run, write_json  # noqa: E402
+import platforms  # noqa: E402
 
 XFADES = {"fade", "fadeblack", "fadewhite", "dissolve", "wipeleft", "wiperight", "wipeup", "wipedown",
           "slideleft", "slideright", "slideup", "slidedown", "smoothleft", "smoothright", "smoothup", "smoothdown",
@@ -46,26 +50,38 @@ def load_plan(job: Path, plan_path: Path | None) -> dict:
     if not plan.get("clips"):
         die("plan has no clips")
     o = plan.setdefault("output", {})
-    o.setdefault("width", 1080)
-    o.setdefault("height", 1920)
-    o.setdefault("fps", 30)
+    prof = profile_of(job, plan)
+    o.setdefault("width", int(prof.get("width") or 1080))
+    o.setdefault("height", int(prof.get("height") or 1920))
+    o.setdefault("fps", prof.get("fps") or 30)
     o.setdefault("path", "output/final.mp4")
     o.setdefault("crf", 18)
     o.setdefault("preset", "veryfast")
     if o.get("max_bitrate_mbps") is None:
-        o["max_bitrate_mbps"] = default_bitrate_cap(float(o["fps"]))
+        o["max_bitrate_mbps"] = default_bitrate_cap(float(o["fps"]), prof)
     return plan
+
+
+def profile_of(job: Path, plan: dict) -> dict:
+    """The job's platform profile (tools/platforms.py): plan.output.platform, else job.json options, else the default.
+    Cached on the in-memory plan as "_profile" (never written back)."""
+    if not isinstance(plan.get("_profile"), dict):
+        try:
+            plan["_profile"] = platforms.resolve(job, plan)
+        except ValueError as e:
+            die(str(e))
+    return plan["_profile"]
 
 
 # ---------------------------------------------------------------- export encode (bitrate cap, file size)
 BIG_FILE_BYTES = 100_000_000  # finish warns above this even when no platform limit is broken
 
 
-def default_bitrate_cap(fps: float) -> float:
-    """Video bitrate cap in Mbps for 1080p: 12 up to 30 fps, 16 above. An opinion set about 1.5x above YouTube's
-    upload recommendation (8 / 12 Mbps for 1080p SDR at 24-30 / 48-60 fps, [S2]) and well under Instagram's
-    publishing limit (25 Mbps, [S4])."""
-    return 12.0 if fps <= 30.5 else 16.0
+def default_bitrate_cap(fps: float, profile: dict | None = None) -> float:
+    """Video bitrate cap in Mbps from the platform profile (data/platforms.json): 12 up to 30 fps, 16 above in every
+    current profile. An opinion set about 1.5x above YouTube's upload recommendation (8 / 12 Mbps for 1080p SDR at
+    24-30 / 48-60 fps, [S2]), never above a platform's published limit (Instagram 25 Mbps, [S4])."""
+    return float(platforms.bitrate_cap(profile or platforms.get(), fps))
 
 
 def vbv_settings(cap_mbps: float, duration: float) -> dict:
@@ -256,7 +272,7 @@ def captions(job: Path, plan: dict) -> dict:
     style = json.dumps(cap.get("style") or {})
     p = subprocess.run([sys.executable, str(Path(__file__).parent / "make_captions.py"), "--media", str(job / "work" / "assembled.mp4"),
                         "--out", str(job / "work" / "captions.ass"), "--width", str(o["width"]), "--height", str(o["height"]),
-                        "--style", style], capture_output=True, text=True)
+                        "--style", style, "--platform", profile_of(job, plan)["id"]], capture_output=True, text=True)
     if p.returncode != 0:
         return {"captions": "failed", "detail": (p.stdout + p.stderr)[-800:]}
     return {"captions": str(job / "work" / "captions.ass")}
@@ -306,7 +322,7 @@ def text_chain(job: Path, plan: dict) -> list[str]:
         size = int(t.get("size", round(H * 0.045)))
         x = t.get("x", "center")
         xs = "(w-text_w)/2" if x == "center" else f"w*{float(x):.3f}-text_w/2"
-        ys = f"h*{float(t.get('y', 0.2)):.3f}-text_h/2"
+        ys = f"h*{float(t['y'] if t.get('y') is not None else platforms.text_y(profile_of(job, plan))):.3f}-text_h/2"
         font = f":fontfile='{esc_rel(job, rp(job, t['fontfile']))}'" if t.get("fontfile") else f":font='{t.get('font', 'Sans')}'"
         box = ":box=1:boxcolor=black@0.55:boxborderw=18" if t.get("box") else ""
         vf.append(f"drawtext=textfile='{esc_rel(job, tf)}'{font}:fontsize={size}:fontcolor={t.get('color', 'white')}"
@@ -469,13 +485,71 @@ def finish(job: Path, plan: dict) -> dict:
     info = media_info(out)
     stats = output_stats(out)
     cap = float(o.get("max_bitrate_mbps") or 0)
+    prof = profile_of(job, plan)
+    p_issues, p_notes = platforms.check_output(prof, stats, info.get("width"), info.get("height"), info.get("fps"),
+                                               cap_mbps=cap or None)
+    layout = layout_warnings(job, plan)
+    warnings = size_warnings(stats, cap)
+    warnings += [w for w in p_issues if w not in warnings and "export cap" not in w] + layout
     return {"output": str(out), "duration": info.get("duration"), "size": f"{info.get('width')}x{info.get('height')}",
             "loudness": {"target_lufs": target, **loud},
             "file": {**stats, "max_bitrate_mbps": cap or None, "encode_s": enc_s},
-            "warnings": size_warnings(stats, cap)}
+            "platform": {"id": prof["id"], "resolved_from": prof.get("resolved_from"), "issues": p_issues,
+                         "notes": p_notes},
+            "safe_zone_warnings": layout,
+            "warnings": warnings}
 
 
-def stills(job: Path, plan: dict, times: list[float]) -> dict:
+# ---------------------------------------------------------------- safe-zone estimate (QC measures the real ink)
+def layout_warnings(job: Path, plan: dict) -> list[str]:
+    """Texts, captions and overlays whose estimated box leaves the profile's safe zone. An estimate from sizes in the
+    plan (drawtext does not wrap; ~0.6 x size per character); tools/qc.py measures the rendered ink."""
+    o = plan["output"]
+    W, H = int(o["width"]), int(o["height"])
+    prof = profile_of(job, plan)
+    f = platforms.safe_fracs(prof)
+    zone = f"safe zone y {f['y0']:.2f}-{f['y1']:.2f}, x {f['x0']:.2f}-{f['x1']:.2f} ({prof['id']})"
+    out = []
+
+    def outside(x0, y0, x1, y1) -> bool:
+        e = 0.002
+        return x0 < f["x0"] - e or y0 < f["y0"] - e or x1 > f["x1"] + e or y1 > f["y1"] + e
+
+    for k, t in enumerate(plan.get("texts") or []):
+        size = float(t.get("size", round(H * 0.045)))
+        lines = str(t.get("text", "")).split("\n") or [""]
+        pad = float(t.get("stroke", 4)) + (18 if t.get("box") else 0)
+        w = (max(len(ln) for ln in lines) * 0.6 * size + 2 * pad) / W
+        h = (len(lines) * size * 1.2 + 2 * pad) / H
+        y = float(t["y"]) if t.get("y") is not None else platforms.text_y(prof)
+        x = 0.5 if t.get("x", "center") == "center" else float(t["x"])
+        if outside(x - w / 2, y - h / 2, x + w / 2, y + h / 2):
+            out.append(f"texts[{k}] '{str(t.get('text', ''))[:30]}' (about y {y - h / 2:.2f}-{y + h / 2:.2f}, "
+                       f"x {x - w / 2:.2f}-{x + w / 2:.2f}) leaves the {zone}")
+    cap = plan.get("captions") or {}
+    st = cap.get("style") or {}
+    if cap.get("enabled") and st.get("y") is not None:
+        y, half = float(st["y"]), float(st.get("size", 0.055)) * 1.1  # two lines at the highlight scale
+        if outside(0.5, y - half, 0.5, y + half):
+            out.append(f"captions.style.y {y:.2f} puts two-line captions (about y {y - half:.2f}-{y + half:.2f}) "
+                       f"outside the {zone}; leave y out for the profile default {platforms.caption_y(prof):.3f}")
+    for k, ov in enumerate(plan.get("overlays") or []):
+        w = float(ov.get("width", 1.0))
+        if w >= 0.95:  # full-frame graphics are treated as effects, not text
+            continue
+        src = rp(job, ov.get("src"))
+        mi = media_info(src) if src and src.exists() else {}
+        if not mi.get("width") or not mi.get("height"):
+            continue
+        h = w * W * mi["height"] / mi["width"] / H
+        x, y = float(ov.get("x", 0.5)), float(ov.get("y", 0.5))
+        if outside(x - w / 2, y - h / 2, x + w / 2, y + h / 2):
+            out.append(f"overlays[{k}] {ov.get('src')} (y {y - h / 2:.2f}-{y + h / 2:.2f}, x {x - w / 2:.2f}-{x + w / 2:.2f}) "
+                       f"leaves the {zone}; fine only if its text and logos stay inside")
+    return out
+
+
+def stills(job: Path, plan: dict, times: list[float], guides: bool = False) -> dict:
     asm = job / "work" / "assembled.mp4"
     if not asm.exists():
         die("work/assembled.mp4 missing - run --stage assemble first")
@@ -483,6 +557,10 @@ def stills(job: Path, plan: dict, times: list[float]) -> dict:
     sd.mkdir(parents=True, exist_ok=True)
     paths = []
     vargs, vparts, vlabel = video_graph(job, plan, 1)
+    if guides:  # outline the platform safe zone on the stills (never in the render)
+        r = platforms.safe_rect(profile_of(job, plan), int(plan["output"]["width"]), int(plan["output"]["height"]))
+        vparts = vparts + [f"[{vlabel}]drawbox=x={r['x0']}:y={r['y0']}:w={r['w']}:h={r['h']}:color=red@0.8:t=4[vguide]"]
+        vlabel = "vguide"
     for k, t in enumerate(times):
         p = sd / f"still_{k:02d}.jpg"
         cmd = ["ffmpeg", "-y", "-v", "error", "-copyts", "-ss", f"{t:.3f}", "-i", str(asm.resolve()), *vargs,
@@ -491,7 +569,8 @@ def stills(job: Path, plan: dict, times: list[float]) -> dict:
         if r.returncode == 0 and p.exists():
             paths.append(p)
     sheet = contact_sheet(paths, sd / "stills_sheet.jpg", cols=min(4, max(1, len(paths))), labels=[f"{t:.2f}s" for t in times])
-    return {"stills": [str(p) for p in paths], "sheet": sheet}
+    return {"stills": [str(p) for p in paths], "sheet": sheet, "platform": profile_of(job, plan)["id"],
+            "safe_zone_warnings": layout_warnings(job, plan)}
 
 
 def main():
@@ -500,6 +579,7 @@ def main():
     ap.add_argument("--plan", default=None)
     ap.add_argument("--stage", default="all", choices=["assemble", "captions", "finish", "all", "stills"])
     ap.add_argument("--times", default="", help="comma-separated seconds for --stage stills")
+    ap.add_argument("--guides", action="store_true", help="stills: outline the platform safe zone in red")
     a = ap.parse_args()
     need("ffmpeg")
     job = Path(a.job).resolve()
@@ -513,7 +593,7 @@ def main():
         res["finish"] = finish(job, plan)
     if a.stage == "stills":
         ts = [float(x) for x in a.times.split(",") if x.strip()] or [0.5]
-        res["stills"] = stills(job, plan, ts)
+        res["stills"] = stills(job, plan, ts, a.guides)
     ok(**res)
 
 

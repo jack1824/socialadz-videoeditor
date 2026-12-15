@@ -1,0 +1,768 @@
+{
+  "schema": 1,
+  "updated": "2026-12-16",
+  "default": "reels",
+  "about": "One source of truth for platform targets (T08). tools/platforms.py loads it. A job picks a profile with options.platform (reels, shorts, tiktok, generic; default reels) and options.ad (true -> <platform>_ad); plan.output.platform (a profile id) overrides both. Fractions are of the frame height (top, bottom) or width (left, right). basis: published = the platform's own number; derived = the platform publishes no number, so the strictest published zone is used. Bitrates in Mbps; max_file_mb in decimal MB (1 MB = 1,000,000 bytes); null = no verified limit in our sources. Source ids refer to docs/research/sources.md.",
+  "profiles": {
+    "reels": {
+      "label": "Instagram Reels",
+      "platform": "reels",
+      "ad": false,
+      "aspect": "9:16",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "fps_range": [
+        24,
+        60
+      ],
+      "fps_basis": "derived: YouTube's upload table covers 24-60 fps [S2]; no other profile publishes a range in our sources",
+      "video_codecs": [
+        "h264",
+        "hevc"
+      ],
+      "audio": {
+        "codec": "aac",
+        "sample_rate": 48000
+      },
+      "safe_zone": {
+        "top": 0.14,
+        "bottom": 0.35,
+        "left": 0.06,
+        "right": 0.06,
+        "basis": "derived",
+        "note": "Meta publishes no numbers for organic Reels; this is the strictest published zone (Meta's Reels ads zone [S5])."
+      },
+      "max_bitrate_mbps": 12,
+      "max_bitrate_mbps_above_30fps": 16,
+      "bitrate_basis": "opinion: about 1.5x YouTube's upload recommendation of 8 / 12 Mbps for 1080p SDR at 24-30 / 48-60 fps [S2]",
+      "platform_max_bitrate_mbps": 25,
+      "max_file_mb": 300,
+      "min_duration_s": 3,
+      "max_duration_s": 900,
+      "length_notes": "Instagram's publishing API takes reels of 3 s to 15 min [S4]. A 2026 Buffer study found reach was highest at 90-179 s and slightly below each account's baseline under 30 s; these are associations, not causes [S13].",
+      "cta_notes": "One clear call to action, at the end; keep it inside the safe zone.",
+      "music_rule": "Business and brand accounts: Instagram's licensed music library is intended for personal, non-commercial use and Meta's Sound Collection is the commercial-safe set [S18]; Meta's music guidelines prohibit commercial use without licences [S19]. StyleForge uses only the user's own tracks with a licence sidecar.",
+      "disclosure_notes": "Label realistic AI-generated or altered people, voices or scenes: Instagram announced that unlabelled realistic AI content loses recommendation eligibility [S24]. Reposting others' content without significant edits is demoted [S23]. Use the platform's paid-partnership label for sponsored posts.",
+      "sources": [
+        {
+          "id": "S4",
+          "title": "Meta for Developers, Instagram media publishing reference (reel specs)",
+          "url": "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "H.264/HEVC, 25 Mbps bitrate limit, 300 MB file limit, 3 s - 15 min"
+        },
+        {
+          "id": "S5",
+          "title": "Meta Ads Guide, Instagram Reels video ads (safe zone percentages)",
+          "url": "https://www.facebook.com/business/ads-guide/update/video/instagram-reels",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "safe zone (derived from the Reels ads zone)"
+        },
+        {
+          "id": "S13",
+          "title": "Buffer, Instagram Reels length study",
+          "url": "https://buffer.com/resources/instagram-reels-length",
+          "date": "2026-11-12",
+          "accessed": "2026-12-15",
+          "used_for": "length notes"
+        },
+        {
+          "id": "S18",
+          "title": "Instagram Help, music library access",
+          "url": "https://help.instagram.com/402084904469945",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "music"
+        },
+        {
+          "id": "S19",
+          "title": "Meta, Music Guidelines",
+          "url": "https://www.facebook.com/legal/music_guidelines",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "music"
+        },
+        {
+          "id": "S23",
+          "title": "Instagram, original content guidelines",
+          "url": "https://creators.instagram.com/original-content-guidelines/",
+          "date": "n/s, footer 2026",
+          "accessed": "2026-12-15",
+          "used_for": "disclosure"
+        },
+        {
+          "id": "S24",
+          "title": "TechCrunch, Instagram and unlabelled AI content (press)",
+          "url": "https://techcrunch.com/2026/12/02/instagram-cracks-down-on-undisclosed-realistic-ai-generated-content/",
+          "date": "2026-12-02",
+          "accessed": "2026-12-15",
+          "used_for": "disclosure"
+        },
+        {
+          "id": "S2",
+          "title": "YouTube Help, recommended upload encoding settings",
+          "url": "https://support.google.com/youtube/answer/1722171",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "basis of the export bitrate cap and the fps range"
+        }
+      ]
+    },
+    "reels_ad": {
+      "label": "Instagram Reels ad",
+      "platform": "reels",
+      "ad": true,
+      "aspect": "9:16",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "fps_range": [
+        24,
+        60
+      ],
+      "fps_basis": "derived: YouTube's upload table covers 24-60 fps [S2]; no other profile publishes a range in our sources",
+      "video_codecs": [
+        "h264",
+        "hevc"
+      ],
+      "audio": {
+        "codec": "aac",
+        "sample_rate": 48000
+      },
+      "safe_zone": {
+        "top": 0.14,
+        "bottom": 0.35,
+        "left": 0.06,
+        "right": 0.06,
+        "basis": "published",
+        "note": "Meta Reels ads: keep about 14% at the top, 35% at the bottom and 6% each side free of text and logos [S5][S6]."
+      },
+      "max_bitrate_mbps": 12,
+      "max_bitrate_mbps_above_30fps": 16,
+      "bitrate_basis": "opinion: about 1.5x YouTube's upload recommendation of 8 / 12 Mbps for 1080p SDR at 24-30 / 48-60 fps [S2]",
+      "platform_max_bitrate_mbps": 25,
+      "max_file_mb": 300,
+      "min_duration_s": 3,
+      "max_duration_s": 900,
+      "length_notes": "Publishing API limits as for organic reels: 3 s to 15 min [S4]. Meta says over 75% of Reels views are sound-on (2024) [S12]: design for sound, keep on-screen text for sound-off viewers.",
+      "cta_notes": "One call to action; keep it and any logo out of the zones Meta reserves (top 14%, bottom 35%, 6% each side) [S5].",
+      "music_rule": "Business and brand accounts: Instagram's licensed music library is intended for personal, non-commercial use and Meta's Sound Collection is the commercial-safe set [S18]; Meta's music guidelines prohibit commercial use without licences [S19]. StyleForge uses only the user's own tracks with a licence sidecar. Ads with music need a licence that covers advertising.",
+      "disclosure_notes": "Label realistic AI-generated or altered people, voices or scenes: Instagram announced that unlabelled realistic AI content loses recommendation eligibility [S24]. Reposting others' content without significant edits is demoted [S23]. Use the platform's paid-partnership label for sponsored posts.",
+      "sources": [
+        {
+          "id": "S5",
+          "title": "Meta Ads Guide, Instagram Reels video ads (safe zone percentages)",
+          "url": "https://www.facebook.com/business/ads-guide/update/video/instagram-reels",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "safe zone"
+        },
+        {
+          "id": "S6",
+          "title": "Meta Marketing API, Reels ads",
+          "url": "https://developers.facebook.com/docs/marketing-api/creative/reels-ads",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "safe zone"
+        },
+        {
+          "id": "S4",
+          "title": "Meta for Developers, Instagram media publishing reference (reel specs)",
+          "url": "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "bitrate, file size, duration"
+        },
+        {
+          "id": "S12",
+          "title": "Meta for Developers blog, Reels ads",
+          "url": "https://developers.facebook.com/blog/post/2024/11/07/unlock-the-power-of-reel-ads/",
+          "date": "2024-11-07",
+          "accessed": "2026-12-15",
+          "used_for": "sound-on share"
+        },
+        {
+          "id": "S18",
+          "title": "Instagram Help, music library access",
+          "url": "https://help.instagram.com/402084904469945",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "music"
+        },
+        {
+          "id": "S19",
+          "title": "Meta, Music Guidelines",
+          "url": "https://www.facebook.com/legal/music_guidelines",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "music"
+        },
+        {
+          "id": "S24",
+          "title": "TechCrunch, Instagram and unlabelled AI content (press)",
+          "url": "https://techcrunch.com/2026/12/02/instagram-cracks-down-on-undisclosed-realistic-ai-generated-content/",
+          "date": "2026-12-02",
+          "accessed": "2026-12-15",
+          "used_for": "disclosure"
+        },
+        {
+          "id": "S23",
+          "title": "Instagram, original content guidelines",
+          "url": "https://creators.instagram.com/original-content-guidelines/",
+          "date": "n/s, footer 2026",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        },
+        {
+          "id": "S2",
+          "title": "YouTube Help, recommended upload encoding settings",
+          "url": "https://support.google.com/youtube/answer/1722171",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "basis of the export bitrate cap and the fps range"
+        }
+      ]
+    },
+    "shorts": {
+      "label": "YouTube Shorts",
+      "platform": "shorts",
+      "ad": false,
+      "aspect": "9:16",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "fps_range": [
+        24,
+        60
+      ],
+      "fps_basis": "derived: YouTube's upload table covers 24-60 fps [S2]; no other profile publishes a range in our sources",
+      "video_codecs": [
+        "h264",
+        "hevc"
+      ],
+      "audio": {
+        "codec": "aac",
+        "sample_rate": 48000
+      },
+      "safe_zone": {
+        "top": 0.14,
+        "bottom": 0.35,
+        "left": 0.06,
+        "right": 0.06,
+        "basis": "derived",
+        "note": "YouTube publishes overlay guidance, not numbers; this is the strictest published zone (Meta's Reels ads zone [S5])."
+      },
+      "max_bitrate_mbps": 12,
+      "max_bitrate_mbps_above_30fps": 16,
+      "bitrate_basis": "opinion: about 1.5x YouTube's upload recommendation of 8 / 12 Mbps for 1080p SDR at 24-30 / 48-60 fps [S2]",
+      "platform_max_bitrate_mbps": null,
+      "recommended_bitrate_mbps": {
+        "24-30": 8,
+        "48-60": 12
+      },
+      "max_file_mb": null,
+      "min_duration_s": null,
+      "max_duration_s": 180,
+      "max_short_side_px": 1080,
+      "length_notes": "Shorts can be up to 3 minutes; 1080p is the maximum resolution [S1].",
+      "cta_notes": "One clear call to action at the end, spoken and on screen [S10].",
+      "music_rule": "Copyrighted music in Shorts can be claimed [S3]; YouTube's Audio Library tracks are free to use on YouTube [S20]. StyleForge uses only the user's own tracks with a licence sidecar.",
+      "disclosure_notes": "Disclose realistic altered or synthetic content; colour, captions, upscaling and AI-written scripts need no label [S21]. Mass-produced, templated content is not monetisable; the same intro/outro is fine when the bulk differs [S22].",
+      "sources": [
+        {
+          "id": "S1",
+          "title": "YouTube Help, Shorts length and resolution",
+          "url": "https://support.google.com/youtube/answer/10059070",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "length, max resolution"
+        },
+        {
+          "id": "S2",
+          "title": "YouTube Help, recommended upload encoding settings",
+          "url": "https://support.google.com/youtube/answer/1722171",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "recommended bitrate, AAC 48 kHz"
+        },
+        {
+          "id": "S5",
+          "title": "Meta Ads Guide, Instagram Reels video ads (safe zone percentages)",
+          "url": "https://www.facebook.com/business/ads-guide/update/video/instagram-reels",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "safe zone (derived)"
+        },
+        {
+          "id": "S3",
+          "title": "YouTube Help, music in Shorts and claims",
+          "url": "https://support.google.com/youtube/answer/13486873",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "music"
+        },
+        {
+          "id": "S20",
+          "title": "YouTube Help, Audio Library",
+          "url": "https://support.google.com/youtube/answer/3376882",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "music"
+        },
+        {
+          "id": "S21",
+          "title": "YouTube Help, disclosing altered or synthetic content",
+          "url": "https://support.google.com/youtube/answer/14328491",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "disclosure"
+        },
+        {
+          "id": "S22",
+          "title": "YouTube Help, channel monetisation policies (reused and inauthentic content)",
+          "url": "https://support.google.com/youtube/answer/1311392",
+          "date": "policy renamed 2025-07-15",
+          "accessed": "2026-12-15",
+          "used_for": "templated content"
+        },
+        {
+          "id": "S10",
+          "title": "Google Ads Help, ABCDs of effective creative",
+          "url": "https://support.google.com/google-ads/answer/14783551",
+          "date": "n/s; data from 2021",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        }
+      ]
+    },
+    "shorts_ad": {
+      "label": "YouTube Shorts ad",
+      "platform": "shorts",
+      "ad": true,
+      "aspect": "9:16",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "fps_range": [
+        24,
+        60
+      ],
+      "fps_basis": "derived: YouTube's upload table covers 24-60 fps [S2]; no other profile publishes a range in our sources",
+      "video_codecs": [
+        "h264",
+        "hevc"
+      ],
+      "audio": {
+        "codec": "aac",
+        "sample_rate": 48000
+      },
+      "safe_zone": {
+        "top": 0.14,
+        "bottom": 0.35,
+        "left": 0.06,
+        "right": 0.06,
+        "basis": "derived",
+        "note": "Google publishes overlay files, not numbers; this is the strictest published zone (Meta's Reels ads zone [S5])."
+      },
+      "max_bitrate_mbps": 12,
+      "max_bitrate_mbps_above_30fps": 16,
+      "bitrate_basis": "opinion: about 1.5x YouTube's upload recommendation of 8 / 12 Mbps for 1080p SDR at 24-30 / 48-60 fps [S2]",
+      "platform_max_bitrate_mbps": null,
+      "recommended_bitrate_mbps": {
+        "24-30": 8,
+        "48-60": 12
+      },
+      "max_file_mb": null,
+      "min_duration_s": null,
+      "max_duration_s": 180,
+      "max_short_side_px": 1080,
+      "length_notes": "Shorts ads: the first 60 s play in the feed; 10-30 s suits action goals [S11].",
+      "cta_notes": "The Shorts ad CTA button only appears at 3 s or 10 s [S11]: state the offer before then. ABCDs: fast start, brand early, a clear CTA reinforced by voice-over [S10].",
+      "music_rule": "Copyrighted music in Shorts can be claimed [S3]; YouTube's Audio Library tracks are free to use on YouTube [S20]. StyleForge uses only the user's own tracks with a licence sidecar. Ads with music need a licence that covers advertising.",
+      "disclosure_notes": "Disclose realistic altered or synthetic content; colour, captions, upscaling and AI-written scripts need no label [S21]. Mass-produced, templated content is not monetisable; the same intro/outro is fine when the bulk differs [S22].",
+      "sources": [
+        {
+          "id": "S11",
+          "title": "Google Ads Help, Shorts ads",
+          "url": "https://support.google.com/google-ads/answer/16041697",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "CTA timing, length"
+        },
+        {
+          "id": "S10",
+          "title": "Google Ads Help, ABCDs of effective creative",
+          "url": "https://support.google.com/google-ads/answer/14783551",
+          "date": "n/s; data from 2021",
+          "accessed": "2026-12-15",
+          "used_for": "creative guidance"
+        },
+        {
+          "id": "S1",
+          "title": "YouTube Help, Shorts length and resolution",
+          "url": "https://support.google.com/youtube/answer/10059070",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "max length, resolution"
+        },
+        {
+          "id": "S2",
+          "title": "YouTube Help, recommended upload encoding settings",
+          "url": "https://support.google.com/youtube/answer/1722171",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "recommended bitrate"
+        },
+        {
+          "id": "S5",
+          "title": "Meta Ads Guide, Instagram Reels video ads (safe zone percentages)",
+          "url": "https://www.facebook.com/business/ads-guide/update/video/instagram-reels",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "safe zone (derived)"
+        },
+        {
+          "id": "S21",
+          "title": "YouTube Help, disclosing altered or synthetic content",
+          "url": "https://support.google.com/youtube/answer/14328491",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "disclosure"
+        },
+        {
+          "id": "S3",
+          "title": "YouTube Help, music in Shorts and claims",
+          "url": "https://support.google.com/youtube/answer/13486873",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        },
+        {
+          "id": "S20",
+          "title": "YouTube Help, Audio Library",
+          "url": "https://support.google.com/youtube/answer/3376882",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        },
+        {
+          "id": "S22",
+          "title": "YouTube Help, channel monetisation policies (reused and inauthentic content)",
+          "url": "https://support.google.com/youtube/answer/1311392",
+          "date": "policy renamed 2025-07-15",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        }
+      ]
+    },
+    "tiktok": {
+      "label": "TikTok",
+      "platform": "tiktok",
+      "ad": false,
+      "aspect": "9:16",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "fps_range": [
+        24,
+        60
+      ],
+      "fps_basis": "derived: YouTube's upload table covers 24-60 fps [S2]; no other profile publishes a range in our sources",
+      "video_codecs": [
+        "h264",
+        "hevc"
+      ],
+      "audio": {
+        "codec": "aac",
+        "sample_rate": 48000
+      },
+      "safe_zone": {
+        "top": 0.14,
+        "bottom": 0.35,
+        "left": 0.06,
+        "right": 0.06,
+        "basis": "derived",
+        "note": "TikTok publishes overlay files, not numbers [S7]; community pixel figures conflict and are unverified. This is the strictest published zone (Meta's Reels ads zone [S5])."
+      },
+      "max_bitrate_mbps": 12,
+      "max_bitrate_mbps_above_30fps": 16,
+      "bitrate_basis": "opinion: about 1.5x YouTube's upload recommendation of 8 / 12 Mbps for 1080p SDR at 24-30 / 48-60 fps [S2]",
+      "platform_max_bitrate_mbps": null,
+      "max_file_mb": null,
+      "min_duration_s": null,
+      "max_duration_s": null,
+      "length_notes": "No verified organic length or file-size limit in our sources. TikTok's creative guidance: introduce the proposition in the first 3 s and the hook in the first 6 s; 5-10 words per second of on-screen text [S8].",
+      "cta_notes": "End with one clear call to action [S8].",
+      "music_rule": "Businesses cannot use TikTok's general music library for commercial use; use the Commercial Music Library [S17]. StyleForge uses only the user's own tracks with a licence sidecar.",
+      "disclosure_notes": "Brand promotion needs TikTok's commercial content disclosure [S29]. Label realistic AI-generated content.",
+      "sources": [
+        {
+          "id": "S8",
+          "title": "TikTok Ads Help, creative best practices",
+          "url": "https://ads.tiktok.com/help/article/creative-best-practices",
+          "date": "June 2025",
+          "accessed": "2026-12-15",
+          "used_for": "hook timing, text pace, CTA"
+        },
+        {
+          "id": "S7",
+          "title": "TikTok Ads Help, auction in-feed ads specs",
+          "url": "https://ads.tiktok.com/help/article/tiktok-auction-in-feed-ads",
+          "date": "June 2026",
+          "accessed": "2026-12-15",
+          "used_for": "overlay files, no numbers"
+        },
+        {
+          "id": "S5",
+          "title": "Meta Ads Guide, Instagram Reels video ads (safe zone percentages)",
+          "url": "https://www.facebook.com/business/ads-guide/update/video/instagram-reels",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "safe zone (derived)"
+        },
+        {
+          "id": "S17",
+          "title": "TikTok Ads Help, Commercial Music Library",
+          "url": "https://ads.tiktok.com/help/article/commercial-music-library",
+          "date": "July 2025",
+          "accessed": "2026-12-15",
+          "used_for": "music"
+        },
+        {
+          "id": "S29",
+          "title": "TikTok Ads Help, commercial content disclosure",
+          "url": "https://ads.tiktok.com/help/article/about-the-commercial-content-disclosure-setting-for-advertisers",
+          "date": "September 2025",
+          "accessed": "2026-12-15",
+          "used_for": "disclosure"
+        },
+        {
+          "id": "S2",
+          "title": "YouTube Help, recommended upload encoding settings",
+          "url": "https://support.google.com/youtube/answer/1722171",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "basis of the export bitrate cap and the fps range"
+        }
+      ]
+    },
+    "tiktok_ad": {
+      "label": "TikTok ad",
+      "platform": "tiktok",
+      "ad": true,
+      "aspect": "9:16",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "fps_range": [
+        24,
+        60
+      ],
+      "fps_basis": "derived: YouTube's upload table covers 24-60 fps [S2]; no other profile publishes a range in our sources",
+      "video_codecs": [
+        "h264",
+        "hevc"
+      ],
+      "audio": {
+        "codec": "aac",
+        "sample_rate": 48000
+      },
+      "safe_zone": {
+        "top": 0.14,
+        "bottom": 0.35,
+        "left": 0.06,
+        "right": 0.06,
+        "basis": "derived",
+        "note": "TikTok publishes overlay files, not numbers [S7]; this is the strictest published zone (Meta's Reels ads zone [S5])."
+      },
+      "max_bitrate_mbps": 12,
+      "max_bitrate_mbps_above_30fps": 16,
+      "bitrate_basis": "opinion: about 1.5x YouTube's upload recommendation of 8 / 12 Mbps for 1080p SDR at 24-30 / 48-60 fps [S2]",
+      "platform_max_bitrate_mbps": null,
+      "max_file_mb": 500,
+      "min_duration_s": null,
+      "max_duration_s": null,
+      "length_notes": "TikTok in-feed ads: files up to 500 MB [S7]. Introduce the proposition in the first 3 s, hook within 6 s, 5-10 words per second of on-screen text, run 3-5 creatives per ad group [S8].",
+      "cta_notes": "End with one clear call to action [S8].",
+      "music_rule": "Businesses cannot use TikTok's general music library for commercial use; use the Commercial Music Library [S17]. StyleForge uses only the user's own tracks with a licence sidecar. Ads with music need a licence that covers advertising.",
+      "disclosure_notes": "Brand promotion needs TikTok's commercial content disclosure [S29]. Label realistic AI-generated content.",
+      "sources": [
+        {
+          "id": "S7",
+          "title": "TikTok Ads Help, auction in-feed ads specs",
+          "url": "https://ads.tiktok.com/help/article/tiktok-auction-in-feed-ads",
+          "date": "June 2026",
+          "accessed": "2026-12-15",
+          "used_for": "500 MB file limit, overlay files"
+        },
+        {
+          "id": "S8",
+          "title": "TikTok Ads Help, creative best practices",
+          "url": "https://ads.tiktok.com/help/article/creative-best-practices",
+          "date": "June 2025",
+          "accessed": "2026-12-15",
+          "used_for": "hook timing, text pace, CTA"
+        },
+        {
+          "id": "S5",
+          "title": "Meta Ads Guide, Instagram Reels video ads (safe zone percentages)",
+          "url": "https://www.facebook.com/business/ads-guide/update/video/instagram-reels",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "safe zone (derived)"
+        },
+        {
+          "id": "S17",
+          "title": "TikTok Ads Help, Commercial Music Library",
+          "url": "https://ads.tiktok.com/help/article/commercial-music-library",
+          "date": "July 2025",
+          "accessed": "2026-12-15",
+          "used_for": "music"
+        },
+        {
+          "id": "S29",
+          "title": "TikTok Ads Help, commercial content disclosure",
+          "url": "https://ads.tiktok.com/help/article/about-the-commercial-content-disclosure-setting-for-advertisers",
+          "date": "September 2025",
+          "accessed": "2026-12-15",
+          "used_for": "disclosure"
+        },
+        {
+          "id": "S2",
+          "title": "YouTube Help, recommended upload encoding settings",
+          "url": "https://support.google.com/youtube/answer/1722171",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "basis of the export bitrate cap and the fps range"
+        }
+      ]
+    },
+    "generic": {
+      "label": "Any platform (strictest)",
+      "platform": "generic",
+      "ad": false,
+      "aspect": "9:16",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "fps_range": [
+        24,
+        60
+      ],
+      "fps_basis": "derived: YouTube's upload table covers 24-60 fps [S2]; no other profile publishes a range in our sources",
+      "video_codecs": [
+        "h264",
+        "hevc"
+      ],
+      "audio": {
+        "codec": "aac",
+        "sample_rate": 48000
+      },
+      "safe_zone": {
+        "top": 0.14,
+        "bottom": 0.35,
+        "left": 0.06,
+        "right": 0.06,
+        "basis": "derived",
+        "note": "Strictest published zone across the profiles (Meta's Reels ads zone [S5])."
+      },
+      "max_bitrate_mbps": 12,
+      "max_bitrate_mbps_above_30fps": 16,
+      "bitrate_basis": "opinion: about 1.5x YouTube's upload recommendation of 8 / 12 Mbps for 1080p SDR at 24-30 / 48-60 fps [S2]",
+      "platform_max_bitrate_mbps": 25,
+      "max_file_mb": 300,
+      "min_duration_s": 3,
+      "max_duration_s": 180,
+      "max_short_side_px": 1080,
+      "length_notes": "Strictest limits of the other profiles: 3 s minimum and 300 MB / 25 Mbps (Instagram API [S4]), 3 min maximum and 1080p (Shorts [S1]).",
+      "cta_notes": "One clear call to action at the end, inside the safe zone.",
+      "music_rule": "Only the user's own tracks with a licence sidecar; the platforms' music libraries limit commercial use [S17][S18][S19].",
+      "disclosure_notes": "Label realistic AI-generated or altered content on every platform [S21][S24]; brand promotion needs the platform's disclosure [S29].",
+      "sources": [
+        {
+          "id": "S5",
+          "title": "Meta Ads Guide, Instagram Reels video ads (safe zone percentages)",
+          "url": "https://www.facebook.com/business/ads-guide/update/video/instagram-reels",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "safe zone"
+        },
+        {
+          "id": "S4",
+          "title": "Meta for Developers, Instagram media publishing reference (reel specs)",
+          "url": "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "bitrate, file size, min length"
+        },
+        {
+          "id": "S1",
+          "title": "YouTube Help, Shorts length and resolution",
+          "url": "https://support.google.com/youtube/answer/10059070",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "max length, resolution"
+        },
+        {
+          "id": "S17",
+          "title": "TikTok Ads Help, Commercial Music Library",
+          "url": "https://ads.tiktok.com/help/article/commercial-music-library",
+          "date": "July 2025",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        },
+        {
+          "id": "S18",
+          "title": "Instagram Help, music library access",
+          "url": "https://help.instagram.com/402084904469945",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        },
+        {
+          "id": "S19",
+          "title": "Meta, Music Guidelines",
+          "url": "https://www.facebook.com/legal/music_guidelines",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        },
+        {
+          "id": "S21",
+          "title": "YouTube Help, disclosing altered or synthetic content",
+          "url": "https://support.google.com/youtube/answer/14328491",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        },
+        {
+          "id": "S24",
+          "title": "TechCrunch, Instagram and unlabelled AI content (press)",
+          "url": "https://techcrunch.com/2026/12/02/instagram-cracks-down-on-undisclosed-realistic-ai-generated-content/",
+          "date": "2026-12-02",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        },
+        {
+          "id": "S29",
+          "title": "TikTok Ads Help, commercial content disclosure",
+          "url": "https://ads.tiktok.com/help/article/about-the-commercial-content-disclosure-setting-for-advertisers",
+          "date": "September 2025",
+          "accessed": "2026-12-15",
+          "used_for": "cited in the notes"
+        },
+        {
+          "id": "S2",
+          "title": "YouTube Help, recommended upload encoding settings",
+          "url": "https://support.google.com/youtube/answer/1722171",
+          "date": "n/s",
+          "accessed": "2026-12-15",
+          "used_for": "basis of the export bitrate cap and the fps range"
+        }
+      ]
+    }
+  }
+}
