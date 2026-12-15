@@ -13,15 +13,18 @@ through `tools/platforms.py`; agents and skills never repeat the numbers, they a
 
 | Profile | For | Safe zone basis |
 |---|---|---|
-| `reels` (default) | Instagram Reels, organic | derived |
+| `reels` (default) | Instagram Reels, organic | house (y 0.10-0.78, x 0.10-0.90) |
 | `reels_ad` | Instagram Reels ads | **published** by Meta |
-| `shorts`, `shorts_ad` | YouTube Shorts, organic / ads | derived |
-| `tiktok`, `tiktok_ad` | TikTok, organic / in-feed ads | derived |
+| `shorts`, `shorts_ad` | YouTube Shorts, organic / ads | house / derived |
+| `tiktok`, `tiktok_ad` | TikTok, organic / in-feed ads | house / derived |
 | `generic` | any platform: the strictest of all | derived |
 
 Order: `plan.output.platform` (a profile id) → `job.json` `options.platform` + `options.ad` (`ad: true` picks
 `<platform>_ad`) → default `reels`. *derived* = the platform publishes overlay files or nothing, not numbers, so the
-profile uses the strictest published zone; unverified community pixel figures are never used.
+profile uses the strictest published zone (Meta's Reels ads zone: y 0.14-0.65, x 0.06-0.94); unverified community pixel
+figures are never used. *house* = organic posts (no platform publishes numbers): a looser StyleForge default that keeps
+clear of the bottom username/caption block and the right-hand buttons. The user chose (Q3) to apply the strict ads zone
+only when `options.ad` is true.
 
 ## Ask the tool
 

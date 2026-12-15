@@ -26,12 +26,12 @@
         "sample_rate": 48000
       },
       "safe_zone": {
-        "top": 0.14,
-        "bottom": 0.35,
-        "left": 0.06,
-        "right": 0.06,
-        "basis": "derived",
-        "note": "Meta publishes no numbers for organic Reels; this is the strictest published zone (Meta's Reels ads zone [S5])."
+        "top": 0.1,
+        "bottom": 0.22,
+        "left": 0.1,
+        "right": 0.1,
+        "basis": "house",
+        "note": "Instagram publishes no numbers for organic posts. House default (user decision Q3, 2026-12-16: the stricter Meta ads zone [S5] applies only when options.ad is set): clear of the username/caption block at the bottom and the action buttons on the right. Unverified on a device; the *_ad profile is the strict zone."
       },
       "max_bitrate_mbps": 12,
       "max_bitrate_mbps_above_30fps": 16,
@@ -248,12 +248,12 @@
         "sample_rate": 48000
       },
       "safe_zone": {
-        "top": 0.14,
-        "bottom": 0.35,
-        "left": 0.06,
-        "right": 0.06,
-        "basis": "derived",
-        "note": "YouTube publishes overlay guidance, not numbers; this is the strictest published zone (Meta's Reels ads zone [S5])."
+        "top": 0.1,
+        "bottom": 0.22,
+        "left": 0.1,
+        "right": 0.1,
+        "basis": "house",
+        "note": "YouTube publishes no numbers for organic posts. House default (user decision Q3, 2026-12-16: the stricter Meta ads zone [S5] applies only when options.ad is set): clear of the username/caption block at the bottom and the action buttons on the right. Unverified on a device; the *_ad profile is the strict zone."
       },
       "max_bitrate_mbps": 12,
       "max_bitrate_mbps_above_30fps": 16,
@@ -480,12 +480,12 @@
         "sample_rate": 48000
       },
       "safe_zone": {
-        "top": 0.14,
-        "bottom": 0.35,
-        "left": 0.06,
-        "right": 0.06,
-        "basis": "derived",
-        "note": "TikTok publishes overlay files, not numbers [S7]; community pixel figures conflict and are unverified. This is the strictest published zone (Meta's Reels ads zone [S5])."
+        "top": 0.1,
+        "bottom": 0.22,
+        "left": 0.1,
+        "right": 0.1,
+        "basis": "house",
+        "note": "TikTok publishes no numbers for organic posts. House default (user decision Q3, 2026-12-16: the stricter Meta ads zone [S5] applies only when options.ad is set): clear of the username/caption block at the bottom and the action buttons on the right. Unverified on a device; the *_ad profile is the strict zone."
       },
       "max_bitrate_mbps": 12,
       "max_bitrate_mbps_above_30fps": 16,

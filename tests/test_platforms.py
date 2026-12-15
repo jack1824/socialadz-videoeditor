@@ -65,12 +65,21 @@ class DataTest(unittest.TestCase):
                       "disclosure_notes"):
                 self.assertIn(k, p, (pid, k))
             z = p["safe_zone"]
-            self.assertIn(z["basis"], ("published", "derived"), pid)
+            self.assertIn(z["basis"], ("published", "derived", "house"), pid)
             for k in ("top", "bottom", "left", "right"):
                 self.assertTrue(0 <= z[k] < 0.5, (pid, k))
             cited = set(re.findall(r"\[(S\d+)\]", json.dumps(p)))
             listed = {s["id"] for s in p["sources"]}
             self.assertLessEqual(cited - listed, set(), f"{pid}: cites sources it does not list")
+
+    def test_organic_zone_looser_than_ad_zone(self):
+        """User decision Q3: the Meta ads zone applies only to ad profiles; organic profiles use the looser house zone."""
+        for pid in ("reels", "shorts", "tiktok"):
+            org, ad = self.d["profiles"][pid]["safe_zone"], self.d["profiles"][pid + "_ad"]["safe_zone"]
+            self.assertEqual(org["basis"], "house", pid)
+            for k in ("top", "bottom"):
+                self.assertLessEqual(org[k], ad[k], (pid, k))
+            self.assertLess(org["bottom"], ad["bottom"], pid)
 
     def test_published_numbers(self):
         ad = self.d["profiles"]["reels_ad"]
