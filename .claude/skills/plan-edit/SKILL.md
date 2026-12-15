@@ -9,7 +9,8 @@ All paths inside the plan are relative to the job folder; commands run from the 
 
 ```json
 {
-  "output": {"width": 1080, "height": 1920, "fps": 30, "path": "output/final.mp4", "crf": 18, "preset": "veryfast"},
+  "output": {"width": 1080, "height": 1920, "fps": 30, "path": "output/final.mp4", "crf": 18, "preset": "veryfast",
+             "platform": "reels_ad"},
   "clips": [
     {"src": "input/talk.mp4", "in": 12.40, "out": 13.10, "note": "hook: strongest line",
      "speed": 1.0, "focus_x": 0.45, "focus_y": 0.5,
@@ -22,14 +23,20 @@ All paths inside the plan are relative to the job folder; commands run from the 
   "look": {"contrast": 1.06, "saturation": 1.1, "brightness": 0.0, "gamma": 1.0, "vignette": false, "grain": 0, "sharpen": 0},
   "audio": {"music": "input/song.mp3", "music_start": 31.0, "music_gain_db": -4, "keep_clip_audio": true,
             "clip_audio_gain_db": 0, "duck_music_under_speech": true, "fade_out": 0.8, "target_lufs": -14},
-  "captions": {"enabled": true, "style": {"highlight": "#FFE14D", "y": 0.70, "max_words": 3}},
-  "texts": [{"text": "I tried this for 30 days", "start": 0.0, "end": 1.6, "y": 0.17, "size": 84, "color": "white", "box": false}],
-  "overlays": [{"src": "work/graphics/hook.webm", "start": 0.0, "end": 1.8, "x": 0.5, "y": 0.18, "width": 0.9, "opacity": 1, "fade": 0.15}],
+  "captions": {"enabled": true, "style": {"highlight": "#FFE14D", "max_words": 3}},
+  "texts": [{"text": "I tried this for 30 days", "start": 0.0, "end": 1.6, "size": 84, "color": "white", "box": false}],
+  "overlays": [{"src": "work/graphics/hook.webm", "start": 0.0, "end": 1.8, "x": 0.5, "y": 0.25, "width": 0.86, "opacity": 1, "fade": 0.15}],
   "sfx": [{"src": "work/sfx/whoosh_short.wav", "start": 2.35, "gain_db": -6}]
 }
 ```
 
 Field notes
+- `output.platform` (optional) = a profile id from `data/platforms.json` (`reels`, `reels_ad`, `shorts`, `shorts_ad`,
+  `tiktok`, `tiktok_ad`, `generic`). Leave it out to use the job's choice (job.json `options.platform` + `options.ad`,
+  default `reels`). The profile sets the safe zone, the default text/caption positions, the bitrate cap and the
+  file-size limit QC checks (platform-profiles skill; `<python> tools/platforms.py --job <job>` prints them).
+- `output.max_bitrate_mbps` caps the exported video bitrate (x264 CRF plus `-maxrate`/`-bufsize`); leave it out for the
+  profile's cap (12 at up to 30 fps, 16 above). `0` = no cap (archive masters only, never for upload). `crf` still sets quality.
 - Video clips need `in` + `out` (source seconds, `out` > `in`, inside the clip). Stills need `duration`.
 - Output duration of a clip = (out − in) / speed. Transitions overlap neighbours by `dur`.
 - `transition_in.type`: `cut` or any ffmpeg xfade name: `fade, fadeblack, fadewhite, dissolve, wipeleft/right/up/down,
@@ -40,8 +47,11 @@ Field notes
 - `focus_x/focus_y` (0..1) choose the crop window when aspect changes (0 = left/top). Aim at the subject you saw.
 - `mute: true` drops that clip's own audio; `keep_clip_audio:false` drops all clip audio (music only).
 - `music_start` = where in the song the edit starts (start at the drop if the reference opens on high energy).
-- `texts[].y` and `captions.style.y` are the vertical centre as a fraction of height.
+- `texts[].y` and `captions.style.y` are the vertical centre as a fraction of height. Leave them out for the profile
+  defaults (texts: middle of the upper third of the safe zone; captions: middle of its lower third). Any value you set
+  must keep the whole text inside the profile's safe zone; finish and stills list `safe_zone_warnings`.
 - `overlays` = GRAPHICS track (motion-graphics skill): output-time `start/end`, centre `x/y`, `width` as a fraction of frame width.
+  Text and logos inside a graphic stay inside the profile's safe zone; full-frame effects (width ≥ 0.95) are exempt.
   PNG / alpha WebM / ProRes 4444 keep transparency. Drawn above the grade, below text and captions.
 - `sfx` = sound effects (sound-design skill): output-time `start`, `gain_db`; mixed before loudness normalisation.
 

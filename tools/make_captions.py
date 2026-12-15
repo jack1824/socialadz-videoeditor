@@ -8,16 +8,17 @@ optional pop-in, which render_edl.py burns in with libass.
 Style JSON keys (all optional):
   font "Arial", size 0.055 (fraction of height), bold true, uppercase true,
   primary "#FFFFFF", highlight "#FFE14D", outline 6, shadow 0, outline_color "#000000",
-  y 0.72 (vertical centre, 0=top 1=bottom), max_words 3, mode "highlight"|"plain"|"word",
-  animation "pop"|"none"
+  y (vertical centre, 0=top 1=bottom; default: the platform profile's caption_y = the middle of the lower third of
+  its safe zone, see tools/platforms.py), max_words 3, mode "highlight"|"plain"|"word", animation "pop"|"none"
 
-Each chunk is measured with Pillow in the caption font. A chunk wider than 90% of the frame is wrapped onto
-2 lines (between words); if it is still too wide, that chunk alone gets a smaller font size (\\fs), and the
-highlight styling stays as it is.
+The platform profile (--platform, a profile id from data/platforms.json; default: the profile's default) sets the
+default y and the widest a line may be (the safe width between the side margins). Each chunk is measured with Pillow
+in the caption font. A chunk wider than the safe width is wrapped onto 2 lines (between words); if it is still too
+wide, that chunk alone gets a smaller font size (\\fs), and the highlight styling stays as it is.
 
 Usage:
   python3 tools/make_captions.py --media work/assembled.mp4 --out work/captions.ass \
-      --width 1080 --height 1920 --style '{"highlight":"#00E5FF","max_words":2}'
+      --width 1080 --height 1920 --platform reels_ad --style '{"highlight":"#00E5FF","max_words":2}'
   python3 tools/make_captions.py --words transcript.json ...   # reuse an existing transcript
 """
 from __future__ import annotations
@@ -30,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import die, ok  # noqa: E402
+import platforms  # noqa: E402
 
 
 def ass_color(hexstr: str, alpha: int = 0) -> str:
@@ -167,8 +169,13 @@ def main():
     ap.add_argument("--width", type=int, default=1080)
     ap.add_argument("--height", type=int, default=1920)
     ap.add_argument("--style", default="{}")
+    ap.add_argument("--platform", default=None, help="platform profile id (data/platforms.json); default: the default profile")
     a = ap.parse_args()
     st = json.loads(a.style or "{}")
+    try:
+        prof = platforms.get(platforms.profile_id(a.platform) or a.platform)
+    except ValueError as e:
+        die(str(e))
     if a.words:
         words = json.loads(Path(a.words).read_text())["words"]
     elif a.media:
@@ -184,7 +191,8 @@ def main():
     prim = ass_color(st.get("primary", "#FFFFFF"))
     hi = ass_color(st.get("highlight", "#FFE14D"))
     oc = ass_color(st.get("outline_color", "#000000"))
-    y = int(H * float(st.get("y", 0.72)))
+    y_frac = float(st["y"]) if st.get("y") is not None else platforms.caption_y(prof)
+    y = int(round(H * y_frac))
     mode = st.get("mode", "highlight")
     maxw = 1 if mode == "word" else int(st.get("max_words", 3))
     pop = st.get("animation", "pop") == "pop"
@@ -203,7 +211,7 @@ def main():
     chunks = chunk(words, maxw)
     meas = Measurer(st.get("font", "Arial"), bold == -1)
     outline = int(st.get("outline", 6))
-    max_w = 0.9 * W
+    max_w = min(0.9 * W, platforms.caption_max_width(prof, W))
     hi_scale = 1.0 if mode in ("plain", "word") else 1.1
     wrapped = shrunk = 0
     for ci, ch in enumerate(chunks):
@@ -237,7 +245,9 @@ def main():
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     ok(captions=a.out, words=len(words), chunks=len(chunks), wrapped=wrapped, shrunk=shrunk,
-       measured_with=("font" if meas.font is not None else "estimate"))
+       measured_with=("font" if meas.font is not None else "estimate"), platform=prof["id"], y=round(y_frac, 4),
+       y_from=("style" if st.get("y") is not None else "platform profile"), max_line_px=int(max_w),
+       safe_rect_px=platforms.safe_rect(prof, W, H))
 
 
 if __name__ == "__main__":

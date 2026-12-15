@@ -12,6 +12,10 @@ Steps (each prints one compact progress line on stdout, then the result JSON com
   5. plan     <job>/plan/edit_plan.json: the scene as one clip, music, sfx, no captions/texts/overlays/grade
   6. edit     tools/render_edl.py (assemble, captions if enabled, finish = --stage all) -> <job>/output/final.mp4
 
+Platform: render_edl.py reads the job's platform profile (job.json options.platform / options.ad, tools/platforms.py)
+for the bitrate cap; the result's safe_zone compares template.json "safe_zone" (what the layout keeps clear, as
+fractions) with that profile and warns when the profile is stricter.
+
 Aspect: --aspect, else job.json options.aspect (the app's format setting), else props.aspect, else the template's
 default_aspect. The props written to the copy always carry the aspect that was rendered.
 
@@ -42,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import die, loudness_lufs, media_info, ok, write_json  # noqa: E402
+import platforms  # noqa: E402
 
 TOOLS = Path(__file__).resolve().parent
 REPO = TOOLS.parent
@@ -560,6 +565,31 @@ def build_plan(job: Path, tpl: dict, aspect: str, fps: int, duration: float, sou
     return plan, False, 0
 
 
+# ---------------------------------------------------------------- platform safe zone
+def zone_check(tpl: dict, job: Path, plan: dict, aspect: str) -> dict:
+    """Compare the safe zone the template says its layout keeps (template.json "safe_zone", fractions) with the job's
+    platform profile (tools/platforms.py). Template text is baked into the scene, so this is a declared check; look at
+    stills with --guides to confirm."""
+    prof = platforms.resolve(job, plan)
+    pz = prof["safe_zone"]
+    res = {"platform": prof["id"], "resolved_from": prof.get("resolved_from"),
+           "profile_zone": {k: pz[k] for k in ("top", "bottom", "left", "right", "basis")},
+           "template_zone": tpl.get("safe_zone")}
+    tz = tpl.get("safe_zone")
+    if not isinstance(tz, dict):
+        res["warning"] = ("template.json declares no safe_zone: check the template's text against the profile on stills "
+                          "(render_edl.py --stage stills --guides)")
+    else:
+        looser = [k for k in ("top", "bottom", "left", "right") if float(tz.get(k, 0)) + 1e-9 < float(pz[k])]
+        if looser:
+            res["warning"] = ("the template's text may sit outside " + prof["id"] + "'s safe zone: it keeps " +
+                              ", ".join(f"{k} {float(tz.get(k, 0)):.0%} (profile {float(pz[k]):.0%})" for k in looser) +
+                              "; check stills with --guides")
+    if prof.get("aspect") and prof["aspect"] != aspect:
+        res["note"] = f"the profile's zone is written for {prof['aspect']}; this render is {aspect}"
+    return res
+
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description="Render a template from templates/<id>/ into a job (local, no Claude).")
@@ -668,6 +698,7 @@ def main():
     fin = run_json_tool([edl, "--job", str(job), "--stage", "finish"], "render_edl finish", env)
     t = lap("finish", t)
 
+    zone = zone_check(tpl, job, plan, aspect)
     progress("check", 98, "Checking the final video")
     out = Path((fin.get("finish") or {}).get("output") or job / plan["output"].get("path", "output/final.mp4"))
     fi = media_info(out)
@@ -681,7 +712,9 @@ def main():
        has_audio=fi.get("has_audio"), loudness_lufs=lufs, aspect=aspect, aspect_from=aspect_from, props=props,
        ignored_props=ignored, template=a.template, scene=str(scene), scene_duration=scene_dur,
        music=music, sfx=sfx_files, sync=sync, captions=captions, plan=str(job / "plan" / "edit_plan.json"), kept_edits=kept,
-       dropped_clips=dropped, timings=timings)
+       dropped_clips=dropped, safe_zone=zone, file=(fin.get("finish") or {}).get("file"),
+       warnings=(fin.get("finish") or {}).get("warnings", []) + ([zone["warning"]] if zone.get("warning") else []),
+       timings=timings)
 
 
 if __name__ == "__main__":
