@@ -11,6 +11,7 @@
   "poster": "poster.jpg",
   "strip": "strip.jpg",
   "engine": { "name": "hyperframes", "version": "0.8.159" },
+  "safe_zone": { "top": 0.1, "bottom": 0.22, "left": 0.1, "right": 0.1 },
   "fields": [
     {
       "key": "title",

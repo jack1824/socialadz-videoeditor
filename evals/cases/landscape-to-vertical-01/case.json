@@ -1,0 +1,63 @@
+{
+  "id": "landscape-to-vertical-01",
+  "description": "16:9 footage reframed to a 9:16 Reel (no letterbox, subject kept in frame).",
+  "claude": true,
+  "estimate_usd": 3.5,
+  "forecast_usd": {
+    "plan": 2.5,
+    "repair": 0.75,
+    "review": 1.0
+  },
+  "timeout_s": 3600,
+  "job": {
+    "type": "video",
+    "title": "Landscape to vertical",
+    "brief": "Make a 15-20 s vertical Reel from these landscape clips: reframe for 9:16 without black bars, keep the moving subject in frame, cut on motion.",
+    "options": {
+      "aspect": "9:16",
+      "no_reference": true,
+      "captions": false
+    }
+  },
+  "inputs": {
+    "generate": [
+      {
+        "name": "wide_a.mp4",
+        "kind": "video",
+        "size": "1920x1080",
+        "fps": 30,
+        "seconds": 8,
+        "pattern": "testsrc2",
+        "tone_hz": 330
+      },
+      {
+        "name": "wide_b.mp4",
+        "kind": "video",
+        "size": "1920x1080",
+        "fps": 30,
+        "seconds": 8,
+        "pattern": "mandelbrot",
+        "tone_hz": 495
+      }
+    ],
+    "note": "Generated test patterns prove the mechanics only; for a meaningful edit add real 16:9 footage under input/ and add \"dir\": \"input\"."
+  },
+  "expect": {
+    "status": "done",
+    "length_s": [
+      12,
+      22
+    ],
+    "platform": "reels",
+    "max_cost_usd": 6,
+    "denials_max": 2,
+    "skills_per_session_max": 8,
+    "output_bytes_max": 60000000,
+    "render_stage_cost_usd": 0,
+    "frame": [
+      1080,
+      1920
+    ]
+  },
+  "why": "Reframing path (T20 subject-aware crop later); frame size and no pillarbox."
+}

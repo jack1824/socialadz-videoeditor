@@ -1,0 +1,32 @@
+{
+  "id": "template-end-card",
+  "description": "Brand end card template job at 9:16 with every prop empty: brand kit text, colours and fonts; local HyperFrames render, no Claude ($0).",
+  "claude": false,
+  "timeout_s": 600,
+  "job": {
+    "type": "template",
+    "template": "end-card",
+    "title": "End card",
+    "props": {},
+    "options": {
+      "aspect": "9:16"
+    }
+  },
+  "expect": {
+    "status": "done",
+    "length_s": [
+      3.9,
+      4.1
+    ],
+    "platform": "reels",
+    "max_cost_usd": 0,
+    "denials_max": 0,
+    "output_bytes_max": 60000000,
+    "frame": [
+      1080,
+      1920
+    ],
+    "max_wall_seconds": 600
+  },
+  "why": "T10: brand-aware templates go through the server's template validation (empty brand props) and render locally."
+}

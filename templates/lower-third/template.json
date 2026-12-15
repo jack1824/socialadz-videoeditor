@@ -1,0 +1,69 @@
+{
+  "id": "lower-third",
+  "name": "Brand lower third",
+  "description": "A name strap in your brand kit: accent stripe, a panel in your bar colour, the name in your heading font and a role or handle under it, at the bottom of the platform safe zone. Renders as a clip or as a transparent overlay.",
+  "duration": 4,
+  "fps": 30,
+  "aspects": [
+    "9:16",
+    "16:9",
+    "1:1"
+  ],
+  "default_aspect": "9:16",
+  "tags": [
+    "lower third",
+    "name strap",
+    "overlay",
+    "brand"
+  ],
+  "preview": "preview.mp4",
+  "poster": "poster.jpg",
+  "strip": "strip.jpg",
+  "engine": {
+    "name": "hyperframes",
+    "version": "0.8.159"
+  },
+  "brand": true,
+  "safe_zone": "profile",
+  "duration_prop": "seconds",
+  "duration_range": [
+    2,
+    6
+  ],
+  "overlay": true,
+  "fields": [
+    {
+      "key": "name",
+      "label": "Name (empty: brand kit)",
+      "type": "text",
+      "max": 32,
+      "required": false,
+      "fit": {
+        "width": 0.72,
+        "max_lines": 1,
+        "min_px": 39,
+        "max_px": 67,
+        "tracking": 0.02
+      }
+    },
+    {
+      "key": "role",
+      "label": "Role or handle (empty: brand kit)",
+      "type": "text",
+      "max": 48,
+      "required": false,
+      "fit": {
+        "width": 0.72,
+        "max_lines": 1,
+        "min_px": 22,
+        "max_px": 32,
+        "tracking": 0.12
+      }
+    },
+    {
+      "key": "accent",
+      "label": "Accent colour (empty: brand kit)",
+      "type": "color"
+    }
+  ]
+}

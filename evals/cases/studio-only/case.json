@@ -1,0 +1,60 @@
+{
+  "id": "studio-only",
+  "description": "\"Open studio now\" job: two generated 3 s clips with tone + one generated photo, starter timeline, Render final; no Claude ($0).",
+  "claude": false,
+  "timeout_s": 900,
+  "job": {
+    "type": "video",
+    "title": "Studio only",
+    "brief": "",
+    "options": {
+      "aspect": "9:16",
+      "studio_only": true
+    }
+  },
+  "inputs": {
+    "generate": [
+      {
+        "name": "clip_a.mp4",
+        "kind": "video",
+        "size": "1080x1920",
+        "fps": 30,
+        "seconds": 3,
+        "pattern": "testsrc2",
+        "tone_hz": 440
+      },
+      {
+        "name": "clip_b.mp4",
+        "kind": "video",
+        "size": "1080x1920",
+        "fps": 30,
+        "seconds": 3,
+        "pattern": "mandelbrot",
+        "tone_hz": 660
+      },
+      {
+        "name": "photo_c.png",
+        "kind": "image",
+        "size": "1080x1350",
+        "pattern": "smptehdbars"
+      }
+    ]
+  },
+  "expect": {
+    "status": "done",
+    "length_s": [
+      6,
+      9
+    ],
+    "platform": "reels",
+    "max_cost_usd": 0,
+    "denials_max": 0,
+    "output_bytes_max": 60000000,
+    "frame": [
+      1080,
+      1920
+    ],
+    "max_wall_seconds": 900
+  },
+  "why": "The no-Claude studio path (starter_plan.py + render_edl.py) must stay working and $0."
+}

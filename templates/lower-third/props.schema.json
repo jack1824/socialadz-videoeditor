@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://styleforge.local/templates/lower-third/props.schema.json",
+  "title": "Brand lower third props",
+  "description": "Props for templates/lower-third. An empty text or colour takes the brand kit's value (brand/brand.json lower_third, tools/brand.py); with no brand kit the composition's own fallbacks are used.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "title": "Name",
+      "description": "One line in the heading font. Empty: brand name.",
+      "maxLength": 32,
+      "default": ""
+    },
+    "role": {
+      "type": "string",
+      "title": "Role or handle",
+      "description": "One line under the name (body font, upper case, tracked). Empty: brand handle, else tagline.",
+      "maxLength": 48,
+      "default": ""
+    },
+    "accent": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Accent colour",
+      "description": "Stripe. Empty: brand lower_third.accent.",
+      "default": ""
+    },
+    "bar": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Bar colour",
+      "description": "Panel. Empty: brand lower_third.bar.",
+      "default": ""
+    },
+    "name_color": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Name colour",
+      "description": "Empty: brand lower_third.name_color.",
+      "default": ""
+    },
+    "role_color": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Role colour",
+      "description": "Empty: brand lower_third.role_color.",
+      "default": ""
+    },
+    "primary": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Primary colour",
+      "description": "Backdrop gradient top (stand-alone clip only). Empty: brand colors.primary.",
+      "default": ""
+    },
+    "text_color": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Text colour",
+      "description": "Fallback name colour. Empty: brand colors.text.",
+      "default": ""
+    },
+    "background": {
+      "type": "string",
+      "pattern": "^(#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3}))?$",
+      "title": "Background colour",
+      "description": "Backdrop gradient bottom (stand-alone clip only). Empty: brand colors.background.",
+      "default": ""
+    },
+    "align": {
+      "type": "string",
+      "title": "Alignment",
+      "description": "left, right or center inside the safe zone. Empty: brand lower_third.align.",
+      "enum": [
+        "",
+        "left",
+        "right",
+        "center"
+      ],
+      "default": ""
+    },
+    "seconds": {
+      "type": "number",
+      "title": "Length (s)",
+      "description": "2-6 s (brand lower_third.seconds).",
+      "default": 4
+    },
+    "aspect": {
+      "type": "string",
+      "title": "Aspect ratio",
+      "description": "9:16 = 1080x1920, 16:9 = 1920x1080, 1:1 = 1080x1080.",
+      "enum": [
+        "9:16",
+        "16:9",
+        "1:1"
+      ],
+      "default": "9:16"
+    }
+  }
+}

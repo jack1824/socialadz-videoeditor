@@ -1,0 +1,5 @@
+# Eval reports: keep the JSON + .md per case; never renders or server logs
+*/logs/
+*.mp4
+*.mov
+*.webm
