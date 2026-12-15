@@ -1,18 +1,28 @@
+# Upper bounds keep a fresh install on versions that have wheels for macOS 14.0 / Apple silicon / Python 3.12
+# (this Mac cannot be updated and cannot compile). Tested set (project .venv, 2026-12-16) in the comments.
+
 # Core (required)
-numpy>=1.26
-opencv-python-headless>=4.9
-pillow>=10.0
+numpy>=1.26,<=2.5.5                 # tested 2.5.5
+opencv-python-headless>=4.9,<5.1    # tested 5.0.0.93; 5.1+ wheels need macOS 15
+pillow>=10.0,<14                    # tested 13.0.0
 
 # Analysis
-scenedetect>=0.6.6        # shot/cut detection (ffmpeg fallback if missing)
-librosa>=0.10             # BPM, beats, energy curve
-soundfile>=0.12
+scenedetect>=0.6.6,<0.8   # shot/cut detection (ffmpeg fallback if missing); tested 0.7.4
+opencv-python<5.1         # scenedetect pulls in the non-headless build too; same macOS 15 limit
+librosa>=0.10,<1.1        # BPM, beats, energy curve; tested 1.0.1
+soundfile>=0.12,<0.15     # tested 0.14.0
 
-# Reference links
+# Reference links (no upper bound on purpose: sites change, keep yt-dlp updated)
 yt-dlp>=2025.1.1
 
 # Captions (local speech-to-text with word timestamps; downloads a model on first use)
-faster-whisper>=1.0
-av<19                     # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.1 still passes
+faster-whisper==1.2.1
+ctranslate2==4.9.3        # faster-whisper's engine; tested build for macOS 14.0 arm64
+onnxruntime==1.32.0       # faster-whisper VAD; tested, has a macOS 14.0 arm64 wheel
+av>=12,<19                # PyAV 19 removed av.open(metadata_errors=...), which faster-whisper 1.2.1 still passes; tested 18.1.1
 
-# Optional: photo background removal ->  pip install rembg
+# Optional (not installed by this file):
+# - photo background removal:  pip install "rembg>=2.0.60,<3"
+#   tools/photo_style.py always passes an explicit model (default isnet-general-use, Apache-2.0; see BG_MODELS there).
+#   rembg's own default model (BRIA RMBG) needs a paid licence for commercial use, so it is never used.
+# - object separation (SAM 2): torch==2.15.0 (the last torch wheel for macOS 14.0; installed in the project .venv)

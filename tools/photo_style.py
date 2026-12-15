@@ -10,10 +10,15 @@ plan/photo_plan.json:
   "global": {"lut": "analysis/grade.cube", "lut_strength": 0.85, "exposure": 0.0, "contrast": 1.0,
              "saturation": 1.0, "warmth": 0, "tint": 0, "shadows": 0, "highlights": 0, "fade": 0,
              "vignette": 0.0, "grain": 0, "sharpen": 0.0, "crop": "4:5", "crop_focus": [0.5, 0.5],
-             "max_side": 2160, "format": "jpg", "quality": 92, "remove_bg": false},
+             "max_side": 2160, "format": "jpg", "quality": 92, "remove_bg": false,
+             "remove_bg_model": "isnet-general-use"},
   "images": [{"src": "input/a.jpg", "overrides": {"exposure": 0.2}}],   # optional, default = every image in input/
   "output_dir": "output"
 }
+
+Background removal (remove_bg) uses rembg with an explicitly chosen, permissively licensed model - never rembg's
+default, which needs a paid licence for commercial use. remove_bg_model must be one of BG_MODELS (default
+isnet-general-use, Apache-2.0); the model weights (< 250 MB) download to ~/.u2net on first use.
 
 Usage:
   python3 tools/photo_style.py --job JOB [--preview]   # --preview: first image only + before/after sheet
@@ -32,6 +37,41 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import contact_sheet, die, list_media, need, ok  # noqa: E402
+
+
+# rembg models whose weights are licensed for commercial use (licence of the weights, approx. download size).
+BG_MODELS = {
+    "isnet-general-use": "Apache-2.0, ~180 MB",
+    "birefnet-general-lite": "MIT, ~215 MB",
+    "u2net": "Apache-2.0, ~176 MB",
+    "u2netp": "Apache-2.0, ~5 MB",
+    "u2net_human_seg": "Apache-2.0, ~176 MB",
+    "silueta": "Apache-2.0, ~43 MB",
+}
+DEFAULT_BG_MODEL = "isnet-general-use"
+_bg_sessions: dict = {}
+
+
+def bg_model_name(p: dict) -> str:
+    name = str(p.get("remove_bg_model") or DEFAULT_BG_MODEL)
+    if name not in BG_MODELS:
+        raise ValueError(
+            f"remove_bg_model '{name}' is not allowed: use one of {', '.join(BG_MODELS)} "
+            "(rembg's default and bria-rmbg models need a paid licence for commercial use)"
+        )
+    return name
+
+
+def remove_background(rgb: np.ndarray, model: str):
+    """RGB uint8 array -> RGBA PIL image, with an explicit rembg session for `model` (never rembg's default)."""
+    from rembg import new_session, remove  # type: ignore
+    from PIL import Image
+
+    if model not in BG_MODELS:
+        raise ValueError(f"rembg model '{model}' is not allowed")
+    if model not in _bg_sessions:
+        _bg_sessions[model] = new_session(model)
+    return remove(Image.fromarray(rgb), session=_bg_sessions[model])
 
 
 def curve_lut(p: dict) -> np.ndarray:
@@ -140,6 +180,7 @@ def main():
         outdir = job / "work" / "preview"
     outdir.mkdir(parents=True, exist_ok=True)
     done = []
+    bg_model = None
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         for it in items:
@@ -153,12 +194,17 @@ def main():
             out = outdir / f"{src.stem}_styled.{ 'png' if p.get('remove_bg') else fmt}"
             if p.get("remove_bg"):
                 try:
-                    from rembg import remove  # type: ignore
-                    from PIL import Image
-                    rgba = remove(Image.fromarray(cv2.cvtColor(res, cv2.COLOR_BGR2RGB)))
-                    rgba.save(out)
-                except Exception as e:
+                    model = bg_model_name(p)
+                except ValueError as e:
+                    die(str(e))
+                if model != bg_model:
+                    bg_model = model
+                    print(f"remove_bg: rembg model {model} ({BG_MODELS[model]})", file=sys.stderr)
+                try:
+                    rgba = remove_background(cv2.cvtColor(res, cv2.COLOR_BGR2RGB), model)
+                except ImportError as e:
                     die(f"remove_bg needs 'pip install rembg' ({e})")
+                rgba.save(out)
             elif fmt in ("jpg", "jpeg"):
                 cv2.imwrite(str(out), res, [cv2.IMWRITE_JPEG_QUALITY, int(p.get("quality", 92))])
             else:
@@ -172,7 +218,7 @@ def main():
             pairs += [s, o]
             labels += [f"before {s.name[:18]}", "after"]
         sheet = contact_sheet(pairs, outdir / "before_after.jpg", cols=4 if len(pairs) >= 4 else len(pairs), cell_w=360, labels=labels)
-    ok(outputs=[str(o) for _, o in done], sheet=sheet, preview=a.preview)
+    ok(outputs=[str(o) for _, o in done], sheet=sheet, preview=a.preview, **({"remove_bg_model": bg_model} if bg_model else {}))
 
 
 if __name__ == "__main__":

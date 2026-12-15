@@ -3,7 +3,8 @@ name: sound-designer
 description: Sound design for an edit - places whooshes on transitions, pops on text, impacts on drops, risers before them; chooses the music start point and balances music, voice and SFX. Use for any request about sound effects, music timing or audio balance.
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 skills: sound-design, timeline-edit
-model: inherit
+model: claude-opus-5-5
+effort: medium
 color: yellow
 ---
 

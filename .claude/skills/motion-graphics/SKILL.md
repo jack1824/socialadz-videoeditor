@@ -1,6 +1,6 @@
 ---
 name: motion-graphics
-description: Make animated titles, lower thirds, kinetic text and motion inserts for an edit - built-in transparent title renderer, plus how to hand off to HyperFrames, Remotion, iart motion-skills or Barty-Bart motion-graphics when installed - and place the results on the timeline. Use for any animated graphic request.
+description: Make animated titles, lower thirds, kinetic text and motion inserts for an edit - built-in transparent title renderer, plus how to hand off to HyperFrames, iart motion-skills or Barty-Bart motion-graphics when installed - and place the results on the timeline. Use for any animated graphic request.
 ---
 
 # Motion graphics
@@ -14,11 +14,13 @@ description: Make animated titles, lower thirds, kinetic text and motion inserts
 Options: `--stroke 6 --stroke-color "#000000" --font "Montserrat ExtraBold"` or `--fontfile path.ttf`, `--box ""` for no bar.
 Size the canvas to the text (width ≈ 0.9 × frame width for titles, ≈ 0.6 for lower thirds), then place with `overlays[].width`.
 
-## 2. Add-on engines (use when installed - check `.claude/skills/` and `~/.claude/skills/`)
+## 2. Add-on engines
+In a StyleForge job only the skills the stage lists are loaded: HyperFrames (`hyperframes`, `hyperframes-cli`),
+`lower-thirds` and `animation-principles`. The other rows are for interactive sessions in the repo.
+
 | Need | Add-on | Notes |
 |---|---|---|
 | Kinetic type sequences, captions as design, HTML/CSS/GSAP animation, data viz | **HyperFrames** (`heygen-com/hyperframes`) | `npx hyperframes init <job>/work/graphics/<name>` → edit → `npx hyperframes render`. Needs Node 22.19+. Renders MP4: use as a full-frame insert in `clips`, or ask its skill for a transparent export if supported (check `npx hyperframes render --help`). |
-| React-based motion, templates, charts | **Remotion** skills | Render with `npx remotion render … --codec=prores --prores-profile=4444` for alpha, or vp9 webm with transparent background. |
 | Explainers, lower thirds, chart animation, talking-head B-roll | **iart-ai/motion-skills** | Follow its skill; export to `work/graphics/`. |
 | B-roll timed to speech, object separation, beat-locked hype promos, SFX | **Barty-Bart/motion-graphics** | Its `motion-broll` skill reads a transcript - use `analysis/footage/clipNN_transcript.json`. |
 | 3D objects / product spins | **cloudai-x/threejs-skills** | Build a three.js scene, render frames with HyperFrames or Playwright, encode to webm with alpha. |

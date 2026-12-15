@@ -280,6 +280,28 @@ async function renderTemplate(id, ctl, { keepEdits = false } = {}) {
   await afterRender(id, ctl, ["assemble"]);
 }
 
+// Every Claude run of a job goes through here: the stage gets min(stage cap, job budget left) and its usage
+// (model, effort, cost, modelUsage, turns, duration, denials) is added to job.json - also when it fails or stops.
+export function recordUsage(id, usage) {
+  if (!usage) return;
+  updateJob(id, (j) => {
+    j.cost_usd = Math.round(((j.cost_usd || 0) + (usage.total_cost_usd || 0)) * 10000) / 10000;
+    j.usage = [...(j.usage || []), usage];
+  });
+}
+
+async function claudeRun(id, { jobDir: dir, stage, prompt, abort }) {
+  const spentUsd = readJob(id).cost_usd || 0;
+  try {
+    const res = await runClaudeStage({ jobDir: dir, stage, prompt, emit: (ev) => emit(id, ev), abort, spentUsd });
+    recordUsage(id, res.usage);
+    return res;
+  } catch (e) {
+    recordUsage(id, e.usage);
+    throw e;
+  }
+}
+
 async function claudeStage(id, ctl, stage) {
   const job = readJob(id);
   const dir = jobDir(id);
@@ -293,9 +315,8 @@ async function claudeStage(id, ctl, stage) {
     return;
   }
   const prompt = prompts[stage](job, rel).replaceAll("<python>", PY);
-  const res = await runClaudeStage({ jobDir: dir, stage, prompt, emit: (ev) => emit(id, ev), abort: ctl.abort });
+  const res = await claudeRun(id, { jobDir: dir, stage, prompt, abort: ctl.abort });
   updateJob(id, (j) => {
-    j.cost_usd = Math.round(((j.cost_usd || 0) + res.cost) * 10000) / 10000;
     j.summaries = { ...(j.summaries || {}), [stage]: res.text };
     if (stage === PLAN_STAGE[j.type]) (j.feedback || []).forEach((f) => (f.applied = true));
   });
@@ -489,9 +510,8 @@ export function studioAsk(id, message) {
     const dir = jobDir(id);
     const rel = path.relative(ROOT, dir).split(path.sep).join("/");
     const prompt = prompts.studio(job, rel, message).replaceAll("<python>", PY);
-    const res = await runClaudeStage({ jobDir: dir, stage: "studio", prompt, emit: (ev) => emit(id, ev), abort: ctl.abort });
+    const res = await claudeRun(id, { jobDir: dir, stage: "studio", prompt, abort: ctl.abort });
     updateJob(id, (j) => {
-      j.cost_usd = Math.round(((j.cost_usd || 0) + res.cost) * 10000) / 10000;
       j.studioChat = [...(j.studioChat || []), { role: "claude", text: res.text, at: new Date().toISOString() }];
     });
     await afterRender(id, ctl, ["assemble"]);

@@ -1,26 +1,44 @@
 ---
 name: addon-router
-description: Which installed third-party video skill to use for which job (HyperFrames, ghost-editor, claude-shorts, ffmpeg skills, motion skills, three.js skills, MotionClone, OpenChatCut) and how to bring their output back into a StyleForge job. Use when a request goes beyond StyleForge's own tools or names one of these add-ons.
+description: Which third-party video add-on to use for which request - the ones a StyleForge job session can reach (HyperFrames, lower-thirds, animation-principles) and the ones for interactive sessions only (three.js, explainer and motion skills, ghost-editor, claude-shorts, ffmpeg skills) - and how to bring their output back into a job. Use when a request goes beyond StyleForge's own tools or names an add-on.
 ---
 
 # Add-on router
 
-Check what's installed first: `ls .claude/skills ~/.claude/skills` and `ls vendor/`. Only use an add-on that exists.
 Every add-on's output must come back as a file in `<job>/work/graphics/`, `<job>/work/sfx/` or `<job>/input/` and be
 referenced from `plan/edit_plan.json`, so the studio timeline and the final render stay the single source of truth.
 
-| Request | Use | How it fits |
-|---|---|---|
-| Rich animated titles, kinetic type, HTML/GSAP motion, data viz | **hyperframes** | render inserts/overlays → `work/graphics/` (motion-graphics skill) |
-| Explainer scenes, lower thirds, chart animation | **motion-skills** (iart-ai) | same |
-| Speech-timed motion B-roll, object cut-outs, hype promo, beat SFX | **motion-graphics** (Barty-Bart) | same; SFX → `work/sfx/` |
-| Motion Video Director workflow (planning + headless Chrome render) | **motion-video-director** (Miftahul-Islam-Efaz/Motion-graphics-skill) | same; note: no open-source licence stated |
-| 3D product shots / scenes | **threejs-*** skills | render frames → webm with alpha |
-| Talking-head take → finished reel in one of 19 named styles | **ghost-editor** (global: `~/.claude/skills/ghost-editor`) | standalone pipeline (Mac-first). Installed globally because its scripts hardcode that path; run its commands with `python3` from the StyleForge venv (`PATH=.venv/bin:$PATH`). Use when the user asks for a ghost-editor style; import its output into `input/` and place as a clip if further editing is wanted. `vendor/ghost-editor` is only a repo copy, so don't run it from there |
-| Long video → several shorts with animated captions | **claude-shorts** (AgriciDaniel) | standalone; its exports go to `input/` for StyleForge polishing |
-| Raw ffmpeg recipes (GIF, compress, platform presets) | **ffmpeg-skill** (kajisho5) / **ffmpeg-usage** (ychoi-kr) | fine for one-off conversions; StyleForge renders still go through `render_edl.py` |
-| Reproduce a reference's *camera motion* in newly generated footage | **MotionClone** (`vendor/MotionClone`) | research code: needs an NVIDIA GPU, conda env and ~10 GB of models; generates new clips (AnimateDiff/SD1.5), it does not edit footage. Put results in `input/` |
-| A full NLE timeline UI with its own agent | **OpenChatCut** (`vendor/OpenChatCut`) | separate app (AGPL-3.0); StyleForge's studio already covers the timeline for these jobs |
+## Reachable from job sessions
 
-Downloading: `yt-dlp` is already wired in (`tools/fetch_reference.py`). Speech-to-text: StyleForge uses faster-whisper;
-`openai-whisper` works too but is slower on CPU.
+Job sessions (the orchestrator's stages and the studio's Ask) load only their stage's skills (`orchestrator/stages.mjs`)
+and may run only `tools/*.py`, ffmpeg/ffprobe, `npx hyperframes` and read-only helpers (`orchestrator/policy.mjs`).
+
+| Request | Use | Loaded in stage |
+|---|---|---|
+| Rich animated titles, kinetic type, HTML/CSS/GSAP motion, data viz | **hyperframes** + **hyperframes-cli** (`npx -y hyperframes@0.8.159`) | plan (motion pass), motion, studio (via motion-designer) |
+| Lower thirds, name straps, corner bugs | **lower-thirds** | plan, motion |
+| Motion that feels stiff, floaty or cheap | **animation-principles** | motion |
+| Quick titles without an add-on | `tools/make_title.py` (motion-graphics skill) | plan, motion, studio |
+| Sound effects | `tools/make_sfx.py` (sound-design skill) | plan, sound, studio |
+
+## Interactive sessions only
+
+Not loaded in job sessions. Use them from an interactive `claude` session in the repo, then copy the result into the job
+folder and reference it from the plan.
+
+- Project add-ons on disk (`.claude/skills/`): `threejs-*` (3D scenes; render frames, encode webm with alpha),
+  `explainer-*`, `animated-infographic`, `chart-animation`, `motion-broll`, `talking-head-b-roll`, `object-separation`
+  (SAM 2), `sound-effects` (its loudness target differs from sound-design), `media-use`, `motion-art-direction`,
+  `style-sampling`, `reverse-any-video`, `repo-launch-video`, `javascript-animation`, `hyperframes-registry`,
+  `ffmpeg-usage` (one-off conversions; StyleForge renders still go through `render_edl.py`).
+- `remotion-video`: Remotion needs macOS 15 and this Mac runs macOS 14.0, so it cannot render here. The Remotion plugin
+  is no longer enabled in the repo settings (it stays installed at user scope).
+- Global skills (`~/.claude/skills/`): **ghost-editor** (talking-head take -> finished reel in one of 19 styles; its scripts
+  hardcode that path; run them with the venv python, `PATH=.venv/bin:$PATH`; `vendor/ghost-editor` is only a repo copy),
+  **claude-shorts** (long video -> several shorts with animated captions), **ffmpeg-skill** (kajisho5, ffmpeg recipes).
+- Not installed (repo copies in `vendor/` only): **MotionClone** (generates new clips; needs an NVIDIA GPU, ~10 GB of
+  models), **OpenChatCut** (separate AGPL-3.0 NLE app; the studio covers the timeline).
+- Motion Video Director (Miftahul-Islam-Efaz/Motion-graphics-skill): no open-source licence stated.
+
+Downloading: the orchestrator fetches references (`tools/fetch_reference.py`, yt-dlp) in the prepare stage; job sessions
+cannot download. Speech-to-text: StyleForge uses faster-whisper.

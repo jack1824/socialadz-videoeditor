@@ -3,7 +3,7 @@ name: photo-editor
 description: Recreates a reference photo look (from reference photos or frames of a reference video) on the user's photos - builds a LUT, writes plan/photo_plan.json, previews one image, then batch-processes. Use for photo jobs.
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 skills: color-match, photo-style
-model: inherit
+model: claude-opus-5-5
 color: orange
 ---
 
