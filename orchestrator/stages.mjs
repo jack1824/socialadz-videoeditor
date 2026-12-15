@@ -14,9 +14,16 @@ import { ROOT, MODEL, JOB_BUDGET_USD, STAGE_BUDGETS_USD, MIN_STAGE_BUDGET_USD } 
 // Skills an agent preloads (its frontmatter `skills:`) stay switched on for that agent.
 // effort: reasoning effort of the stage session (high for brief/plan/critic, medium otherwise). Agents without an
 //   `effort:` line inherit it; motion-designer and sound-designer pin medium in their frontmatter.
-// budget: key into STAGE_BUDGETS_USD (config.mjs). render/fix use the repair cap until T05 makes render deterministic.
+// budget: key into STAGE_BUDGETS_USD (config.mjs).
+// topLevel: the stage's own agent (agents[0]) runs as the session itself: its prompt (.claude/agents/<name>.md body)
+//   is appended to the system prompt and the Agent tool is off, so no coordinator relays the work (T05/T06).
+// denyScripts: tools/*.py the stage's session may not run (the job policy refuses them), e.g. render_edl.py where the
+//   orchestrator renders after the stage.
+// maxTurns: turn cap of the stage (default SF_MAX_TURNS).
+// The video render is not a Claude stage: pipeline.mjs `finish` runs the tools; `repair` runs only when a tool fails.
 const VIDEO_EDITOR_SKILLS = ["render-edit", "plan-edit", "color-match", "social-captions"];
 const PHOTO_SKILLS = ["color-match", "photo-style"];
+const NO_RENDER = ["render_edl.py"];
 
 export const STAGES = {
   analyze: { agents: ["style-analyst"], skills: ["analyze-reference"], effort: "medium", budget: "analyze" },
@@ -36,12 +43,11 @@ export const STAGES = {
     budget: "motion",
   },
   sound: { agents: ["sound-designer"], skills: ["sound-design", "timeline-edit"], effort: "medium", budget: "sound" },
-  render: { agents: ["video-editor"], skills: VIDEO_EDITOR_SKILLS, effort: "medium", budget: "repair" },
-  fix: { agents: ["video-editor"], skills: VIDEO_EDITOR_SKILLS, effort: "medium", budget: "repair" },
-  repair: { agents: ["video-editor"], skills: ["render-edit", "plan-edit"], effort: "medium", budget: "repair" },
+  // One Claude session when a deterministic step (validation, render, QC hard check) fails; the orchestrator retries once.
+  repair: { agents: ["video-editor"], skills: VIDEO_EDITOR_SKILLS, effort: "medium", budget: "repair", topLevel: true, denyScripts: NO_RENDER, maxTurns: 20 },
   review: { agents: ["qc-reviewer"], skills: ["qc-check"], effort: "high", budget: "critic" },
   studio: {
-    agents: ["edit-planner", "motion-designer", "sound-designer", "video-editor"],
+    agents: ["edit-planner", "motion-designer", "sound-designer"],
     skills: ["timeline-edit", "plan-edit", "motion-graphics", "sound-design"],
     effort: "medium",
     budget: "studio",
@@ -108,6 +114,21 @@ export function stopMessage(stage, subtype, { costUsd = 0, budget = null, maxTur
 // Skills Claude Code itself adds on this machine (from its built-in plugins) that disableBundledSkills leaves on.
 // Found with `node doctor.mjs --sessions`; add a name here if a new one shows up in a job's session event.
 export const EXTRA_SKILLS_OFF = ["design", "doctor", "plugin-authoring"];
+
+/** The agent whose prompt the stage's session runs with (top-level stages), else null. */
+export function stageAgent(stage) {
+  const s = stageInfo(stage);
+  return s.topLevel ? s.agents[0] || null : null;
+}
+
+/** Body of .claude/agents/<name>.md without its frontmatter ("" if missing). */
+export function agentPrompt(agent, root = ROOT) {
+  try {
+    return fs.readFileSync(path.join(root, ".claude", "agents", `${agent}.md`), "utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
+  } catch {
+    return "";
+  }
+}
 
 export function stageInfo(stage) {
   const s = STAGES[stage];

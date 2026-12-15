@@ -32,7 +32,14 @@ export const STAGE_BUDGETS_USD = Object.fromEntries(
 );
 // A stage is not started with less than this left in the job budget.
 export const MIN_STAGE_BUDGET_USD = 0.05;
-export const MAX_FIX_ROUNDS = Number(process.env.SF_MAX_FIX_ROUNDS || 2);
+// Automatic fix rounds after the deterministic QC (tools/qc.py) finds technical failures: one Claude repair + re-render
+// each. Taste notes from QC and the critic never trigger a round; they go to the user.
+export const MAX_FIX_ROUNDS = (() => {
+  const n = Number(process.env.SF_MAX_FIX_ROUNDS);
+  return process.env.SF_MAX_FIX_ROUNDS != null && process.env.SF_MAX_FIX_ROUNDS !== "" && Number.isInteger(n) && n >= 0 ? n : 1;
+})();
+// The critic (qc-reviewer, a Claude stage) after the deterministic QC. SF_CRITIC=off skips it (no Claude after approval).
+export const CRITIC_ENABLED = !/^(0|off|false|no)$/i.test(String(process.env.SF_CRITIC ?? "").trim());
 
 fs.mkdirSync(JOBS_DIR, { recursive: true });
 fs.mkdirSync(STYLES_DIR, { recursive: true });

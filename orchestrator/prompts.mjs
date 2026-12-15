@@ -1,5 +1,5 @@
-// Stage prompts. Each stage hands the work to one project subagent (.claude/agents/*.md)
-// so the main session stays a thin coordinator and every specialist starts with a clean context.
+// Stage prompts. Top-level stages (stages.mjs `topLevel`: repair, and plan/motion/sound from T06) run the specialist as
+// the session itself; the others hand the work to one project subagent (.claude/agents/*.md).
 
 const brief = (job) => {
   const o = job.options || {};
@@ -29,10 +29,9 @@ The user is working in the timeline studio and asks:
 The current timeline is ${rel}/plan/edit_plan.json (the user may have edited it by hand - keep their manual changes unless the
 request says otherwise). ${rel}/work/timeline.json has each clip's start time in the output.
 Pick the right specialist and delegate (one or more, in order):
-- cuts, order, pacing, trims, transitions, zooms, captions, text → \`edit-planner\`
+- cuts, order, pacing, trims, transitions, zooms, captions, text, colour/look (grade, named looks) → \`edit-planner\`
 - animated titles, lower thirds, kinetic type, graphics, B-roll motion inserts → \`motion-designer\`
 - sound effects, music choice/offset, ducking, beat timing → \`sound-designer\`
-- colour/look → \`video-editor\` (grade/look values only, no full render)
 Every change must land in ${rel}/plan/edit_plan.json (valid JSON, schema in the plan-edit and timeline-edit skills).
 Then run: <python> tools/render_edl.py --job ${rel} --stage assemble   (rough cut for the studio preview; do NOT run finish).
 Reply in at most 5 lines: what changed, at which times.`,
@@ -59,24 +58,41 @@ If the style profile shows animated text/graphics, then use the \`motion-designe
 (or the brief asks for them), use the \`sound-designer\` subagent - both edit the same plan (GRAPHICS / SFX tracks).` +
     finish(`plan_summary.md, edit_plan.json and work/stills/stills_sheet.jpg`),
 
-  render: (job, rel) => `Job folder: ${rel}
+  // The video render is deterministic (pipeline.mjs `finish`). This runs only when a deterministic step failed:
+  // ctx = { for: stage being repaired, kind: "tool" | "validate" | "qc", command, error, issues }.
+  repair: (job, rel, ctx = {}) => {
+    const what = {
+      tool: "A render step that the orchestrator runs without Claude failed.",
+      validate: "The edit plan failed validation, so the orchestrator could not render it.",
+      qc: "The finished video failed technical QC checks (tools/qc.py).",
+    }[ctx.kind] || "A deterministic step failed.";
+    const detail = [
+      ctx.command ? `Failing command: ${ctx.command}` : "",
+      ctx.error ? `Error output (end):\n"""\n${String(ctx.error).slice(-2000)}\n"""` : "",
+      ctx.issues?.length ? `Failed checks:\n${ctx.issues.map((i) => `- ${i}`).join("\n")}` : "",
+    ].filter(Boolean).join("\n");
+    return `Job folder: ${rel}
 ${brief(job)}
 
-The user APPROVED the plan in ${rel}/plan/edit_plan.json. Use the \`video-editor\` subagent to produce the final video
-(grade → assemble → captions if enabled → stills check → finish). Output path is plan.output.path (default ${rel}/output/final.mp4).` +
-    finish("the output video"),
+REPAIR ONLY. ${what}
+${detail}
+
+Find the cause and fix it with the smallest change, normally in ${rel}/plan/edit_plan.json (bad times, a wrong or missing file
+path, invalid JSON, an unsupported value), or by rebuilding a missing input the plan needs (the LUT; see your role). Keep every
+creative decision of the approved plan. Check the plan is still valid JSON afterwards (tools/jsonq.py ${rel}/plan/edit_plan.json --keys).
+Do NOT run tools/render_edl.py and do not touch output/: the orchestrator re-runs the failed step once after you finish.
+If it cannot be fixed from the plan (footage the user must supply, a tool bug), change nothing and say why.
+Reply in at most 5 lines: the cause, what you changed (or why nothing), and anything the user should know.`;
+  },
 
   review: (job, rel) => `Job folder: ${rel}
 ${brief(job)}
 
-Use the \`qc-reviewer\` subagent to review the finished output against the plan and the reference. It must write ${rel}/qc/review.json.` +
+Use the \`qc-reviewer\` subagent to review the finished output against the plan and the reference. The orchestrator already
+ran tools/qc.py: its measurements are in ${rel}/qc/qc_report.json and ${rel}/qc/output_contact_sheet.jpg (do not re-run it).
+It must write ${rel}/qc/review.json. Its fixes are shown to the user as notes (no automatic fix round), so list only concrete
+plan changes.` +
     finish(`${rel}/qc/review.json`),
-
-  fix: (job, rel) => `Job folder: ${rel}
-${brief(job)}
-
-QC requested fixes in ${rel}/qc/review.json. Use the \`video-editor\` subagent to apply exactly those fixes to the plan and
-re-run only the render stages they affect, overwriting the output.` + finish("the updated output video"),
 
   photo_plan: (job, rel) => `Job folder: ${rel}
 ${brief(job)}

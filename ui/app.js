@@ -16,8 +16,8 @@ const STAGES = {
     ["analyze", "Read style", "style-analyst"],
     ["plan", "Plan cuts", "edit-planner"],
     ["approval", "Your OK", "approve or change"],
-    ["render", "Render", "video-editor"],
-    ["review", "QC", "qc-reviewer"],
+    ["finish", "Render", "local; Claude only repairs"],
+    ["qc", "QC", "checks + qc-reviewer"],
     ["done", "Done", ""],
   ],
   photo: [
@@ -57,7 +57,12 @@ const statusText = (job) => (job.status === "awaiting_approval" && (job.type ===
 const STAGE_EXTRA = {
   fix: "Fixes", photo_fix: "Fixes", render_preview: "Preview render", render_stills: "Stills", render_finish: "Finish render",
   render_final: "Render final", studio_ask: "Studio change", template_render: "Re-render template",
+  render: "Render", review: "Critic", repair: "Repair (Claude)",
 };
+// Stages drawn on another stage's frame of the strip: sub-steps, and stage names of jobs made before the
+// deterministic render (render, fix). A repair shows on the step it repairs.
+const STRIP_ALIAS = { review: "qc", fix: "qc", render: "finish", photo_fix: "photo_review" };
+const stripStage = (job) => (job.stage === "repair" ? (job.repair_for === "qc" ? "qc" : job.repair_for || "finish") : STRIP_ALIAS[job.stage] || job.stage);
 function stageName(stage, flow) {
   const hit = (list) => list?.find((s) => s[0] === stage)?.[1];
   return hit(STAGES[flow]) || STAGE_EXTRA[stage] || Object.values(STAGES).map(hit).find(Boolean) || String(stage || "").replace(/_/g, " ");
@@ -833,9 +838,8 @@ function strip(job) {
   const flow = flowOf(job);
   const stages = STAGES[flow];
   const order = stages.map((s) => s[0]);
-  const cur = job.status === "done" ? "done" : job.status === "awaiting_approval" ? "approval" : job.stage || "prepare";
+  const cur = job.status === "done" ? "done" : job.status === "awaiting_approval" ? "approval" : stripStage(job) || "prepare";
   let idx = order.indexOf(cur);
-  if (["fix", "photo_fix"].includes(cur)) idx = order.indexOf(job.type === "photo" ? "photo_review" : "review");
   if (["template", "studio"].includes(flow) && idx < 0) idx = order.indexOf("approval"); // studio actions (re-render, final render)
   return `<div class="strip" role="list" aria-label="Progress">` + stages.map(([k, name, who], i) => {
     let cls = "";
