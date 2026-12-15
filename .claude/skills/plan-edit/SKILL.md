@@ -81,6 +81,8 @@ Field notes
 - `texts[].y` and `captions.style.y` are the vertical centre as a fraction of height. Leave them out for the profile
   defaults (texts: middle of the upper third of the safe zone; captions: middle of its lower third). Any value you set
   must keep the whole text inside the profile's safe zone; finish and stills list `safe_zone_warnings`.
+- `texts[].behind_subject` / `overlays[].behind_subject`: `true` puts that element BEHIND the person (Apple Vision person
+  mask of the cut; people only; each marked time range under 5 s, else it is drawn on top and finish says why).
 - `overlays` = GRAPHICS track (motion-graphics skill): output-time `start/end`, centre `x/y`, `width` as a fraction of frame width.
   Text and logos inside a graphic stay inside the profile's safe zone; full-frame effects (width ≥ 0.95) are exempt.
   PNG / alpha WebM / ProRes 4444 keep transparency. Drawn above the grade, below text and captions.

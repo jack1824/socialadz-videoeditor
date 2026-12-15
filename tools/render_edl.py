@@ -511,23 +511,28 @@ def look_chain(job: Path, plan: dict) -> list[str]:
     return vf or ["null"]
 
 
-def text_chain(job: Path, plan: dict) -> list[str]:
-    """Text overlays + burned captions (drawn last, on top of everything)."""
-    vf = []
+def drawtext_filter(job: Path, plan: dict, k: int, t: dict) -> str:
     H = plan["output"]["height"]
-    for k, t in enumerate(plan.get("texts") or []):
-        tf = job / "work" / f"text_{k}.txt"
-        tf.parent.mkdir(parents=True, exist_ok=True)
-        tf.write_text(str(t.get("text", "")))
-        size = int(t.get("size", round(H * 0.045)))
-        x = t.get("x", "center")
-        xs = "(w-text_w)/2" if x == "center" else f"w*{float(x):.3f}-text_w/2"
-        ys = f"h*{float(t['y'] if t.get('y') is not None else platforms.text_y(profile_of(job, plan))):.3f}-text_h/2"
-        font = f":fontfile='{esc_rel(job, rp(job, t['fontfile']))}'" if t.get("fontfile") else f":font='{t.get('font', 'Sans')}'"
-        box = ":box=1:boxcolor=black@0.55:boxborderw=18" if t.get("box") else ""
-        vf.append(f"drawtext=textfile='{esc_rel(job, tf)}'{font}:fontsize={size}:fontcolor={t.get('color', 'white')}"
-                  f":borderw={int(t.get('stroke', 4))}:bordercolor=black@0.85{box}:x={xs}:y={ys}"
-                  f":enable='between(t,{float(t.get('start', 0)):.3f},{float(t.get('end', 9999)):.3f})'")
+    tf = job / "work" / f"text_{k}.txt"
+    tf.parent.mkdir(parents=True, exist_ok=True)
+    tf.write_text(str(t.get("text", "")))
+    size = int(t.get("size", round(H * 0.045)))
+    x = t.get("x", "center")
+    xs = "(w-text_w)/2" if x == "center" else f"w*{float(x):.3f}-text_w/2"
+    ys = f"h*{float(t['y'] if t.get('y') is not None else platforms.text_y(profile_of(job, plan))):.3f}-text_h/2"
+    font = f":fontfile='{esc_rel(job, rp(job, t['fontfile']))}'" if t.get("fontfile") else f":font='{t.get('font', 'Sans')}'"
+    box = ":box=1:boxcolor=black@0.55:boxborderw=18" if t.get("box") else ""
+    return (f"drawtext=textfile='{esc_rel(job, tf)}'{font}:fontsize={size}:fontcolor={t.get('color', 'white')}"
+            f":borderw={int(t.get('stroke', 4))}:bordercolor=black@0.85{box}:x={xs}:y={ys}"
+            f":enable='between(t,{float(t.get('start', 0)):.3f},{float(t.get('end', 9999)):.3f})'")
+
+
+def text_chain(job: Path, plan: dict) -> list[str]:
+    """Text overlays + burned captions (drawn last, on top of everything). Texts drawn behind the subject are not
+    here: video_graph draws them under the person mask."""
+    behind = behind_subject(job, plan)
+    vf = [drawtext_filter(job, plan, k, t) for k, t in enumerate(plan.get("texts") or [])
+          if not (behind and t.get("behind_subject"))]
     cap = plan.get("captions") or {}
     ass = rp(job, cap.get("file")) if cap.get("file") else job / "work" / "captions.ass"
     if cap.get("enabled") and ass and ass.exists():
@@ -540,29 +545,82 @@ def text_chain(job: Path, plan: dict) -> list[str]:
     return vf
 
 
-def video_graph(job: Path, plan: dict, first_input: int) -> tuple[list[str], list[str], str]:
+# ---------------------------------------------------------------- text / graphics behind the subject (T27)
+def behind_subject(job: Path, plan: dict) -> dict | None:
+    """The person mask for texts[]/overlays[] marked "behind_subject": true, made once per cut with Apple Vision
+    (tools/subject_mask.py, cached in work/masks/). None when nothing is marked or the mask cannot be made (then the
+    elements are drawn on top as usual and plan["_behind_note"] says why)."""
+    if "_behind" in plan:
+        return plan["_behind"]
+    plan["_behind"] = None
+    items = [t for t in plan.get("texts") or [] if t.get("behind_subject")] + \
+            [o for o in plan.get("overlays") or [] if o.get("behind_subject")]
+    if not items:
+        return None
+    asm = job / "work" / "assembled.mp4"
+    if not asm.exists():
+        plan["_behind_note"] = "behind_subject needs work/assembled.mp4 (run --stage assemble first)"
+        return None
+    import subject_mask as SM
+    spans = merge_segments([(float(i.get("start", 0)), float(i.get("end", i.get("start", 0) + 2))) for i in items], 0.0)
+    long = [f"{a:.2f}-{b:.2f}" for a, b in spans if b - a > SM.MAX_RANGE + 1e-6]
+    if long:
+        plan["_behind_note"] = (f"behind_subject ranges {long} are longer than {SM.MAX_RANGE:g} s: drawn on top instead "
+                                "(person masks are limited to short ranges)")
+        return None
+    st = asm.stat()
+    key = {"ranges": [[a, b] for a, b in spans], "assembled": [st.st_size, st.st_mtime_ns], "scale": 0.5,
+           "quality": "balanced"}
+    mdir = job / "work" / "masks"
+    mask, meta = mdir / "subject.mkv", mdir / "subject.json"
+    try:
+        if mask.exists() and meta.exists() and json.loads(meta.read_text()).get("key") == key:
+            plan["_behind"] = {**json.loads(meta.read_text()), "mask": str(mask), "cached": True}
+            return plan["_behind"]
+    except (OSError, json.JSONDecodeError):
+        pass
+    if not SM.vision_available():
+        plan["_behind_note"] = "behind_subject needs Apple Vision (pyobjc-framework-Vision): drawn on top instead"
+        return None
+    try:
+        res = SM.make_mask(asm, [(a, b) for a, b in spans], mask, 0.5, "balanced")
+    except SystemExit:
+        plan["_behind_note"] = "the person mask could not be made: behind_subject elements are drawn on top"
+        return None
+    write_json(meta, {"key": key, **res})
+    plan["_behind"] = {"key": key, **res, "mask": str(mask), "cached": False}
+    return plan["_behind"]
+
+
+def video_graph(job: Path, plan: dict, first_input: int, seek: float | None = None) -> tuple[list[str], list[str], str]:
     """Build the finished-picture graph on input 0.
     Returns (extra ffmpeg input args, filter_complex parts, output label).
-    Overlay graphics (plan.overlays) are extra inputs starting at index `first_input`."""
+    Overlay graphics (plan.overlays) are extra inputs starting at index `first_input`. Elements marked
+    behind_subject are drawn on the picture first and the person (picture x person mask) is laid back on top.
+    seek: the time input 0 starts at (stills), so the mask input is seeked the same way."""
     W, H = int(plan["output"]["width"]), int(plan["output"]["height"])
     args: list[str] = []
     parts = [f"[0:v]{','.join(look_chain(job, plan))}[vg0]"]
     cur = "vg0"
     idx = first_input
-    for k, ov in enumerate(all_overlays(job, plan)):
+    behind = behind_subject(job, plan)
+    overlays = all_overlays(job, plan)
+
+    def add_overlay(k: int, ov: dict):
+        nonlocal cur, idx
         src = rp(job, ov.get("src"))
         if not src or not src.exists():
             die(f"overlay {k}: source not found: {ov.get('src')}")
         start = float(ov.get("start", 0))
         end = float(ov.get("end", start + 2))
         if src.suffix.lower() in IMAGE_EXT:
-            args += ["-loop", "1", "-t", f"{end:.3f}", "-i", str(src.resolve())]
+            args.extend(["-loop", "1", "-t", f"{end:.3f}", "-i", str(src.resolve())])
         else:
             if src.suffix.lower() == ".webm":  # use libvpx so VP8/VP9 alpha channels survive decoding
                 codec = next((st.get("codec_name") for st in ffprobe(src).get("streams", []) if st.get("codec_type") == "video"), "")
                 if codec in ("vp9", "vp8"):
-                    args += ["-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx"]
-            args += ["-i", str(src.resolve())]
+                    args.extend(["-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx"])
+            args.extend(["-i", str(src.resolve())])
         w = float(ov.get("width", 1.0))          # fraction of frame width
         x, y = float(ov.get("x", 0.5)), float(ov.get("y", 0.5))  # centre, fractions
         op = float(ov.get("opacity", 1.0))
@@ -577,6 +635,26 @@ def video_graph(job: Path, plan: dict, first_input: int) -> tuple[list[str], lis
                      f":enable='between(t,{start:.3f},{end:.3f})'[vg{k + 1}]")
         cur = f"vg{k + 1}"
         idx += 1
+
+    if behind:
+        parts.append(f"[{cur}]split=2[vbk][vsj]")
+        cur = "vbk"
+        for k, ov in enumerate(overlays):
+            if ov.get("behind_subject") and not ov.get("_logo"):
+                add_overlay(k, ov)
+        texts = [drawtext_filter(job, plan, k, t) for k, t in enumerate(plan.get("texts") or []) if t.get("behind_subject")]
+        if texts:
+            parts.append(f"[{cur}]{','.join(texts)}[vbt]")
+            cur = "vbt"
+        args.extend((["-ss", f"{seek:.3f}"] if seek is not None else []) + ["-i", str(Path(behind["mask"]).resolve())])
+        parts.append(f"[{idx}:v]scale={W}:{H},format=gray[vmk]")
+        parts.append("[vsj]format=yuva420p[vsa];[vsa][vmk]alphamerge[vsubj]")
+        parts.append(f"[{cur}][vsubj]overlay=eof_action=pass:format=auto[vbm]")
+        cur = "vbm"
+        idx += 1
+    for k, ov in enumerate(overlays):
+        if not (behind and ov.get("behind_subject") and not ov.get("_logo")):
+            add_overlay(k, ov)
     post = text_chain(job, plan) + ["format=yuv420p"]
     parts.append(f"[{cur}]{','.join(post)}[vout]")
     return args, parts, "vout"
@@ -920,6 +998,8 @@ def finish(job: Path, plan: dict) -> dict:
             "loudness": {"target_lufs": target, **loud},
             "file": {**stats, "max_bitrate_mbps": cap or None, "encode_s": enc_s}, "audio": ainfo,
             "captions_srt": str(srt) if srt else None,
+            "behind_subject": ({k: v for k, v in plan["_behind"].items() if k != "key"} if plan.get("_behind")
+                               else plan.get("_behind_note")),
             "brand": ({"name": brand_of(job, plan).get("name"), "logo": bool(logo_overlay(job, plan)),
                        "target_lufs": target, "target_from": "plan" if au.get("target_lufs") is not None else "brand"}
                       if brand_of(job, plan) else None),
@@ -985,12 +1065,12 @@ def stills(job: Path, plan: dict, times: list[float], guides: bool = False) -> d
     sd = job / "work" / "stills"
     sd.mkdir(parents=True, exist_ok=True)
     paths = []
-    vargs, vparts, vlabel = video_graph(job, plan, 1)
-    if guides:  # outline the platform safe zone on the stills (never in the render)
-        r = platforms.safe_rect(profile_of(job, plan), int(plan["output"]["width"]), int(plan["output"]["height"]))
-        vparts = vparts + [f"[{vlabel}]drawbox=x={r['x0']}:y={r['y0']}:w={r['w']}:h={r['h']}:color=red@0.8:t=4[vguide]"]
-        vlabel = "vguide"
     for k, t in enumerate(times):
+        vargs, vparts, vlabel = video_graph(job, plan, 1, seek=t)
+        if guides:  # outline the platform safe zone on the stills (never in the render)
+            r = platforms.safe_rect(profile_of(job, plan), int(plan["output"]["width"]), int(plan["output"]["height"]))
+            vparts = vparts + [f"[{vlabel}]drawbox=x={r['x0']}:y={r['y0']}:w={r['w']}:h={r['h']}:color=red@0.8:t=4[vguide]"]
+            vlabel = "vguide"
         p = sd / f"still_{k:02d}.jpg"
         cmd = ["ffmpeg", "-y", "-v", "error", "-copyts", "-ss", f"{t:.3f}", "-i", str(asm.resolve()), *vargs,
                "-filter_complex", ";".join(vparts), "-map", f"[{vlabel}]", "-frames:v", "1", "-q:v", "2", str(p.resolve())]

@@ -31,6 +31,11 @@ Always copy the final file into `<job>/work/graphics/` so the studio library sho
 - Overlay (transparent, on top of footage): `plan.overlays.append({src, start, end, x:0.5, y:0.18, width:0.85, fade:0.15})`.
 - Opaque full-frame insert: add to `plan.clips` with `duration` at the right index (shifts everything after it).
 - Text that only needs to appear (no animation) can stay a `texts[]` item - cheaper.
+- Behind the person ("text behind subject"): add `"behind_subject": true` to the overlay or `texts[]` item. The renderer
+  draws it on the picture and lays the person back on top, using an Apple Vision person mask made from the cut
+  (`tools/subject_mask.py`, cached in `work/masks/`). Only for people (not objects), each marked range under 5 s
+  (longer ones are drawn on top, with a note), about 0.5 s of work per second of 1080p. Big bold titles that the
+  person half-covers read best; check the moment on stills (`render_edl.py --stage stills --times ...`).
 
 ## 4. Taste
 Match the reference: same weight/case, same colour family as captions/grade, same placement. One idea per graphic,

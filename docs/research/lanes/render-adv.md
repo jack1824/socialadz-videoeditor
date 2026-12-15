@@ -146,3 +146,41 @@ Follow-ups
    the rough cut when preflight's `landscape` info fired.
 3. `ui/studio.js` (ui lane): show the focus point (or the path as a line over the clip) on the preview and let the
    user drag it (writes `focus_x/focus_y` and removes `focus_path`).
+
+## T27: Subject mask for text-behind-subject (Apple Vision only, opt-in)
+
+What changed
+- `tools/subject_mask.py` (new): Apple Vision `VNGeneratePersonSegmentationRequest` (macOS 12+, no model download)
+  through PyObjC; one request reused for every frame; writes a full-length grey FFV1 mask video (white = person) at
+  half the media size, segmenting only frames inside `--ranges` (each <= 5 s, else refused) and writing black
+  elsewhere. `--media/--ranges/--out` or `--clip/--in/--out-time/--mask-out`; `--quality fast|balanced|accurate`,
+  `--segment-width` (what Vision sees, default 540 px). No rembg (its default model is paid for commercial use), no
+  MatAnyone, RobustVideoMatting or SAM: nothing is downloaded.
+- `tools/render_edl.py`: `texts[].behind_subject` and `overlays[].behind_subject`: `behind_subject()` makes (or reuses,
+  keyed by the ranges and the cut's size/mtime) `work/masks/subject.mkv`; `video_graph()` splits the graded picture,
+  draws the marked overlays and texts on one branch, alphamerges the other branch with the mask (the person) and
+  overlays it back on top, then the normal overlays, texts and captions. Stills seek the mask with the picture. Ranges
+  over 5 s, no Vision or no assembled cut: the elements are drawn on top and finish's `behind_subject` says why;
+  otherwise it reports the mask, frames and timing. `drawtext_filter()` factored out of `text_chain()`.
+- Skills: plan-edit, motion-graphics. Tests: `tests/test_mask.py` (new, 4): range rules; compositing with a known
+  mask in the cache (title hidden exactly where the mask is, visible elsewhere; stills work); a 6.5 s range is drawn
+  on top with a note; a Vision person-mask test that runs when `SF_TEST_PERSON_CLIP` points at a clip with a person
+  (run here with the gym clip b.mp4: passes).
+
+Acceptance (gym b.mp4, one person in a mirror; yellow title "BEHIND" across the chest, 0.3-2.8 s, 540x960)
+- Title pixels over the person (Vision mask > 50%) at 1.5 s: **6,818 drawn on top -> 1 with behind_subject**; title
+  pixels elsewhere 13,124 -> 12,565 (visible; the small loss is the mask's soft edge and two reflected people at the
+  left, whom the mask also treats as people).
+- Timing on this MacBook Air (segmentation only, 30 fps 1080x1920 source): balanced 14.5 ms/frame = **0.44 s per
+  second of video** (Vision fed 540 px) / 0.48 s (fed 1080 px); accurate 45.9 ms/frame = 1.38 s per second / 1.53 s.
+  A whole behind-subject render of 3 s at 540x960 took 2.8 s vs 1.2 s without.
+- No model with a non-commercial or paid licence was downloaded (Vision ships with macOS).
+- `scripts/check.sh`: passes.
+
+Follow-ups
+1. `ui/studio.js` (ui lane): a "Behind the person" toggle on texts and graphics (sets `behind_subject`), greyed out
+   for ranges over 5 s.
+2. `.claude/agents/motion-designer.md` (director): "Title behind the person: set behind_subject (motion-graphics skill);
+   only with one clear person, ranges under 5 s."
+3. `tools/qc.py` (lead/director): the safe-zone ink scan draws behind-subject texts under the person too (it renders
+   through video_graph), so text hidden by the person counts as not drawn; fine for the safe-zone check.
