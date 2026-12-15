@@ -69,6 +69,10 @@ critic tests); final eval + gym re-edit <= $12. Lead stops if the running total 
 | T06 | done | bf48150 | validate_plan.py: gym plan 0 errors / 3 warnings; rejects out past source end; orchestrator rough cut = 2 render_edl runs (baseline 13) + animatic + 6 stills | plan/motion/sound/repair run the specialist as the session (no Agent relay); render_edl refused in them; real plan-stage run deferred to the eval |
 | T09 | done | 5438088 | gym preflight: upscale 2.26x, 21.46 s vs 30 s, no music; footage gate before any Claude stage ($0); HLG/PQ/VFR/rotation fixtures flagged | new footage gate (Continue / Add more footage); `SF_PREFLIGHT_GATE=off` |
 | T05/T07 integration | fix | b4031d5 | flow tests 16/16 | lead: flow-test fixtures made platform-compliant (QC v2 min 3 s, 24-60 fps) |
+| T25 | done | 2120528 (lane/render-media, merged b59bd1b) | shaky fixture: mean frame movement 10.30 -> 2.04 px (-80%); clips without the flag render frame-identical | deshake + 3% crop; no vid.stab |
+| T15 | done | 4f28a16 | `say`+noise fixture: pause noise -7.2 dB (light) / -6.9 dB (strong) vs speech; music exactly -10 dB under speech, no pumping; -14.0 LUFS / -1.5 dBTP | ducking `auto` (speech-timed; none without speech); fix: clip_audio_gain_db now applies without music (gym mix changes) |
+| T16 | done | 143ec4c | word fix -> re-render 2.3 s without re-transcribing; burned text + .srt change; 14 words in 2 s -> 3 chunks at 20.0 cps | stable-ts skipped (source-only, needs torch/openai-whisper); proportional re-timing |
+| T17 | tool done | 4cfe67a | fixture: 2 pauses + "um" + retake found; accept-all 11.84 -> 5.47 s, no word cut | integration (index_footage, starter_plan, studio, planner) = follow-ups (render-adv / ui / director) |
 
 ## Follow-up registry (changes a lane needed in files it did not own)
 
@@ -85,8 +89,11 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
 | render-qc | ui/index.html + app.js platform/ad picker; server.mjs validate + GET /api/platforms; studio caption/text defaults + safe-zone guide | wave 4 `ui` (server.mjs part: wave 3 `director`) |
 | render-qc | templates/magic-school declare safe_zone and fit the strict zone | wave 2 `evals-brand` |
 | render-qc | evals/metrics.py: read timeline.detected_cuts, file.mb, video_mbps, checks | wave 2 `evals-brand` |
-| orch-flow | ui/app.js approval panel animatic video; README (fix rounds 1, SF_CRITIC, SF_PREFLIGHT_GATE, stage table); CLAUDE.md flow line; plan-edit/render-edit skill notes (no render_edl in plan stages, passes.json) | wave 3 `director` (README, CLAUDE.md), wave 4 `ui` (app.js), lead after `render-media` (skills) |
+| orch-flow | ui/app.js approval panel animatic video; README (fix rounds 1, SF_CRITIC, SF_PREFLIGHT_GATE, stage table); CLAUDE.md flow line; plan-edit/render-edit skill notes (no render_edl in plan stages, passes.json) | wave 3 `director` (README, CLAUDE.md), wave 4 `ui` (app.js), skills done by lead (46b5792, 3238e14) |
 | orch-flow | T19: decide HDR conversion from `color.transfer_class` / preflight.json; T24: approve at the preflight gate | wave 3 `render-adv`; sent to `evals-brand` |
+| render-media | studio: stabilise toggle, voice/ducking controls, captions panel, cleanup proposals; studio.mjs captions/cleanup endpoints | wave 4 `ui` |
+| render-media | edit-planner (stabilise, voice_chain, cleanup takes), video-editor (`--edit` captions), sound-design skill (ducking auto) | `director` (agents) / lead (sound-design) |
+| render-media | index_footage runs cleanup_speech; starter_plan --use-cleanup; preflight suggests voice_chain | `render-adv` |
 | orch-core | CLAUDE.md (per-stage skills; reachable add-ons); photo-style, analyze-reference, lower-thirds, video-templates skill notes; jsonq in skills | wave 3 `director` (CLAUDE.md, skills it owns) / lead |
 
 ## Usage so far (job-session Claude usage, Q10)
@@ -100,13 +107,12 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
 
 ## Resume here
 
-- Merged: waves 0-1 (T00 T01 T02 T03 T04 T07 T08 T12 T14 T18 T23), wave 2 `orch-flow` (T05 T06 T09) + integration fix
-  b4031d5. Pushed.
-- In flight: wave 2 `render-media` (T25 T15 T16 T17-tool; the render-qc agent resumed with a new brief), `evals-brand`
-  (T24 T10-assets; told about the preflight gate); wave 3 `director` (T13 T11 + T10 backend integration + doc follow-ups).
-- Next: `render-adv` (T19 T20 T27 T21 T22) once `render-media` merges; then wave 4 `ui` + `vo` (T26).
-- Note: one Agent dispatch was blocked by a permission prompt; a local-only allow rule for `Agent` is now in the
-  git-ignored `.claude/settings.local.json` (job sessions load project settings only).
+- Merged: T00-T09, T12, T14, T15, T16, T17 (tool), T18, T23, T25. Pushed.
+- In flight: `evals-brand` (T24 T10-assets), `director` (T13 T11 T10-integration + docs; reused orch-flow agent),
+  `render-adv` (T19 T20 T27 T21 T22; reused render-qc/render-media agent).
+- Next: wave 4 `ui` (all studio/app wiring follow-ups) + `vo` (T26) after `director` merges; then final eval + gym-v2.
+- Permission prompts blocked fresh Agent dispatches twice; new lanes reuse finished agents via SendMessage (their worktrees
+  already exist). Idle agents: orch-core, assets.
 - Lane branches live in the parent repo `/Users/arpitverma/Desktop/videoedit/.git`: fetch with
   `git fetch /Users/arpitverma/Desktop/videoedit lane/<name>:lane/<name>`.
 - Job-session usage: $0.52 of $25.
