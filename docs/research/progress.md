@@ -64,8 +64,13 @@ critic tests); final eval + gym re-edit <= $12. Lead stops if the running total 
 
 ## Resume here
 
-- Wave 0 done (T00). Next: dispatch wave 1 lanes `orch-core`, `render-qc`, `assets` in parallel.
-- In flight: none.
+- Wave 0 done (T00, 2d4c329, pushed). Wave 1 dispatched 2026-12-16: lanes `orch-core` (T01 T02 T03 T12), `render-qc`
+  (T04 T08 T07), `assets` (T18 T14 T23), each in its own worktree on `lane/<name>`; lane rules in the lead's scratchpad
+  preamble (copy kept below in "Lane brief").
+- In flight: the three wave-1 lanes.
+- Next: review + merge each lane as it returns, run `scripts/check.sh`, push, then wave 2 (`orch-flow`, `render-media`,
+  `evals-brand`).
 - Open issues: none.
-- How to resume: read this file, `git log --oneline feature/research-upgrades`, `git branch --list 'lane/*'`; merge any
-  finished lane branch not yet merged, run `scripts/check.sh`, then continue with the next wave in the lane plan.
+- How to resume: read this file, `git log --oneline feature/research-upgrades`, `git branch --list 'lane/*'`,
+  `git worktree list`; merge any finished lane branch not yet merged, run `scripts/check.sh`, then continue with the next
+  wave in the lane plan.

@@ -3,9 +3,17 @@
 This file is the running memory for long tasks in this repo. When work is paused, it records where things stand, what was
 decided and what comes next. Update it every time work stops. The newest state is always at the top of "Current state".
 
-Last updated: 2026-12-14 (late). **The templates / dark UI task is finished** and merged into `main`.
+Last updated: 2026-12-16. **In progress: research-backlog implementation** on `feature/research-upgrades` (never merge into main).
+The live log, lane plan, user decisions Q1-Q15 and the "Resume here" section are in `docs/research/progress.md`: read it first.
 
 ---
+
+## Current state (2026-12-16, in progress)
+
+Implementing the 28-task backlog from `docs/research/backlog.json` with parallel lane agents (max 3, each in a git worktree on
+`lane/<name>`), lead merges into `feature/research-upgrades` and pushes. After the backlog: gym re-edit as a `-v2` job, magic
+template re-render if motion/sound changed, Playwright UI checks on port 4790. Job-session Claude usage cap: $25 total, $6/job.
+Status, lanes in flight and next steps: `docs/research/progress.md` -> "Resume here".
 
 ## Current state (2026-12-14, finished)
 
