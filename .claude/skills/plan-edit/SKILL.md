@@ -22,7 +22,8 @@ All paths inside the plan are relative to the job folder; commands run from the 
   "grade": {"lut": "analysis/grade.cube"},
   "look": {"contrast": 1.06, "saturation": 1.1, "brightness": 0.0, "gamma": 1.0, "vignette": false, "grain": 0, "sharpen": 0},
   "audio": {"music": "input/song.mp3", "music_start": 31.0, "music_gain_db": -4, "keep_clip_audio": true,
-            "clip_audio_gain_db": 0, "duck_music_under_speech": true, "fade_out": 0.8, "target_lufs": -14},
+            "clip_audio_gain_db": 0, "voice_chain": "light", "ducking": "auto", "duck_db": 10,
+            "fade_out": 0.8, "target_lufs": -14},
   "captions": {"enabled": true, "style": {"highlight": "#FFE14D", "max_words": 3}},
   "texts": [{"text": "I tried this for 30 days", "start": 0.0, "end": 1.6, "size": 84, "color": "white", "box": false}],
   "overlays": [{"src": "work/graphics/hook.webm", "start": 0.0, "end": 1.8, "x": 0.5, "y": 0.25, "width": 0.86, "opacity": 1, "fade": 0.15}],
@@ -54,6 +55,17 @@ Field notes
   Gyroflow (free, gyro data from the phone) on the source before importing; it is not bundled.
 - `mute: true` drops that clip's own audio; `keep_clip_audio:false` drops all clip audio (music only).
 - `music_start` = where in the song the edit starts (start at the drop if the reference opens on high energy).
+- `clip_audio_gain_db` applies to the clip sound with or without music (it sets the clip sound against SFX too).
+- `voice_chain`: `off` (default) | `light` | `strong` = clean-up of the clip sound for speech, FFmpeg only: high-pass
+  (80/90 Hz), FFT denoise that learns the noise from the longest pause between words, de-esser, gentle compression
+  just above the measured speech level. Use `light` for talking heads and voice-overs recorded on a phone, `strong`
+  for noisy rooms (more denoise, can sound processed). Skipped automatically when no speech is found. Never on music
+  or ambience-only clips (it would eat the sound).
+- `ducking`: `auto` (default) | `timeline` | `sidechain` | `off`. `timeline` lowers the music by `duck_db` (default 10)
+  only while someone speaks: from 150 ms before the first word, held through gaps under 0.4 s (no pumping between
+  words), back up over 0.6 s. Speech comes from `work/transcript.json` (captions) or Silero VAD on the cut. `auto` =
+  timeline when speech regions are known, no ducking when there is no speech, the old sidechain compressor when they
+  cannot be measured. `sidechain` ducks under any clip sound. `duck_music_under_speech: false` still means `off`.
 - `texts[].y` and `captions.style.y` are the vertical centre as a fraction of height. Leave them out for the profile
   defaults (texts: middle of the upper third of the safe zone; captions: middle of its lower third). Any value you set
   must keep the whole text inside the profile's safe zone; finish and stills list `safe_zone_warnings`.

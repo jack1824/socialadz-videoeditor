@@ -19,7 +19,10 @@ The finished file is H.264 High, yuv420p, a closed 2 s GOP, AAC 48 kHz, `+fastst
 bitrate capped at `output.max_bitrate_mbps` (default: the platform profile's cap, 12 Mbps up to 30 fps, 16 above).
 `finish` returns `file` (`bytes`, `mb`, `avg_mbps`, `video_mbps`, `max_bitrate_mbps`, `encode_s`, codecs), `platform`
 (profile id, `issues` against its limits, `notes`), `safe_zone_warnings` (texts/captions/overlays estimated outside the
-profile's safe zone) and `warnings` (all of the above plus file over 100 MB, video bitrate over the cap). Report the size
+profile's safe zone), `audio` (voice chain used and its noise sample / compressor threshold, `ducking` mode,
+`speech_source` transcript|vad, `speech_segments`, `voice_to_music_db` = voice minus music during speech (aim for
+about 10-20 dB under talk), `music_drop_in_speech_db` = the bed's measured drop) and `warnings` (all of the above plus
+file over 100 MB, video bitrate over the cap). Report the size
 and bitrate to the user; never re-encode the output by hand to shrink it. Profiles: platform-profiles skill.
 
 Workflow: assemble once → stills → adjust `look`/`texts`/`captions.style`/`focus_x` → stills again → finish once.
@@ -34,4 +37,6 @@ Errors and fixes
 - Text missing → check `start`/`end` against output time (see `<job>/work/timeline.json`), not source time.
 - `warnings` says the file is over 100 MB or over the cap → check `output.max_bitrate_mbps` in the plan (0 or a big
   number disables the cap). Grain and sharpen on low-resolution footage use up bitrate without adding detail.
-- Music too loud under speech → lower `music_gain_db` (−6 to −10) and keep `duck_music_under_speech: true`.
+- Music too loud under speech (`voice_to_music_db` under about 8) → raise `duck_db` (12-15) or lower `music_gain_db`;
+  keep `ducking: auto`. Music pumping → use `ducking: timeline` (needs speech regions), not `sidechain`.
+- Hiss or room noise in a talking head → `voice_chain: light` (or `strong`); finish reports where it learned the noise.
