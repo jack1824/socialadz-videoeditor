@@ -28,6 +28,9 @@ about 10-20 dB under talk), `music_drop_in_speech_db` = the bed's measured drop)
 file over 100 MB, video bitrate over the cap). Report the size
 and bitrate to the user; never re-encode the output by hand to shrink it. Profiles: platform-profiles skill.
 
+`--plan <file>` renders another plan of the same job and `--workdir work/versions/<name>` keeps its working files apart
+(`tools/export_versions.py` uses both for platform versions and variants; the master's `work/` is never touched).
+
 Workflow: assemble once → stills → adjust `look`/`texts`/`captions.style`/`focus_x` → stills again → finish once.
 Changing only look/texts/audio needs `finish` only; caption style or words need `captions` + `finish` (no new
 transcription). Changing clips needs `assemble` again (and a new transcript, unless the old one has word fixes).

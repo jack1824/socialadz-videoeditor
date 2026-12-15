@@ -110,7 +110,7 @@ def logo_overlay(job: Path, plan: dict) -> dict | None:
         place.split("-")[0], (z["y0"] + z["y1"]) / 2)
     end = float(lg.get("end") or 36000)
     try:
-        end = min(end, float(json.loads((job / "work" / "timeline.json").read_text()).get("duration") or end))
+        end = min(end, float(json.loads((wd(job) / "timeline.json").read_text()).get("duration") or end))
     except (OSError, ValueError):
         pass
     return {"src": str(src), "start": float(lg.get("start") or 0), "end": end, "x": round(x, 4), "y": round(y, 4),
@@ -198,6 +198,14 @@ def size_warnings(stats: dict, cap_mbps: float) -> list[str]:
     if cap_mbps and stats.get("video_mbps") and stats["video_mbps"] > cap_mbps:
         w.append(f"average video bitrate {stats['video_mbps']} Mbps is over the {cap_mbps:g} Mbps cap")
     return w
+
+
+WORK = "work"  # working folder inside the job; export_versions.py renders each version in work/versions/<name>
+
+
+def wd(job: Path) -> Path:
+    """The job's working folder (work/, or --workdir)."""
+    return job / WORK
 
 
 def rp(job: Path, p: str | None) -> Path | None:
@@ -445,7 +453,7 @@ def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int,
         amap = "[a]"
     else:
         amap = "1:a"
-    out = job / "work" / f"seg_{i:03d}.mp4"
+    out = wd(job) / f"seg_{i:03d}.mp4"
     tags = BT709_TAGS if pre else []  # converted clips are BT.709 now; SDR segments stay byte-identical
     cmd += ["-filter_complex", fc, "-map", "[v]", "-map", amap, "-t", f"{D:.4f}",
             "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-r", str(F), *tags,
@@ -518,7 +526,7 @@ def jl_audio(job: Path, plan: dict, starts: list[float], durs: list[float], L: f
         chain.append(f"adelay={int(round(wa * 1000))}|{int(round(wa * 1000))}")
         parts.append(",".join(chain) + f"[j{k}]")
         labels.append(f"[j{k}]")
-    wav = job / "work" / "jl_audio.wav"
+    wav = wd(job) / "jl_audio.wav"
     if labels:
         # apad=whole_dur, not apad + atrim: after a multi-input amix, "apad,atrim=duration" never ends (FFmpeg 9.1;
         # it filled the disk once). The output -t below is a second, hard stop.
@@ -529,8 +537,8 @@ def jl_audio(job: Path, plan: dict, starts: list[float], durs: list[float], L: f
     else:
         run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-t", f"{L:.4f}", "-i", "anullsrc=r=48000:cl=stereo",
              "-c:a", "pcm_s24le", str(wav)])
-    asm = job / "work" / "assembled.mp4"
-    tmp = job / "work" / "assembled_jl.mp4"
+    asm = wd(job) / "assembled.mp4"
+    tmp = wd(job) / "assembled_jl.mp4"
     run(["ffmpeg", "-y", "-v", "error", "-i", str(asm), "-i", str(wav), "-map", "0:v", "-map", "1:a", "-c:v", "copy",
          "-c:a", "aac", "-b:a", "192k", "-t", f"{L:.4f}", str(tmp)])
     tmp.replace(asm)
@@ -542,7 +550,7 @@ def jl_audio(job: Path, plan: dict, starts: list[float], durs: list[float], L: f
 def assemble(job: Path, plan: dict) -> dict:
     o = plan["output"]
     W, H, F = int(o["width"]), int(o["height"]), int(o["fps"])
-    (job / "work").mkdir(exist_ok=True)
+    wd(job).mkdir(parents=True, exist_ok=True)
     segs, durs, colour = [], [], {}
     for i, c in enumerate(plan["clips"]):
         s, d, ci = render_segment(job, c, i, W, H, F, 16, o["preset"])
@@ -570,7 +578,7 @@ def assemble(job: Path, plan: dict) -> dict:
             starts.append(L - T)
             L = L + durs[i] - T
         cv, ca = f"vc{i}", f"ac{i}"
-    out = job / "work" / "assembled.mp4"
+    out = wd(job) / "assembled.mp4"
     cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(parts), "-map", f"[{cv}]", "-map", f"[{ca}]",
            "-c:v", "libx264", "-preset", o["preset"], "-crf", "16", "-r", str(F), "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "192k", str(out)]
@@ -582,7 +590,7 @@ def assemble(job: Path, plan: dict) -> dict:
     if any(float(c.get("audio_lead") or 0) or float(c.get("audio_tail") or 0) for c in plan["clips"]):
         jl = jl_audio(job, plan, starts, durs, L)
         timeline["audio_edits"] = jl["audio_edits"]
-    write_json(job / "work" / "timeline.json", timeline)
+    write_json(wd(job) / "timeline.json", timeline)
     stab = [i for i, c in enumerate(plan["clips"]) if stabilise_opts(c) and rp(job, c["src"]).suffix.lower() not in IMAGE_EXT]
     res = {"assembled": str(out), "duration": round(L, 3), "clips": len(segs), "stabilised_clips": stab}
     if jl:
@@ -613,8 +621,8 @@ def captions(job: Path, plan: dict, retranscribe: bool = False) -> dict:
     if cap.get("file"):
         return {"captions": str(rp(job, cap["file"]))}
     o = plan["output"]
-    asm = job / "work" / "assembled.mp4"
-    tr = job / "work" / "transcript.json"
+    asm = wd(job) / "assembled.mp4"
+    tr = wd(job) / "transcript.json"
     sig = timeline_sig(job)
     note = None
     have = None
@@ -629,7 +637,7 @@ def captions(job: Path, plan: dict, retranscribe: bool = False) -> dict:
                 "this cut (re-run with --retranscribe to start over, which drops the fixes)")
     style = json.dumps(cap.get("style") or {})
     args = [sys.executable, str(Path(__file__).parent / "make_captions.py"), "--transcript", str(tr),
-            "--out", str(job / "work" / "captions.ass"), "--srt", str(job / "work" / "captions.srt"),
+            "--out", str(wd(job) / "captions.ass"), "--srt", str(wd(job) / "captions.srt"),
             "--width", str(o["width"]), "--height", str(o["height"]), "--style", style,
             "--platform", profile_of(job, plan)["id"], "--duration", f"{media_info(asm).get('duration', 0):.3f}"]
     if not reuse:
@@ -643,7 +651,7 @@ def captions(job: Path, plan: dict, retranscribe: bool = False) -> dict:
         r = json.loads(p.stdout)
     except json.JSONDecodeError:
         r = {}
-    out = {"captions": str(job / "work" / "captions.ass"), "srt": str(job / "work" / "captions.srt"),
+    out = {"captions": str(wd(job) / "captions.ass"), "srt": str(wd(job) / "captions.srt"),
            "transcript": str(tr), "transcribed": not reuse, "check": r.get("check")}
     if note:
         out["note"] = note
@@ -685,7 +693,7 @@ def look_chain(job: Path, plan: dict) -> list[str]:
 
 def drawtext_filter(job: Path, plan: dict, k: int, t: dict) -> str:
     H = plan["output"]["height"]
-    tf = job / "work" / f"text_{k}.txt"
+    tf = wd(job) / f"text_{k}.txt"
     tf.parent.mkdir(parents=True, exist_ok=True)
     tf.write_text(str(t.get("text", "")))
     size = int(t.get("size", round(H * 0.045)))
@@ -706,7 +714,7 @@ def text_chain(job: Path, plan: dict) -> list[str]:
     vf = [drawtext_filter(job, plan, k, t) for k, t in enumerate(plan.get("texts") or [])
           if not (behind and t.get("behind_subject"))]
     cap = plan.get("captions") or {}
-    ass = rp(job, cap.get("file")) if cap.get("file") else job / "work" / "captions.ass"
+    ass = rp(job, cap.get("file")) if cap.get("file") else wd(job) / "captions.ass"
     if cap.get("enabled") and ass and ass.exists():
         filt = "subtitles" if ass.suffix.lower() == ".srt" else "ass"
         fonts = ""
@@ -729,7 +737,7 @@ def behind_subject(job: Path, plan: dict) -> dict | None:
             [o for o in plan.get("overlays") or [] if o.get("behind_subject")]
     if not items:
         return None
-    asm = job / "work" / "assembled.mp4"
+    asm = wd(job) / "assembled.mp4"
     if not asm.exists():
         plan["_behind_note"] = "behind_subject needs work/assembled.mp4 (run --stage assemble first)"
         return None
@@ -743,7 +751,7 @@ def behind_subject(job: Path, plan: dict) -> dict | None:
     st = asm.stat()
     key = {"ranges": [[a, b] for a, b in spans], "assembled": [st.st_size, st.st_mtime_ns], "scale": 0.5,
            "quality": "balanced"}
-    mdir = job / "work" / "masks"
+    mdir = wd(job) / "masks"
     mask, meta = mdir / "subject.mkv", mdir / "subject.json"
     try:
         if mask.exists() and meta.exists() and json.loads(meta.read_text()).get("key") == key:
@@ -920,7 +928,7 @@ def speech_level(job: Path, segs: list[tuple[float, float]], gain_db: float) -> 
     import numpy as np
     if not segs:
         return None
-    a = decode_audio(job / "work" / "assembled.mp4", 16000, 1).astype(np.float64)
+    a = decode_audio(wd(job) / "assembled.mp4", 16000, 1).astype(np.float64)
     t = np.arange(len(a)) / 16000
     m = np.zeros(len(a), bool)
     for s0, s1 in segs:
@@ -937,7 +945,7 @@ def timeline_sig(job: Path) -> str | None:
     """Fingerprint of the assembled cut (sources, starts, lengths): output-time data like transcript.json is only
     valid for the cut it was made from."""
     try:
-        tl = json.loads((job / "work" / "timeline.json").read_text())
+        tl = json.loads((wd(job) / "timeline.json").read_text())
     except (OSError, json.JSONDecodeError):
         return None
     key = [(c.get("src"), c.get("start"), c.get("dur")) for c in tl.get("clips") or []]
@@ -966,7 +974,7 @@ def decode_audio(src: Path, rate: int, channels: int, af: str | None = None):
 def speech_segments(job: Path) -> tuple[list[tuple[float, float]] | None, str | None]:
     """Output-time speech regions of the clip audio: from work/transcript.json when it belongs to this cut, else
     Silero VAD (bundled with faster-whisper) on work/assembled.mp4. (None, None) when neither is available."""
-    tr = job / "work" / "transcript.json"
+    tr = wd(job) / "transcript.json"
     if tr.exists():
         try:
             t = json.loads(tr.read_text())
@@ -978,7 +986,7 @@ def speech_segments(job: Path) -> tuple[list[tuple[float, float]] | None, str | 
         from faster_whisper.vad import VadOptions, get_speech_timestamps  # type: ignore
     except Exception:
         return None, None
-    audio = decode_audio(job / "work" / "assembled.mp4", 16000, 1)
+    audio = decode_audio(wd(job) / "assembled.mp4", 16000, 1)
     if audio.size < 1600:
         return [], "vad"
     opts = VadOptions(threshold=0.5, min_speech_duration_ms=200, min_silence_duration_ms=300, speech_pad_ms=30)
@@ -1008,7 +1016,7 @@ def ducked_music(job: Path, music: Path, au: dict, L: float, segs: list[tuple[fl
     m = decode_audio(music, SR, 2, af)
     depth = float(au.get("duck_db", DUCK_DB))
     g = duck_gain(np.arange(len(m)) / SR, segs, depth).astype(np.float32)
-    out = job / "work" / "audio" / "music_ducked.f32"
+    out = wd(job) / "audio" / "music_ducked.f32"
     out.parent.mkdir(parents=True, exist_ok=True)
     (m * g[:, None]).astype(np.float32).tofile(out)
     return out, depth
@@ -1017,11 +1025,11 @@ def ducked_music(job: Path, music: Path, au: dict, L: float, segs: list[tuple[fl
 def stem_levels(job: Path, inputs: list[str], parts: list[str], labels: list[str], segs) -> dict:
     """RMS (dBFS) of each stem inside and outside the speech regions, from one audio-only pass."""
     import numpy as np
-    d = job / "work" / "audio"
+    d = wd(job) / "audio"
     d.mkdir(parents=True, exist_ok=True)
     outs = [d / f"stem_{k}.f32" for k in range(len(labels))]
     cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(parts)]
-    L = float(media_info(job / "work" / "assembled.mp4").get("duration") or 0) or 3600.0
+    L = float(media_info(wd(job) / "assembled.mp4").get("duration") or 0) or 3600.0
     for lab, f in zip(labels, outs):
         cmd += ["-map", f"[{lab}]", "-t", f"{L:.3f}", "-ac", "1", "-ar", "8000", "-f", "f32le", str(f)]
     p = subprocess.run(cmd, cwd=str(job), capture_output=True, text=True)
@@ -1060,7 +1068,7 @@ def voiceover_segments(vsrc: Path, vo: dict) -> list[tuple[float, float]]:
 
 def finish(job: Path, plan: dict) -> dict:
     o = plan["output"]
-    asm = job / "work" / "assembled.mp4"
+    asm = wd(job) / "assembled.mp4"
     if not asm.exists():
         die("work/assembled.mp4 missing - run --stage assemble first")
     L = media_info(asm).get("duration", 0)
@@ -1192,7 +1200,7 @@ def finish(job: Path, plan: dict) -> dict:
     srt = None
     capc = plan.get("captions") or {}
     if capc.get("enabled"):  # the burned captions as a sidecar next to the video
-        src_srt = rp(job, capc["file"]) if capc.get("file") else job / "work" / "captions.srt"
+        src_srt = rp(job, capc["file"]) if capc.get("file") else wd(job) / "captions.srt"
         if src_srt and src_srt.exists() and src_srt.suffix.lower() == ".srt":
             srt = out.parent / "captions.srt"
             srt.write_bytes(src_srt.read_bytes())
@@ -1270,10 +1278,10 @@ def layout_warnings(job: Path, plan: dict) -> list[str]:
 
 
 def stills(job: Path, plan: dict, times: list[float], guides: bool = False) -> dict:
-    asm = job / "work" / "assembled.mp4"
+    asm = wd(job) / "assembled.mp4"
     if not asm.exists():
         die("work/assembled.mp4 missing - run --stage assemble first")
-    sd = job / "work" / "stills"
+    sd = wd(job) / "stills"
     sd.mkdir(parents=True, exist_ok=True)
     paths = []
     for k, t in enumerate(times):
@@ -1301,9 +1309,14 @@ def main():
     ap.add_argument("--times", default="", help="comma-separated seconds for --stage stills")
     ap.add_argument("--guides", action="store_true", help="stills: outline the platform safe zone in red")
     ap.add_argument("--retranscribe", action="store_true", help="captions: transcribe again (drops word fixes)")
+    ap.add_argument("--workdir", default="work", help="working folder inside the job (versions: work/versions/<name>)")
     a = ap.parse_args()
     need("ffmpeg")
     job = Path(a.job).resolve()
+    global WORK
+    WORK = a.workdir.strip("/") or "work"
+    if Path(WORK).is_absolute() or ".." in Path(WORK).parts:
+        die("--workdir must be a folder inside the job")
     plan = load_plan(job, Path(a.plan) if a.plan else None)
     res: dict = {}
     if a.stage in ("assemble", "all"):

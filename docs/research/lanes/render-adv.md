@@ -250,3 +250,55 @@ music, music with ducking off, music with ducking auto, voice chain light (md5 c
 `ducking: sidechain` (FFmpeg `sidechaincompress`) does not give byte-identical audio from run to run even with the same
 code (frame alignment of the two inputs); timeline ducking (the default when speech is known) and every other path are
 reproducible. Not changed; noted for anyone comparing renders.
+
+## T22: Export step: platform versions, cover frame, variants and a pre-publish checklist
+
+What changed
+- `tools/export_versions.py` (new, local, no Claude):
+  - `--versions [all|names]`: each `plan.versions[]` {name, platform, aspect, overrides} becomes a version plan (frame
+    size for the aspect, its platform profile, static subject focus recomputed from `analysis/subjects.json` for
+    find_subject clips, overrides for clips/texts/overlays/captions/output) rendered with
+    `render_edl.py --plan plan/versions/<name>.json --workdir work/versions/<name>` to `output/versions/<name>.mp4`
+    with its own cover. The master's `work/transcript.json` is copied in, so captions re-wrap for the new width and
+    profile without transcribing.
+  - `--cover [T]`: `output/cover.jpg` at full output size from the final video; default `plan.cover.t`, else 0.5 s into
+    the hook text, else the first caption, else 0.5 s; writes `plan.cover`.
+  - `--variant NAME --change hook_text|first_clip|cta|cover --value JSON [--render]`: a copy of the plan with exactly
+    one field group changed (checked by `diff_groups()`, refused otherwise) in `plan/variants/NAME.json`, listed in
+    `plan/variants.json` with path, from, to.
+  - `--checklist`: `output/publish_checklist.json` + `.md`: rights via `sfx_library.check_rights` (an ad with unlicensed
+    music or a draft voice: **blocked**), the profile's music rule, the consent of identifiable people (Q8: a reminder,
+    never a block), paid-partnership / commercial label (ads: the ad tools), AI disclosure from the profile (a draft
+    generated voice: flagged), captions reviewed (flags from `make_captions --list`), QC, each version's platform
+    issues and safe-zone warnings. Status `blocked` or `ready`.
+- `tools/render_edl.py`: `--workdir` (all working files through `wd(job)`; nested folders created).
+- Skills: plan-edit (versions, cover, variants, CTA role), render-edit (`--plan`, `--workdir`).
+- `tests/test_export.py` (new, 5): variants change exactly one group each and the master stays untouched, a bad
+  variant is refused; versions 1:1 and 16:9 render at 1080x1080 / 1920x1080 with captions re-wrapped (no
+  transcription) and their text + caption ink measured inside each profile's zone; cover = the frame at the chosen
+  time; checklist blocked for an ad with unlicensed music (consent stays a reminder) and ready-with-reminders for a
+  normal job (draft voice flagged under AI disclosure).
+
+Acceptance (3 s test clip, master 9:16 with captions, a hook text and a CTA)
+| version | profile | captions | text + caption ink (px) | zone (px) | outside |
+|---|---|---|---|---|---|
+| 9:16 1080x1920 | reels_ad | re-wrapped, not transcribed, 8 two-line events | x 197-885, y 408-1187 | x 65-1015, y 269-1248 | 0 / 30 frames |
+| 1:1 1080x1080 | reels | re-wrapped, 0 two-line events | x 203-880, y 206-750 | x 108-972, y 108-842 | 0 / 30 |
+| 16:9 1920x1080 | shorts | re-wrapped, 0 two-line events | x 623-1300, y 206-750 | x 192-1728, y 108-842 | 0 / 30 |
+- Each version rendered in 1.2-1.7 s here. cover.jpg = the frame at 1.7 s (mean grey difference 0 to a frame grabbed
+  at 1.7 s, > 3 to one at 0.3 s); `plan.cover.t` remembered. Each variant differs from its parent in exactly one
+  group; `plan/variants.json` names it.
+- `scripts/check.sh`: passes.
+
+Follow-ups
+1. `orchestrator/studio.mjs` + `ui/studio.js` (ui lane): an Export dialog: version rows (name, platform, aspect) that
+   write `plan.versions`, "Export versions" -> `export_versions.py --job <job> --versions all --cover --checklist`
+   through `runTool`; a cover picker (scrub, "Use this frame" -> `--cover <t>`); "Make variant" (group + new value ->
+   `--variant ... --render`); the checklist from `output/publish_checklist.md` with BLOCKED items first and the
+   consent line shown as a reminder.
+2. `tools/validate_plan.py` (owner orch-flow/lead): add `versions`, `cover`, `logo`, `brand` to `KNOWN_KEYS`.
+3. `tools/qc.py` (lead): `ink_scan` leaves `proc.stdout`/`proc.stderr` open (ResourceWarning in tests): close them.
+
+## Claude usage
+
+render-adv: $0 job-session usage (no orchestrator or Agent SDK sessions; all checks deterministic).

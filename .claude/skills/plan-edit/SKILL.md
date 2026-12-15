@@ -110,6 +110,16 @@ Field notes
   overrides it for this plan (placements: top-left, top-right, bottom-left, bottom-right, center).
 - `sfx` = sound effects (sound-design skill): output-time `start`, `gain_db`; mixed before loudness normalisation.
 
+Export (`tools/export_versions.py`, no Claude; the studio's export runs it)
+- `versions: [{"name": "square", "platform": "reels", "aspect": "1:1", "overrides": {"clips": {"2": {"focus_x": 0.3}},
+  "texts": {"0": {"y": 0.3}}}}]` = extra renders from this plan (aspects 9:16, 1:1, 16:9, 4:5): each gets its frame
+  size, its platform profile (safe zone, caption position, bitrate cap), captions re-wrapped from the same words, focus
+  from `analysis/subjects.json` when find_subject set it, then the overrides. Output `output/versions/<name>.mp4`.
+- `cover: {"t": 1.7}` = the frame used for `output/cover.jpg` (default: 0.5 s into the hook text).
+- Variants for A/B tests change exactly ONE of: hook text (first text), CTA (the text with `"role": "cta"`, else the
+  last), first clip, cover. They live in `plan/variants/<name>.json`, listed in `plan/variants.json`.
+- Give the CTA text `"role": "cta"` so variants and the checklist find it.
+
 Mapping a style to the user's footage
 1. Target length L (job option → reference duration → usable footage). Number of shots ≈ L / reference mean shot.
 2. Draw shot lengths from the reference distribution: the hook (first ~3 s) uses the reference's first-3 s cadence.
