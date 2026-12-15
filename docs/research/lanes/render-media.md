@@ -93,3 +93,60 @@ Follow-ups
    heads; read `voice_to_music_db` in the finish result (10-20 dB under talk)".
 3. `tools/preflight.py` / T09 (orch-flow): when preflight finds speech in the footage, suggest `voice_chain: light`
    in the plan; `.claude/agents/edit-planner.md`: same rule.
+
+## T16: Editable captions: fix words, re-align, check reading speed, export .srt
+
+What changed
+- `tools/make_captions.py` (rebuilt around a transcript):
+  - `work/transcript.json` (format in the social-captions skill): words with `s`, `e`, `conf` (Whisper probability),
+    `timeline_sig`, model, language, `edited`, `edits[]`. Made once from `--media` (faster-whisper; word starts/ends
+    that Whisper stretched into pauses are snapped to Silero VAD speech, `snapped_to_vad`), then reused.
+  - `--edit '{"from","to","text"}'` (or a list): unchanged words keep their times, changed/inserted words are spread
+    over the span they replace; more than a third changed -> the span is re-timed proportionally; empty text deletes.
+  - `--list`: chunks as on screen (word range, times, text, lines, cps, lag, flags) for the studio.
+  - Layout: one line, else two balanced lines; a chunk that would need a smaller font is split; at most 20 cps and at
+    least 0.4 s (0.25 s in word mode); fast speech merges chunks (<= 2 lines, <= 42 chars) and may run up to 1.5 s
+    behind the voice; still-too-fast chunks are flagged; numbers/symbols and low-confidence words are flagged.
+    Karaoke highlights follow the words shifted by the chunk's lag.
+  - `--srt`: the same chunks, times, line breaks and case as the burned captions.
+- `tools/render_edl.py`: captions stage reuses `work/transcript.json` unless it is missing or for another cut (an
+  edited transcript is kept with a `note`), `--retranscribe` forces a new one; returns `transcribed` and the `check`.
+  `finish` copies `work/captions.srt` (or a plan-supplied `.srt`) to `output/captions.srt` (`captions_srt`).
+- Skills: `social-captions` (transcript format, edit/list commands, reading rules), `render-edit`.
+- `tests/test_captions.py` (new, 10): layout rules incl. the 14-words-in-2-s case, auto-split, flags; edit re-timing
+  (one word, big change, insert, delete, bad range); a real render: fix one word, Render final again, no
+  transcription, the burned frame and the .srt change; .srt text equals the burned chunks; an edited transcript
+  survives a new cut with a note.
+
+Acceptance
+- Changing one word without re-transcribing: test `test_fix_one_word_then_render_final` (edit via the command the
+  studio will call, then `--stage all`: `transcribed: false`, `DEAR` in the .ass, the burned frame at 1.3 s changes,
+  the .srt follows). With real Whisper on the local `say` fixture: first Render final 6.7 s (transcribed, 26 words,
+  3 words snapped to VAD), second 2.1 s (`transcribed: false`), after editing chunk 1 ("back to the" -> "back to
+  EDITED") 2.3 s, `EDITED` burned and in `output/captions.srt`; QC v2: caption check passes (cps_max 20.0,
+  p90 19.5, 2 lines max), safe zone passes.
+- A 14-word sentence spoken in 2 s (`test_fast_sentence_is_split_under_20_cps`): 3 chunks ("So today I want to
+  show" / "you exactly how" / "we built this whole thing."), 20.0 cps each, max lag 0.61 s, every word once, in order.
+- captions.srt loads in a player: FFmpeg/ffprobe reads it as `subrip`; its text equals the burned chunks
+  (`test_burned_text_matches_srt`). Not opened in a GUI player here.
+- `scripts/check.sh`: passes.
+
+Deviations
+- stable-ts not added: version 2.19.1 is MIT but ships only as an sdist and requires torch, torchaudio and
+  openai-whisper (heavy, and not a wheel); edits use the proportional fallback the spec allows.
+- "Auto-split chunks that fail": splitting cannot lower characters per second (a split chunk keeps the same rate),
+  so the 2-line rule splits, and the reading-speed rule merges and lets captions lag up to 1.5 s.
+- Added VAD snapping of Whisper word times (Whisper stretched "today" over a 1.6 s pause in the fixture).
+
+Follow-ups (exact)
+1. `orchestrator/studio.mjs` (ui lane): `GET /api/jobs/:id/captions` -> run
+   `tools/make_captions.py --transcript <job>/work/transcript.json --list --width W --height H --style <plan.captions.style JSON> --platform <profile>`
+   and return its JSON (404 with "Render once to make the transcript" when the file is missing);
+   `POST /api/jobs/:id/captions/edit` body `{from, to, text}` (validate integers, text <= 500 chars) -> run
+   `make_captions.py --transcript ... --edit '<json>'`, return its JSON. Both through `runTool`, no Claude.
+2. `ui/studio.js` (ui lane): a Captions panel next to the caption style fields (around lines 533-535): list the chunks
+   (time, text, a cps badge red above 20, icons for `review_numbers_symbols` / `low_confidence`); click a chunk to
+   seek; edit the text inline, Save -> POST edit -> refresh the list; a "Download .srt" link to `output/captions.srt`
+   after Render final. Note under the panel: "Fixes keep the timing of words you did not change."
+3. `.claude/agents/video-editor.md` (orch lanes): "To fix a caption word, use `make_captions.py --edit` on
+   `work/transcript.json` (social-captions skill); never re-transcribe."

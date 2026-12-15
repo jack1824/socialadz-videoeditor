@@ -10,7 +10,7 @@ Run from the repo root. `<job>` = the job folder path given in the task (e.g. `w
 | Command | Result |
 |---|---|
 | `<python> tools/render_edl.py --job <job> --stage assemble` | `work/seg_*.mp4`, `work/assembled.mp4`, `work/timeline.json` (start time of each clip in the output) |
-| `... --stage captions` | `work/captions.ass` (needs faster-whisper; skipped if captions disabled) |
+| `... --stage captions [--retranscribe]` | `work/captions.ass` + `work/captions.srt` from `work/transcript.json` (transcribed with faster-whisper only when missing or made for another cut; word fixes are kept; social-captions skill). Skipped if captions are disabled |
 | `... --stage stills --times 0.4,2.1,5.0 [--guides]` | `work/stills/stills_sheet.jpg` — the finished look (grade, look, texts, captions) at those output times, no full encode; `--guides` draws the platform safe zone in red |
 | `... --stage finish` | `output/...mp4` — grade, look, overlay graphics, texts, captions, music mix + ducking, SFX, loudness normalisation |
 | `... --stage all` | assemble → captions → finish |
@@ -26,7 +26,8 @@ file over 100 MB, video bitrate over the cap). Report the size
 and bitrate to the user; never re-encode the output by hand to shrink it. Profiles: platform-profiles skill.
 
 Workflow: assemble once → stills → adjust `look`/`texts`/`captions.style`/`focus_x` → stills again → finish once.
-Changing only look/texts/captions/audio needs `finish` only. Changing clips needs `assemble` again.
+Changing only look/texts/audio needs `finish` only; caption style or words need `captions` + `finish` (no new
+transcription). Changing clips needs `assemble` again (and a new transcript, unless the old one has word fixes).
 
 Errors and fixes
 - `source not found` → fix `src` path (relative to the job folder).
@@ -34,6 +35,8 @@ Errors and fixes
 - Output shorter than expected → transitions overlap neighbours by `dur`; add time to the clips.
 - `finish failed ... lut3d` → the `.cube` path is wrong or missing; build it (color-match skill) or remove `grade.lut`.
 - `ass`/`subtitles` errors → run `--stage captions` first or disable captions.
+- A caption word is wrong → fix it in `work/transcript.json` with `make_captions.py --edit` (social-captions skill), then
+  `--stage captions` + `--stage finish`; never re-transcribe to fix one word. `finish` writes `output/captions.srt`.
 - Text missing → check `start`/`end` against output time (see `<job>/work/timeline.json`), not source time.
 - `warnings` says the file is over 100 MB or over the cap → check `output.max_bitrate_mbps` in the plan (0 or a big
   number disables the cap). Grain and sharpen on low-resolution footage use up bitrate without adding detail.

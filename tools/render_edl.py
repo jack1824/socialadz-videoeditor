@@ -303,20 +303,49 @@ def assemble(job: Path, plan: dict) -> dict:
 
 
 # ---------------------------------------------------------------- captions
-def captions(job: Path, plan: dict) -> dict:
+def captions(job: Path, plan: dict, retranscribe: bool = False) -> dict:
+    """work/captions.ass + work/captions.srt from work/transcript.json. The transcript is made (faster-whisper on
+    work/assembled.mp4) only when it is missing, belongs to another cut, or --retranscribe is given; word fixes made
+    in it (make_captions.py --edit, the studio) are kept and used."""
     cap = plan.get("captions") or {}
     if not cap.get("enabled"):
         return {"captions": "disabled"}
     if cap.get("file"):
         return {"captions": str(rp(job, cap["file"]))}
     o = plan["output"]
+    asm = job / "work" / "assembled.mp4"
+    tr = job / "work" / "transcript.json"
+    sig = timeline_sig(job)
+    note = None
+    have = None
+    if tr.exists() and not retranscribe:
+        try:
+            have = json.loads(tr.read_text())
+        except json.JSONDecodeError:
+            have = None
+    reuse = bool(have) and (have.get("timeline_sig") == sig or have.get("edited"))
+    if reuse and have.get("timeline_sig") != sig:
+        note = ("transcript.json has word fixes but was made for an earlier cut: kept as is; its times may not match "
+                "this cut (re-run with --retranscribe to start over, which drops the fixes)")
     style = json.dumps(cap.get("style") or {})
-    p = subprocess.run([sys.executable, str(Path(__file__).parent / "make_captions.py"), "--media", str(job / "work" / "assembled.mp4"),
-                        "--out", str(job / "work" / "captions.ass"), "--width", str(o["width"]), "--height", str(o["height"]),
-                        "--style", style, "--platform", profile_of(job, plan)["id"]], capture_output=True, text=True)
+    args = [sys.executable, str(Path(__file__).parent / "make_captions.py"), "--transcript", str(tr),
+            "--out", str(job / "work" / "captions.ass"), "--srt", str(job / "work" / "captions.srt"),
+            "--width", str(o["width"]), "--height", str(o["height"]), "--style", style,
+            "--platform", profile_of(job, plan)["id"], "--duration", f"{media_info(asm).get('duration', 0):.3f}"]
+    if not reuse:
+        args += ["--media", str(asm), "--timeline-sig", sig or ""]
+    p = subprocess.run(args, capture_output=True, text=True)
     if p.returncode != 0:
         return {"captions": "failed", "detail": (p.stdout + p.stderr)[-800:]}
-    return {"captions": str(job / "work" / "captions.ass")}
+    try:
+        r = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        r = {}
+    out = {"captions": str(job / "work" / "captions.ass"), "srt": str(job / "work" / "captions.srt"),
+           "transcript": str(tr), "transcribed": not reuse, "check": r.get("check")}
+    if note:
+        out["note"] = note
+    return out
 
 
 # ---------------------------------------------------------------- finish
@@ -736,6 +765,13 @@ def finish(job: Path, plan: dict) -> dict:
     if p.returncode != 0:
         die("finish failed:\n" + (p.stderr or "")[-2500:])
     enc_s = round(time.time() - t0, 1)
+    srt = None
+    capc = plan.get("captions") or {}
+    if capc.get("enabled"):  # the burned captions as a sidecar next to the video
+        src_srt = rp(job, capc["file"]) if capc.get("file") else job / "work" / "captions.srt"
+        if src_srt and src_srt.exists() and src_srt.suffix.lower() == ".srt":
+            srt = out.parent / "captions.srt"
+            srt.write_bytes(src_srt.read_bytes())
     info = media_info(out)
     stats = output_stats(out)
     cap = float(o.get("max_bitrate_mbps") or 0)
@@ -748,6 +784,7 @@ def finish(job: Path, plan: dict) -> dict:
     return {"output": str(out), "duration": info.get("duration"), "size": f"{info.get('width')}x{info.get('height')}",
             "loudness": {"target_lufs": target, **loud},
             "file": {**stats, "max_bitrate_mbps": cap or None, "encode_s": enc_s}, "audio": ainfo,
+            "captions_srt": str(srt) if srt else None,
             "platform": {"id": prof["id"], "resolved_from": prof.get("resolved_from"), "issues": p_issues,
                          "notes": p_notes},
             "safe_zone_warnings": layout,
@@ -834,6 +871,7 @@ def main():
     ap.add_argument("--stage", default="all", choices=["assemble", "captions", "finish", "all", "stills"])
     ap.add_argument("--times", default="", help="comma-separated seconds for --stage stills")
     ap.add_argument("--guides", action="store_true", help="stills: outline the platform safe zone in red")
+    ap.add_argument("--retranscribe", action="store_true", help="captions: transcribe again (drops word fixes)")
     a = ap.parse_args()
     need("ffmpeg")
     job = Path(a.job).resolve()
@@ -842,7 +880,7 @@ def main():
     if a.stage in ("assemble", "all"):
         res["assemble"] = assemble(job, plan)
     if a.stage in ("captions", "all"):
-        res["captions"] = captions(job, plan)
+        res["captions"] = captions(job, plan, a.retranscribe)
     if a.stage in ("finish", "all"):
         res["finish"] = finish(job, plan)
     if a.stage == "stills":
