@@ -35,7 +35,8 @@ const PARENT_SESSION_VAR = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|AI_AGENT|CLAUD
 export function jobEnv(base = process.env) {
   const env = {};
   for (const [k, v] of Object.entries(base)) if (!PARENT_SESSION_VAR.test(k)) env[k] = v;
-  return { ...env, SF_PY: PY, PYTHONIOENCODING: "utf-8" };
+  // every Bash command starts at the repo root, as the prompts say (the policy resolves relative paths from there)
+  return { ...env, SF_PY: PY, PYTHONIOENCODING: "utf-8", CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1" };
 }
 
 // What a session's system/init message says about its context, for the job log.
@@ -71,7 +72,9 @@ export function stageQueryOptions({ jobDir, stage, policy, abort }) {
     ...stageSessionOptions(stage), // only this stage's skills; dev plugins, bundled skills, claude.ai connectors off
     settingsDelivery: "initialize", // flag settings over stdin; the session does not start unless Claude Code accepts them
     permissionMode: "default",
-    ...(policy ? { canUseTool: policy } : {}),
+    // the per-job policy runs as a PreToolUse hook (before any allow rule in .claude/settings.json, also inside
+    // subagents) and again as canUseTool
+    ...(policy ? { canUseTool: policy, hooks: policy.hooks } : {}),
     maxTurns: MAX_TURNS,
     ...(MODEL ? { model: MODEL } : {}),
     systemPrompt: { type: "preset", preset: "claude_code", append },
@@ -89,8 +92,12 @@ export async function inspectStageSession(stage, { jobDir = ROOT, timeoutMs = 90
   const { query } = await loadSdk();
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
-  const options = stageQueryOptions({ jobDir, stage, abort });
-  options.hooks = { UserPromptSubmit: [{ hooks: [async () => ({ continue: false, stopReason: "StyleForge init-only check" })] }] };
+  const options = stageQueryOptions({ jobDir, stage, abort, policy: makePolicy(jobDir) });
+  // the job policy hook is registered as in a real run (proves Claude Code accepts it, incl. onFailure "block")
+  options.hooks = {
+    ...options.hooks,
+    UserPromptSubmit: [{ hooks: [async () => ({ continue: false, stopReason: "StyleForge init-only check" })] }],
+  };
   // belts and braces in case the hook did not block: one turn, a few cents, no tools
   options.maxTurns = 1;
   options.maxBudgetUsd = 0.05;
@@ -126,7 +133,7 @@ export async function inspectStageSession(stage, { jobDir = ROOT, timeoutMs = 90
 export async function runClaudeStage({ jobDir, stage, prompt, emit, abort }) {
   const { query } = await loadSdk();
   const policy = makePolicy(jobDir, (d) => {
-    if (!d.allowed) emit({ type: "denied", stage, tool: d.tool, reason: d.reason });
+    if (!d.allowed) emit({ type: "denied", stage, tool: d.tool, reason: d.reason, via: d.via });
   });
   const q = query({ prompt, options: stageQueryOptions({ jobDir, stage, policy, abort }) });
 

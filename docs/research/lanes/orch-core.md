@@ -7,6 +7,7 @@ Branch `lane/orch-core`, from `2d4c329` (T00). Claude job-session budget for thi
 | When | What | Sessions | Cost (SDK `total_cost_usd`) |
 |---|---|---|---|
 | T01 | init-only sessions (UserPromptSubmit hook blocks the prompt: `num_turns` 0) - SDK experiments, `doctor.mjs --sessions` for all 13 stages, baseline comparison | 23 | $0.00 |
+| T02 | init-only sessions with the policy hook registered (`doctor.mjs --sessions plan studio`) | 2 | $0.00 |
 
 ---
 
@@ -65,3 +66,91 @@ Branch `lane/orch-core`, from `2d4c329` (T00). Claude job-session budget for thi
 **Follow-ups (files I don't own)**
 - `CLAUDE.md` (director lane, wave 3): it is loaded into every job session; its "Skills in this repo" list is fine, but say that
   job sessions load only their stage's skills (orchestrator/stages.mjs) so agents don't look for others.
+
+---
+
+## T02: Fix the job permission policy: quote-aware parsing, read-only helpers, hook enforcement
+
+**What changed**
+- `orchestrator/policy.mjs` rewritten:
+  - `parseShell()`: a small shell tokenizer (single/double quotes, `$'..'`, backslashes, heredocs incl. `<<-` and quoted
+    delimiters, `$(..)`, backticks, `${..}`, `$((..))`, redirects with fd prefixes, `&& || ; | |& &`, newlines, `( )`).
+    Splits only on unquoted operators. Unparseable input (unclosed quotes, `<(..)`) is denied with "split it into simpler commands".
+  - Per segment: compound keywords (`for/do/done/if/then/fi/while/{ }`) are stripped and what follows is checked; `for` loop
+    variables are tracked as unknown; `NAME=value` assignments are tracked so `J=<job> && cat $J/x` resolves; `cd` is tracked
+    (subshell `( )` restores it) and may only go to a folder inside the repo; `$(..)`/backticks are checked recursively.
+  - Writes: every redirect (`>`, `>>`, `2>`, `&>`, `>|`, ...; `/dev/null` ok), `mkdir`, `cp`/`mv` destinations (`mv` sources too),
+    ffmpeg outputs (every positional + always the last argument), `ffmpeg -progress/-vstats_file/...`, `ffprobe -o`,
+    `sort -o`, `uniq` output, `json.tool` output, `npx ... -o` / `init <dir>`, and tools' `--job/--out/--output/-o` must
+    resolve inside the job folder (`mkdir`/`cp`/`mv` may also target `styles/`). Targets with unknown variables, `~` or
+    `{a,b}` are refused.
+  - Reads (Bash): file operands must resolve inside the repo (`cat /etc/passwd`, `cat ~/.ssh/x`, `cd / && cat etc/passwd`
+    denied); URLs as inputs are denied as network.
+  - New read-only helpers: grep/egrep/fgrep, rg (no `--pre`), find (no -delete/-exec/-execdir/-ok/-fprint*/-fls), sed (no
+    `-i`/`-f`, no w/W/e commands), awk (no system(), pipes, getline from commands, print-to-file), sort, uniq, cut, tr,
+    basename, dirname, cmp, diff, comm, realpath, seq, nl, date, read, `[[`, set (options only), export (NAME=value only).
+  - python: `tools/*.py`, `.claude/skills/**.py`, `.py` files inside the job (their content is checked like `-c` code),
+    `-c CODE`, stdin from a quoted heredoc, `-m json.tool`. `tools/fetch_reference.py` and `-m yt_dlp` are now refused
+    (network; the orchestrator fetches the reference in `prepare`).
+  - python code guard (`checkPythonCode`, on code with strings/comments blanked): denies delete/move/rename (os.remove,
+    shutil.rmtree, Path.unlink, ...), processes (subprocess, os.system, os.popen, ...), network modules, exec/eval/compile/
+    getattr/__import__/importlib/ctypes/chmod/symlink/chdir, and aliasing os/shutil/pathlib. Writes (`open(..,'w'|'a'|'x'|'+')`,
+    `Path(lit).write_text/open/mkdir/touch`, np.save*, cv2.imwrite, savefig, sf.write, `.save/.to_csv/...`, shutil.copy*,
+    os.makedirs) need a literal path (or `sys.argv[k]` / `os.path.join(literals)`) inside the job. It is a guard against
+    accidents and obvious bypasses, not a sandbox (see Risks).
+  - Denial messages are one line and name the nearest allowed alternative.
+  - Removed from the allowlist: `yt-dlp` (network). Kept: everything the old list allowed, with the new target checks.
+  - MCP tools: only servers whose source is `project`/`local` (the repo's .mcp.json) or `sdk`; claude.ai connectors,
+    plugin servers and anything without a source are refused.
+  - `makePolicy()` returns canUseTool with `.hooks = {PreToolUse: [{hooks: [preToolUse], onFailure: "block"}]}`. The hook
+    runs first (before deny/allow rules, also inside subagents), uses the hook input's `cwd`, records its verdict per
+    `tool_use_id`, and returns no decision for allowed calls (so deny rules and canUseTool still apply). canUseTool reuses the
+    hook verdict for the same call, or checks from the repo root if the hook did not run. Each call is reported once.
+- `orchestrator/claude.mjs`: passes `hooks: policy.hooks` with `canUseTool`; the init-only check registers the same hook
+  (proves Claude Code accepts `onFailure: "block"`: the SDK refuses a session otherwise). Job env sets
+  `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, so every Bash call starts at the repo root as the prompts say (the gym agents
+  had `cd`'ed into the job and then used job-relative paths; the policy resolves relative paths from the hook's `cwd` and
+  tracks `cd` inside a command).
+- `tools/jsonq.py` (new): read-only JSON query (`clips[0].src`, `clips[*].start`, slices, `--keys`, `--len`, `--raw`,
+  `--compact`); errors as `{"ok": false, "error": ...}`, exit 1.
+- `orchestrator/policy.test.mjs` (new, 8 tests), `tests/test_orch_jsonq.py` (new, 3 tests).
+- `.claude/settings.json`: NOT changed. Its allow rules (`Edit(/workspace/**)`, `Bash(python3 tools/*)`, ...) can no longer
+  bypass the job policy because the PreToolUse hook denies first. Effect on interactive sessions: none.
+
+**Acceptance tests**
+- `node --test orchestrator/policy.test.mjs`: 8/8. The 17 real gym denials (full commands recovered from the session
+  transcripts, because `events.jsonl` cuts `detail` at 220 chars; cwd per case = where the agent was) : 16 now pass, the one
+  with `rm -r work/scripts` stays denied. Quoted ffmpeg graphs with `;` and `|`, multi-line `python -c`, for-loops, grep,
+  jq pipelines pass; rm, curl/wget/yt-dlp, `find -delete`, `sed -i`, awk system(), `$(rm ..)`, PYTHONPATH, python
+  os.remove/subprocess/exec, redirects to /tmp, `../`, another job, tools/, are denied.
+- "A write to another job's folder is denied": Write/Edit to `workspace/jobs/zz-test-other/...` (test 7 and the hook test 8),
+  Bash redirect/cp/mkdir/ffmpeg/`--job`/python open() into the other job (test 5).
+- "Re-running the plan stage on gym-01 produces fewer than 3 denials": not run (no budget for a full plan stage in this
+  lane). Closest honest equivalent: replayed all 192 tool calls of the gym plan/render/review sessions (119 Bash, 47 Read,
+  14 Edit, 8 Write, 4 Agent) through the new policy: 6 denied, versus 17 before: 2 contain `rm -r work/scripts` (correct),
+  4 are `python -c 'exec("...")'` workarounds the agent invented after the old false denials (correctly denied: exec hides
+  code from the check; with the parser fixed the agent has no reason to write them). The lead should confirm with the real
+  re-run (T24 / gym re-edit).
+- `node --test orchestrator/stages.test.mjs`: 8/8; `.venv/bin/python -m unittest tests.test_orch_jsonq`: 3/3;
+  `node doctor.mjs --sessions plan studio` with the hook registered: ok, $0; `scripts/check.sh`: pass.
+- Skill/agent docs: 47 command examples from the stage skills and agents run through the policy (from the repo root): 4
+  denied, all expected: `npx hyperframes init x` / `render -o out.mp4` with paths outside the job (they work with job paths
+  or after `cd <job>/work/graphics/<name>`), `npx playwright install` (network), `tools/fetch_reference.py` (network).
+
+**Deviations**
+- `python -c` with writes is not denied outright: writes are allowed only to literal paths inside the job (the gym LUT
+  commands write `analysis/grade.cube`, which the user said must pass). Keyword denies follow the spec.
+- Agent-written `.py` files inside the job may run (content checked like `-c`); the old policy denied them.
+
+**Risks / for the lead to verify**
+- The PreToolUse hook's `cwd`: assumed to be the Bash tool's working directory; with `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`
+  that is always the repo root. Could not be observed without a model turn that calls a tool (see T03 budget test).
+- The python guard is a heuristic. Real isolation would be Claude Code's OS sandbox (`Options.sandbox`, macOS seatbelt) with
+  write access limited to the job folder: worth a separate task (needs testing with ffmpeg/numpy/HyperFrames).
+
+**Follow-ups (files I don't own)**
+- `.claude/skills/analyze-reference/SKILL.md`: say that job sessions cannot run `tools/fetch_reference.py` or `yt-dlp` (the
+  orchestrator fetches the reference in `prepare`); the fetch instructions are for interactive sessions.
+- `.claude/skills/lower-thirds/SKILL.md`: `npx playwright install chromium` is refused in job sessions (network).
+- Skills/agents that show `python -c` one-liners for reading JSON (`plan-edit`, `render-edit`, agents' "Validate cheaply")
+  can point to `python3 tools/jsonq.py <file> <path>` instead.
