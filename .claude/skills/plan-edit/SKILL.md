@@ -86,4 +86,7 @@ Mapping a style to the user's footage
 5. Talking-head/voice: keep phrases whole (use transcript word times), then cover jump cuts with punch-ins like the reference.
 6. Effects at the reference's frequency (e.g. punch-in on ~50% of shots, flash only on drops). Restraint matters.
 
-After writing, sanity-check sums: total output length ≈ target ± 0.5 s.
+After writing, sanity-check sums (total output length ≈ target ± 0.5 s), then run
+`<python> tools/validate_plan.py --job <job>` and fix every error (it also returns the output `timeline`). Job plan stages
+never run render_edl.py; the orchestrator renders the rough cut, stills and animatic. Ask for a motion or sound pass in
+`plan/passes.json` (`{"motion": "...", "sound": "..."}`).
