@@ -169,18 +169,45 @@ def clip_duration(c: dict) -> float:
 
 
 # ---------------------------------------------------------------- assemble
-def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int, preset: str) -> tuple[Path, float]:
-    src = rp(job, c["src"])
-    if not src or not src.exists():
-        die(f"clip {i}: source not found: {c.get('src')}")
-    is_img = src.suffix.lower() in IMAGE_EXT
+STAB_SHIFT = 32    # deshake search range in source pixels (rx = ry; the filter allows 0-64)
+STAB_CROP = 0.03   # crop-in after deshake, a fraction of each side's length, hides most of the mirrored edge
+STAB_MAX_SIDE = 1920  # sources above this long side are scaled down before deshake (speed; shift is in these pixels)
+
+
+def stabilise_opts(c: dict) -> dict | None:
+    """clips[].stabilise (alias stabilize): true, or {"shift": 8-64 px, "crop": 0-0.2}. None when off."""
+    v = c.get("stabilise", c.get("stabilize"))
+    if not v:
+        return None
+    o = v if isinstance(v, dict) else {}
+    shift = int(max(4, min(64, float(o.get("shift", STAB_SHIFT)))))
+    crop = max(0.0, min(0.2, float(o.get("crop", STAB_CROP))))
+    return {"shift": shift, "crop": crop}
+
+
+def stabilise_filters(c: dict, src_w: int | None, src_h: int | None) -> list[str]:
+    """deshake (translation only: no rotation or rolling-shutter fix) with mirrored edges, then a centred crop-in."""
+    st = stabilise_opts(c)
+    if not st:
+        return []
+    vf = []
+    if src_w and src_h and max(src_w, src_h) > STAB_MAX_SIDE:
+        vf.append(f"scale={STAB_MAX_SIDE}:-2" if src_w >= src_h else f"scale=-2:{STAB_MAX_SIDE}")
+    vf.append(f"deshake=rx={st['shift']}:ry={st['shift']}:edge=mirror")
+    if st["crop"] > 0:
+        k = 1 - st["crop"]
+        vf.append(f"crop=trunc(iw*{k:.4f}/2)*2:trunc(ih*{k:.4f}/2)*2")
+    return vf
+
+
+def segment_filters(c: dict, is_img: bool, W: int, H: int, F: int, D: float,
+                    src_w: int | None = None, src_h: int | None = None) -> list[str]:
+    """The per-clip picture chain: (stabilise), speed, cover-scale + reframe crop, zoom, flash, fade, fps."""
     speed = float(c.get("speed", 1.0) or 1.0)
-    D = clip_duration(c)
     fx, fy = float(c.get("focus_x", 0.5)), float(c.get("focus_y", 0.5))
     z = c.get("zoom") or {}
     z0, z1 = float(z.get("from", 1.0)), float(z.get("to", z.get("from", 1.0)))
-
-    vf = [] if is_img else [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
+    vf = [] if is_img else stabilise_filters(c, src_w, src_h) + [f"setpts=(PTS-STARTPTS)/{speed:.5f}"]
     vf += [
         f"scale='if(gt(a,{W}/{H}),-2,{W})':'if(gt(a,{W}/{H}),{H},-2)'",
         f"crop={W}:{H}:'(iw-{W})*{fx:.4f}':'(ih-{H})*{fy:.4f}'",
@@ -194,13 +221,25 @@ def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int,
     if c.get("fade_in_black"):
         vf.append(f"fade=t=in:st=0:d={float(c['fade_in_black']):.3f}")
     vf += [f"fps={F}", "setsar=1", "format=yuv420p"]
+    return vf
+
+
+def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int, preset: str) -> tuple[Path, float]:
+    src = rp(job, c["src"])
+    if not src or not src.exists():
+        die(f"clip {i}: source not found: {c.get('src')}")
+    is_img = src.suffix.lower() in IMAGE_EXT
+    speed = float(c.get("speed", 1.0) or 1.0)
+    D = clip_duration(c)
+    mi = media_info(src) if not is_img else {}
+    vf = segment_filters(c, is_img, W, H, F, D, mi.get("width"), mi.get("height"))
 
     cmd = ["ffmpeg", "-y", "-v", "error"]
     if is_img:
         cmd += ["-loop", "1", "-framerate", str(F), "-t", f"{D:.4f}", "-i", str(src)]
     else:
         cmd += ["-ss", f"{float(c['in']):.4f}", "-t", f"{float(c['out']) - float(c['in']):.4f}", "-i", str(src)]
-    has_a = (not is_img) and media_info(src).get("has_audio") and not c.get("mute")
+    has_a = (not is_img) and mi.get("has_audio") and not c.get("mute")
     if not has_a:
         cmd += ["-f", "lavfi", "-t", f"{D:.4f}", "-i", "anullsrc=r=48000:cl=stereo"]
     fc = f"[0:v]{','.join(vf)}[v]"
@@ -258,7 +297,8 @@ def assemble(job: Path, plan: dict) -> dict:
         {"i": i, "src": c["src"], "start": round(starts[i], 3), "dur": round(durs[i], 3), "note": c.get("note")}
         for i, c in enumerate(plan["clips"])]}
     write_json(job / "work" / "timeline.json", timeline)
-    return {"assembled": str(out), "duration": round(L, 3), "clips": len(segs)}
+    stab = [i for i, c in enumerate(plan["clips"]) if stabilise_opts(c) and rp(job, c["src"]).suffix.lower() not in IMAGE_EXT]
+    return {"assembled": str(out), "duration": round(L, 3), "clips": len(segs), "stabilised_clips": stab}
 
 
 # ---------------------------------------------------------------- captions

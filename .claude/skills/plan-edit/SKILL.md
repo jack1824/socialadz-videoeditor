@@ -14,7 +14,7 @@ All paths inside the plan are relative to the job folder; commands run from the 
   "clips": [
     {"src": "input/talk.mp4", "in": 12.40, "out": 13.10, "note": "hook: strongest line",
      "speed": 1.0, "focus_x": 0.45, "focus_y": 0.5,
-     "zoom": {"from": 1.0, "to": 1.12}, "flash": false, "mute": false, "gain_db": 0,
+     "zoom": {"from": 1.0, "to": 1.12}, "flash": false, "mute": false, "gain_db": 0, "stabilise": false,
      "transition_in": {"type": "cut"}},
     {"src": "input/photo.jpg", "duration": 0.8, "zoom": {"from": 1.08, "to": 1.0},
      "transition_in": {"type": "fade", "dur": 0.2}}
@@ -45,6 +45,13 @@ Field notes
 - `flash: true` = white flash into the clip (0.12 s). Use where the reference has `flash_frames_at`.
 - `zoom` = smooth punch-in/out across the clip (1.0 = no zoom). Fast "punch" on an emphasis word: a short clip with from 1.0 → to 1.15.
 - `focus_x/focus_y` (0..1) choose the crop window when aspect changes (0 = left/top). Aim at the subject you saw.
+- `stabilise: true` (opt-in, video clips only; `stabilize` also accepted) = FFmpeg `deshake` before the reframe, then a
+  3% crop-in. Use it only on visibly shaky hand-held shots. Trade-offs: it removes **translation only** (no rotation,
+  no rolling-shutter wobble); the crop-in costs about 3% of the frame and a little sharpness (more upscaling on small
+  sources); shifts bigger than the crop can show mirrored edges for a few frames; it slows that clip's render. Object
+  form for strong shake: `{"shift": 48, "crop": 0.06}` (search range 4-64 source px, crop 0-0.2). Slow deliberate
+  moves mostly survive; fast whip pans can be damped. For gimbal-grade stabilisation the user can run
+  Gyroflow (free, gyro data from the phone) on the source before importing; it is not bundled.
 - `mute: true` drops that clip's own audio; `keep_clip_audio:false` drops all clip audio (music only).
 - `music_start` = where in the song the edit starts (start at the drop if the reference opens on high energy).
 - `texts[].y` and `captions.style.y` are the vertical centre as a fraction of height. Leave them out for the profile
