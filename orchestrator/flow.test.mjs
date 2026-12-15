@@ -60,10 +60,11 @@ function makeJob(id, clips, extra = {}) {
   const dir = path.join(JOBS_DIR, id);
   fs.rmSync(dir, { recursive: true, force: true });
   for (const s of ["input", "reference", "analysis", "plan", "work", "output", "qc", "logs"]) fs.mkdirSync(path.join(dir, s), { recursive: true });
-  const r = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=2", "-f", "lavfi", "-i", "sine=f=440:d=2",
+  const r = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=4", "-f", "lavfi", "-i", "sine=f=440:d=4",
     "-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", path.join(dir, "input", "a.mp4")]);
   assert.equal(r.status, 0, String(r.stderr));
-  const plan = { output: { width: 180, height: 320, fps: 15, preset: "ultrafast", path: "output/final.mp4" }, clips, audio: { keep_clip_audio: true, target_lufs: -14 }, captions: { enabled: false }, ...extra };
+  // QC v2 checks the platform profile (>= 3 s, 24-60 fps): the fixture is 4 s at 30 fps and the edits are >= 3.2 s.
+  const plan = { output: { width: 180, height: 320, fps: 30, preset: "ultrafast", path: "output/final.mp4" }, clips, audio: { keep_clip_audio: true, target_lufs: -14 }, captions: { enabled: false }, ...extra };
   fs.writeFileSync(path.join(dir, "plan", "edit_plan.json"), JSON.stringify(plan, null, 2));
   writeJob({ id, type: "video", title: id, brief: "", options: { no_reference: true }, status: "awaiting_approval", stage: "approval", createdAt: new Date().toISOString(), history: [], feedback: [], cost_usd: 0 });
   return dir;
@@ -81,7 +82,7 @@ const events = (dir) => fs.readFileSync(path.join(dir, "logs", "events.jsonl"), 
 
 test("approve renders final.mp4 with the tools only (missing look LUT built first): no Claude session, cost 0", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
   const id = "zz-test-flow-finish";
-  const dir = makeJob(id, [{ src: "input/a.mp4", in: 0, out: 1 }, { src: "input/a.mp4", in: 1, out: 2 }],
+  const dir = makeJob(id, [{ src: "input/a.mp4", in: 0, out: 1.6 }, { src: "input/a.mp4", in: 1.6, out: 3.2 }],
     { grade: { lut: "analysis/grade.cube", preset: "cool-steel", strength: 0.8 } });
   const calls = [];
   setClaudeRunner(async (o) => { calls.push(o.stage); throw new Error("no Claude in this test"); });
@@ -109,7 +110,7 @@ test("approve renders final.mp4 with the tools only (missing look LUT built firs
 
 test("a failing render gets exactly one repair session, then one retry", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
   const id = "zz-test-flow-repair";
-  const dir = makeJob(id, [{ src: "input/a.mp4", in: 0, out: 1 }, { src: "input/a_missing.mp4", in: 1, out: 2 }]);
+  const dir = makeJob(id, [{ src: "input/a.mp4", in: 0, out: 1.6 }, { src: "input/a_missing.mp4", in: 1.6, out: 3.2 }]);
   const calls = [];
   setClaudeRunner(async ({ stage, prompt }) => {
     calls.push({ stage, prompt });
@@ -273,7 +274,7 @@ test("after planning the orchestrator renders once: assemble + stills, animatic;
 
 test("an invalid plan gets one repair (with the validation errors) before the rough cut", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
   const id = "zz-test-flow-invalid";
-  const dir = makeJob(id, [{ src: "input/a.mp4", in: 0, out: 7.5 }]); // the source is 2 s long
+  const dir = makeJob(id, [{ src: "input/a.mp4", in: 0, out: 7.5 }]); // the source is 4 s long
   updateStatus(id, "created");
   const calls = [];
   setClaudeRunner(async ({ stage, prompt }) => {
