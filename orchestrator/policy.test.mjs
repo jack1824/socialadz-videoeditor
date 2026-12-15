@@ -318,3 +318,42 @@ test("PreToolUse hook denies before allow rules; canUseTool reuses the hook's ve
   assert.equal((await policy("Bash", { command: "echo 1 > work/a.txt" }, { toolUseID: "zz" })).behavior, "deny");
   assert.equal(decisions.filter((d) => !d.allowed).length, 2, "each call reported once");
 });
+
+// T02 follow-up (gym-01 eval, 3 denials): loops over literal words and python paths built from sys.argv are checked
+// with their real values; everything unresolvable is still refused.
+test("for NAME in <literal words>: the body is checked once per word with NAME bound", () => {
+  const v = (cmd, cwd = ROOT) => bashVerdict(cmd, JOB, { cwd, root: ROOT, stylesDir: STYLES });
+  const rel = `workspace/jobs/${JOB_ID}`;
+  // the exact plan-stage command from the eval (cd into the job, frames into work/peek)
+  assert.equal(v(`cd ${rel} && mkdir -p work/peek && for t in 5.0 6.5 7.0 7.4 7.7; do ffmpeg -loglevel error -y -ss $t -i input/e.mp4 -frames:v 1 -vf scale=360:-2 work/peek/f_$t.jpg; done`), null);
+  assert.equal(v(`for t in a b; do for u in c d; do ffmpeg -y -i x ${rel}/work/$t$u.jpg; done; done`), null);
+  assert.equal(v(`for t in a b; do echo $t; done > ${rel}/work/list.txt`), null);
+  assert.equal(v(`for f in "clip 1" clip2; do ffprobe -v error ${rel}/input/$f.mp4; done`), null);
+  // each value is checked: one bad value refuses the loop
+  assert.match(v(`cd ${rel} && for t in work /tmp; do ffmpeg -y -i input/e.mp4 -frames:v 1 $t/x.jpg; done`) || "", /outside the job folder/);
+  assert.match(v(`for t in 1 2; do ffmpeg -y -i x /tmp/f_$t.jpg; done`) || "", /outside the job folder/);
+  // word lists that are not plain literals keep the variable unknown (refused as before)
+  for (const list of ["*.mp4", "$(ls)", "`ls`", "$X", "{a,b}", "~/x"]) {
+    assert.match(v(`for t in ${list}; do ffmpeg -y -i x ${rel}/work/$t.jpg; done`) || "", /plain path|not a variable|substitution|could not check|\$\(|outside|~/, list);
+  }
+  // deletes stay refused inside loops
+  assert.match(v(`for t in a b; do rm ${rel}/work/$t; done`) || "", /deleting files is not allowed/);
+  assert.match(v(`cd ${rel} && rm -r work/peek`) || "", /deleting files is not allowed/);
+});
+
+test("python writes: sys.argv concatenation, f-strings, os.path.join and names assigned once resolve; the rest is refused", () => {
+  const rel = `workspace/jobs/${JOB_ID}`;
+  const py = (code) => checkPythonCode(code, { cwd: ROOT, jobDir: JOB, argv: ["-c", rel], relJob: rel });
+  // the exact sound-stage snippet from the eval: python3 - <job> <<'EOF' ... EOF
+  assert.equal(py(`import json, sys\np = sys.argv[1] + "/plan/edit_plan.json"\nd = json.load(open(p))\nd["sfx"] = []\nopen(p, "w").write(json.dumps(d, indent=2))`), null);
+  assert.equal(py(`import sys\nopen(f"{sys.argv[1]}/plan/x.json", "w")`), null);
+  assert.equal(py(`import os, sys\nJ = sys.argv[1]\np = os.path.join(J, "plan", "x.json")\nwith open(p, "w") as f:\n    f.write("x")`), null);
+  assert.equal(py(`import sys\nbase = (sys.argv[1] + "/work")\nopen(base + "/a.txt", "a")`), null);
+  assert.match(py(`import sys\np = sys.argv[1] + "/x"\np = "/tmp/x"\nopen(p, "w")`), /literal path/, "assigned twice");
+  assert.match(py(`import sys\np = sys.argv[1] + "/../../x"\nopen(p, "w")`), /outside the job folder/);
+  assert.match(py(`p = input()\nopen(p, "w")`), /literal path/);
+  assert.match(py(`import sys\nfor p in ["/tmp/x"]:\n    open(p, "w")`), /literal path/);
+  assert.match(py(`import sys\np = sys.argv[2] + "/x"\nopen(p, "w")`), /literal path/, "argv[2] does not exist");
+  assert.match(py(`import sys\nopen(f"{sys.argv[1]!r}/x", "w")`), /literal path/, "conversions are not resolved");
+  assert.match(py(`import sys\np = "/tmp/" + "x"\nopen(p, "w")`), /outside the job folder/);
+});

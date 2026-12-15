@@ -13,7 +13,7 @@ description: Apply a reference photo look to a batch of images with plan/photo_p
              "warmth": 0.2, "tint": 0.0, "saturation": 1.05,
              "vignette": 0.25, "grain": 5, "sharpen": 0.3,
              "crop": "4:5", "crop_focus": [0.5, 0.45], "max_side": 2160,
-             "format": "jpg", "quality": 92, "remove_bg": false},
+             "format": "jpg", "quality": 92, "remove_bg": false, "remove_bg_model": "isnet-general-use"},
   "images": [{"src": "input/IMG_01.jpg", "overrides": {"exposure": 0.3, "crop_focus": [0.4, 0.4]}}],
   "output_dir": "output"
 }
@@ -21,7 +21,9 @@ description: Apply a reference photo look to a batch of images with plan/photo_p
 Ranges: exposure in stops (−2..2); contrast 0.7..1.4; shadows/highlights −1..1 (positive lifts); fade 0..0.3
 (matte blacks); warmth/tint −1..1; saturation 0..2; vignette 0..1; grain 0..30; sharpen 0..1;
 crop `"original"`, `"1:1"`, `"4:5"`, `"9:16"`, `"16:9"`, `"3:2"`. Omit `images` to process every image in `input/`.
-`remove_bg: true` writes a transparent PNG (needs `pip install rembg`).
+`remove_bg: true` writes a transparent PNG with rembg (`pip install "rembg>=2.0.60,<3"`); `remove_bg_model` picks a
+model with a commercial-use licence from `BG_MODELS` in tools/photo_style.py (default isnet-general-use; never rembg's
+own default, whose model is paid for commercial use).
 
 Commands (from the repo root; `<job>` = job folder):
 ```bash

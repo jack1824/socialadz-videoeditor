@@ -21,6 +21,7 @@ Every field is optional except `name`; a missing field takes the default below. 
 | Field | Type | Default | Who reads it |
 |---|---|---|---|
 | `version` | number | `1` | `tools/brand.py` (format version of this file) |
+| `placeholder` | true/false | `false` | prompt summary (`tools/brand.py --summary`): while `true` (the shipped kit), agents use only the fonts and colours as neutral defaults and add no brand name, logo, end card, lower third or brand CTA unless the brief asks. Saving the kit from the Brand page sets it to `false`; set it to `false` yourself when you edit this file |
 | `name` | text, required, <= 30 chars | - | end card (name), lower third (name), prompt summary, `--template-props magic-school` (title) |
 | `tagline` | text, <= 48 | `""` | end card (under the name, if `end_card.show_tagline`), lower third (role when there is no handle), prompt summary |
 | `end_line` | text, <= 32 | `""` | magic-school end line via `--template-props`; CTA fallback when `cta` is empty |

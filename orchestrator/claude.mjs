@@ -3,6 +3,7 @@ import path from "node:path";
 import { ROOT, MAX_TURNS, PY } from "./config.mjs";
 import { makePolicy } from "./policy.mjs";
 import { stageSessionOptions, stageModel, stageBudget, stopMessage, stageInfo, stageAgent, agentPrompt } from "./stages.mjs";
+import { outputFormat, loadSchema, validate } from "./schema.mjs";
 
 let sdk = null;
 async function loadSdk() {
@@ -85,7 +86,8 @@ export function stageQueryOptions({ jobDir, stage, policy, abort, maxBudgetUsd }
     // subagents) and again as canUseTool
     ...(policy ? { canUseTool: policy, hooks: policy.hooks } : {}),
     maxTurns: info.maxTurns || MAX_TURNS,
-    ...(agent ? { disallowedTools: ["Agent", "Task"] } : {}),
+    ...(agent || info.disallow ? { disallowedTools: [...(agent ? ["Agent", "Task"] : []), ...(info.disallow || [])] } : {}),
+    outputFormat: outputFormat(info.output || "stage_result"), // structured result (T13); the stage fails without it
     model, // claude-opus-5-5 unless SF_MODEL is set
     effort,
     ...(maxBudgetUsd != null ? { maxBudgetUsd } : {}),
@@ -236,5 +238,12 @@ export async function runClaudeStage({ jobDir, stage, prompt, emit, abort, spent
     const text = stopMessage(stage, result.subtype, { costUsd: result.total_cost_usd || 0, budget, maxTurns: stageInfo(stage).maxTurns || MAX_TURNS });
     throw Object.assign(new Error(text), { usage, subtype: result.subtype });
   }
-  return { text: result.result || "", cost: result.total_cost_usd || 0, sessionId: result.session_id, usage };
+  // T13: a stage's answer is its structured output; success without it (or with an invalid one) is a failure
+  const structured = result.structured_output;
+  const schemaName = stageInfo(stage).output || "stage_result";
+  const errs = structured == null ? ["no structured output"] : validate(loadSchema(schemaName), structured);
+  if (errs.length) {
+    throw Object.assign(new Error(`Claude stage '${stage}' did not return a valid ${schemaName} result (${errs.slice(0, 3).join("; ")}). Press Resume to run it again.`), { usage, subtype: "invalid_structured_output" });
+  }
+  return { text: String(structured.summary ?? structured.notes_for_user ?? result.result ?? ""), structured, cost: result.total_cost_usd || 0, sessionId: result.session_id, usage };
 }

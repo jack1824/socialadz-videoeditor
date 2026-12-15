@@ -55,6 +55,46 @@ v2 fields
   the reference material, always.
 - Notes are for judgement and for the user: heavy reuse, upscaling (no grain or sharpen above 1.5x), slow first cut,
   no on-screen text, long shots, silences.
-- Then look at `qc/critic_frames/` (not the sheet) for captions, safe zones and framing, and at
-  `qc/output_contact_sheet.jpg` next to `analysis/ref_contact_sheet.jpg` for pacing and energy. Numbers alone never
-  decide PASS.
+- Then look at `qc/critic_frames/` (separate frames, not the sheet) for captions, safe zones and framing. In a job's
+  `review` stage the task lists exactly which frames to read (at most 20, incl. the previous render's); the contact
+  sheets are for people. Numbers alone never decide PASS.
+
+## Critic rubric (`qc/review.json`)
+
+The critic (qc-reviewer, `review` stage) scores a fixed rubric after `qc.py`. Each dimension is `PASS` / `FIX` /
+`UNKNOWN` with `evidence` (a frame file or a `qc_report.json` field) and `where` (output time or range). UNKNOWN is the
+honest answer when the frames and the report cannot tell. A FIX needs a viewer-visible problem and a plan change that
+fixes it; taste goes to `notes_for_user`.
+
+| Dimension | PASS when | Evidence |
+|---|---|---|
+| `hook` | the first 1-2 s show the strongest image or claim; something moves or changes before 1.5 s; no slow fade-in on a weak shot | hook frames 0-3 s, `soft.first_cut_s`, `soft.first_text_s` |
+| `message` | one clear idea a sound-off viewer gets (text, captions or the pictures themselves) | frames, texts/captions in the plan, brief `single_message` |
+| `pacing` | shot lengths fit the content and the brief or reference; no dead stretch; reuse not noticeable | `shots`, `reuse`, `compare_to_reference`, clip frames |
+| `framing` | subjects inside the frame after reframing; nothing important cut off; no soft-looking enlargement made worse by grain or sharpening | clip frames, `upscale` |
+| `captions` | readable, inside the safe zone, not too fast (or none needed: no speech) | `checks.caption_speed`, `checks.caption_lines`, `checks.safe_zone_text`, frames |
+| `audio` | music/voice/SFX balance and loudness right; no silence holes | `audio`, `checks.loudness`, `checks.true_peak`, `long_silences_s`; usually UNKNOWN beyond the numbers (no listening) |
+| `brand` | logo, colours, fonts and tone follow the brand kit (if any); nothing off-brand | frames, brand summary; UNKNOWN or PASS with no brand kit |
+| `cta` | the one CTA is on screen (or said) where the brief or platform notes put it, inside the safe zone | frames near the end, brief `cta`, `platform.cta_notes` |
+| `brief_match` | the edit delivers the approved creative brief (hook, beats, length) or the user's brief; departures are explained in plan_summary.md | brief, plan_summary.md, frames |
+
+Fields: `verdict` (PASS / FIX), `dimensions.<name>` {rating, evidence, where}, `fixes` (<= 5: {dimension, what, where,
+how, t_in, t_out}; `how` is a plan change), `compared_to_previous` (better / same / worse against `qc/previous/`, or
+n/a), `strengths`, `notes_for_user`, `frames_used` (<= 20). Schema: `orchestrator/schemas/review.json`; the orchestrator
+writes the file from the critic's structured result. Before each new QC the last render's `critic_frames/`,
+`review.json` and `qc_report.json` move to `qc/previous/` for the A-vs-B comparison.
+
+## Time-coded notes (`qc/notes.json`)
+
+`{"version": 1, "notes": [{"id": "n3", "t_in": 4.2, "t_out": 5.0, "region": {"x": 0.1, "y": 0.6, "w": 0.8, "h": 0.2} | null,
+"category": "hook|message|pacing|framing|captions|audio|brand|cta|brief_match|other", "severity": "must|should|nice",
+"text": "...", "how": "plan change (optional)", "source": "critic|user|qc", "status": "open|accepted|dismissed|resolved",
+"created_at": "...", "resolved_at": "..."}]}`
+
+- Times are output seconds of the render the note was made on; `region` is a fraction of the frame.
+- The critic's fixes arrive as `open` notes (a new review replaces critic notes still open); the user accepts or
+  dismisses each on the job page. Notes the user writes (job page, later the studio playhead) start `accepted`.
+- The next plan revision gets every `accepted` note in its prompt, changes only what they ask and returns the ids it
+  dealt with (`notes_addressed`); the orchestrator marks those `resolved`. Nothing is applied automatically.
+- API: `GET /api/jobs/<id>/notes`, `POST /api/jobs/<id>/notes` (new user note), `POST /api/jobs/<id>/notes/<nid>`
+  `{status}`.

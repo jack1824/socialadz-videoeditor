@@ -112,7 +112,8 @@ test("a stage that hits its budget stops with a clear message and keeps its usag
 });
 
 test("a successful stage returns its usage; a stage with no budget left never calls the SDK", async () => {
-  const ok = { type: "result", subtype: "success", result: "done", total_cost_usd: 1.1, num_turns: 5, duration_ms: 10, modelUsage: {}, session_id: "s2" };
+  const ok = { type: "result", subtype: "success", result: "done", total_cost_usd: 1.1, num_turns: 5, duration_ms: 10, modelUsage: {}, session_id: "s2",
+    structured_output: { summary: "done", files_written: [], assumptions: [], warnings: [] } };
   const r = await runClaudeStage({ jobDir: job, stage: "studio", prompt: "x", emit: () => {}, abort: new AbortController(), queryFn: fakeQuery([init, ok]) });
   assert.equal(r.text, "done");
   assert.equal(r.usage.effort, stageModel("studio").effort);

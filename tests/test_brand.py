@@ -78,10 +78,19 @@ class ShippedKitTest(unittest.TestCase):
         self.assertEqual(missing, [], "fields not documented in brand/README.md")
 
     def test_summary_is_short(self):
-        s = brand.summary(self.b)
+        s = brand.summary({**self.b, "placeholder": False})
         self.assertLessEqual(len(s.splitlines()), 10)
         self.assertIn("StyleForge", s)
         self.assertIn("Follow for more", s)
+
+    def test_placeholder_kit_does_not_brand_jobs(self):
+        """The shipped kit is a placeholder (Q4): prompts get neutral colours only, no name/CTA/end card."""
+        self.assertTrue(self.raw.get("placeholder"), "the committed brand/brand.json is the placeholder kit")
+        s = brand.summary(self.b)
+        self.assertIn("PLACEHOLDER", s)
+        self.assertNotIn("StyleForge", s)
+        self.assertNotIn("Follow for more", s)
+        self.assertLessEqual(len(s.splitlines()), 10)
 
     def test_template_props(self):
         ec = brand.template_props(self.b, "end-card")
@@ -99,7 +108,7 @@ class ShippedKitTest(unittest.TestCase):
         code, r = tool(["tools/brand.py"], SF_BRAND="none")
         self.assertEqual((code, r["brand"]), (0, None))
         code, r = tool(["tools/brand.py", "--summary"])
-        self.assertIn("Brand: StyleForge", r["summary"])
+        self.assertIn("PLACEHOLDER", r["summary"])  # the shipped kit is a placeholder (Q4)
 
 
 class ValidationTest(unittest.TestCase):

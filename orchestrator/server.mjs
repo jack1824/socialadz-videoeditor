@@ -9,6 +9,22 @@ import { listTemplates, readTemplate, templateDir, templateDefaults, checkTempla
 import { startJob, approve, revise, cancel, resume, markInterrupted, isStarterJob } from "./pipeline.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { mountStudio } from "./studio.mjs";
+import { readNotes, addNote, setNoteStatus } from "./notes.mjs";
+import { brandTool, saveBrand } from "./brand.mjs";
+
+// Platform profiles (data/platforms.json, platform-profiles skill): the New edit choice is one of the organic ids;
+// `ad: true` picks its *_ad twin. Unknown ids fall back to the file's default (render-qc follow-up 5).
+function platformCatalogue() {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, "data", "platforms.json"), "utf8")); } catch { return { default: "reels", profiles: {} }; }
+}
+function cleanPlatformOptions(options) {
+  const cat = platformCatalogue();
+  const base = Object.keys(cat.profiles || {}).filter((k) => !k.endsWith("_ad"));
+  if (!base.includes(options.platform)) options.platform = base.includes(cat.default) ? cat.default : base[0] || "reels";
+  options.ad = [true, "true"].includes(options.ad);
+  if (!options.ad) delete options.ad;
+  return options;
+}
 
 const app = express();
 app.use(express.json({ limit: "5mb" }));
@@ -60,6 +76,8 @@ app.post(
     const parsedOptions = parseObject(b.options, "options"); // multipart sends a JSON string, JSON bodies an object
     const options = parsedOptions.value || {}; // video/photo jobs stay lenient: bad options mean defaults
     if (req.musicFile) options.music = req.musicFile;
+    cleanPlatformOptions(options);
+    if (options.brief !== undefined) options.brief = ![false, "false"].includes(options.brief); // T11 switch
     if (b.type === "template") return createTemplateJob(req, res, b, options, parsedOptions.error);
     // "Open studio now": a video job with options.studio_only = true builds a starter timeline without Claude and
     // needs no reference (prepare never asks for one). Photo jobs ignore the flag, so their flow is unchanged.
@@ -142,7 +160,9 @@ app.post("/api/jobs/:id/approve", (req, res) => {
   const j = getJobOr404(req, res);
   if (!j) return;
   if (j.status !== "awaiting_approval") return res.status(409).json({ error: `job is ${j.status}` });
-  approve(j.id);
+  // at gate 1 the body carries the user's brief choices: {brief: {chosen_hook, hooks: {h1..h3}, cta_line, recommended_seconds}, skip_brief}
+  const b = req.body && typeof req.body === "object" ? req.body : {};
+  approve(j.id, { brief: b.brief && typeof b.brief === "object" ? b.brief : undefined, skip_brief: b.skip_brief === true });
   res.json({ ok: true });
 });
 
@@ -156,6 +176,30 @@ app.post("/api/jobs/:id/revise", (req, res) => {
   if (!["awaiting_approval", "done", "failed", "interrupted"].includes(j.status)) return res.status(409).json({ error: `job is ${j.status}` });
   revise(j.id, text.slice(0, 4000));
   res.json({ ok: true });
+});
+
+// ---------- time-coded notes (T13): qc/notes.json ----------
+app.get("/api/jobs/:id/notes", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (j) res.json({ notes: readNotes(jobDir(j.id)) });
+});
+
+app.post("/api/jobs/:id/notes", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  if (j.type === "photo") return res.status(409).json({ error: "Notes are for video edits." });
+  const r = addNote(jobDir(j.id), req.body || {}, { source: "user" });
+  if (r.error) return res.status(400).json({ error: r.error });
+  res.json({ ok: true, note: r.note, notes: readNotes(jobDir(j.id)) });
+});
+
+app.post("/api/jobs/:id/notes/:nid", (req, res) => {
+  const j = getJobOr404(req, res);
+  if (!j) return;
+  if (!/^n\d{1,6}$/.test(req.params.nid)) return res.status(400).json({ error: "bad note id" });
+  const r = setNoteStatus(jobDir(j.id), req.params.nid, String(req.body?.status || ""));
+  if (r.error) return res.status(r.error === "no such note" ? 404 : 400).json({ error: r.error });
+  res.json({ ok: true, note: r.note, notes: readNotes(jobDir(j.id)) });
 });
 
 app.post("/api/jobs/:id/cancel", (req, res) => {
@@ -251,6 +295,41 @@ app.get("/api/jobs/:id/events", (req, res) => {
 });
 
 app.get("/api/doctor", async (req, res) => res.json(await runDoctor()));
+
+// Platform profiles for the New edit picker and the studio's safe-zone guide (data/platforms.json as it is).
+app.get("/api/platforms", (req, res) => res.json(platformCatalogue()));
+
+// Brand kit (T10): brand/brand.json through tools/brand.py (the brand-kit skill documents every field).
+// GET -> the resolved brand ({brand: null} without one); PUT {brand} -> brand.py --check on a temp copy, saved only when
+// valid (400 with its errors otherwise); POST /api/brand/logo|font -> uploads into brand/logo or brand/fonts/uploads
+// (git-ignored); the page then sets logo.file / fonts.<role>.file + licence and PUTs the brand.
+app.get("/api/brand", (req, res) => {
+  const r = brandTool([]);
+  res.status(r.status === 0 ? 200 : 400).json(r.json);
+});
+app.put("/api/brand", (req, res) => {
+  const r = saveBrand(req.body?.brand);
+  res.status(r.status).json(r.json);
+});
+const brandUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      const d = path.join(ROOT, "brand", req.params.kind === "logo" ? "logo" : path.join("fonts", "uploads"));
+      fs.mkdirSync(d, { recursive: true });
+      cb(null, d);
+    },
+    filename: (req, file, cb) => cb(null, safeName(file.originalname)),
+  }),
+  limits: { fileSize: 20 * 1024 ** 2, files: 4 },
+});
+app.post("/api/brand/:kind(logo|font)", brandUpload.array("files", 4), (req, res) => {
+  const allowed = req.params.kind === "logo" ? /\.(png|svg|webp)$/i : /\.(ttf|otf|txt|md)$/i;
+  const files = (req.files || []).map((f) => path.relative(ROOT, f.path).split(path.sep).join("/"));
+  const bad = files.filter((f) => !allowed.test(f));
+  bad.forEach((f) => fs.rmSync(path.join(ROOT, f), { force: true }));
+  if (bad.length) return res.status(400).json({ error: `not allowed: ${bad.join(", ")}` });
+  res.json({ ok: true, files });
+});
 
 mountStudio(app, getJobOr404);
 

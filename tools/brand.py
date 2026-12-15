@@ -47,6 +47,7 @@ SECONDS_RANGE = (2.0, 6.0)  # end card / lower third length the templates can st
 # Defaults for every optional field. A brand file may leave any of these out.
 DEFAULTS: dict = {
     "version": 1,
+    "placeholder": False,
     "name": "",
     "tagline": "",
     "end_line": "",
@@ -370,6 +371,14 @@ def summary(b: dict | None, max_lines: int = 10) -> str:
         return ""
     c = b["colors"]
     f = b.get("fonts") or {}
+    if b.get("placeholder"):
+        # The repo ships a placeholder kit until the user fills brand/brand.json (user decision Q4). Its fonts and
+        # colours are harmless defaults; its name, CTA and end card would brand a client's video, so they stay out.
+        c = b["colors"]
+        return ("Brand kit: PLACEHOLDER (the user has not filled brand/brand.json yet). Use its fonts and colours only as "
+                "neutral defaults for captions and titles; do NOT add a brand name, logo, end card, lower third or brand "
+                "CTA unless the brief asks for one.\n"
+                f"Default colours: text {c.get('text')}, accent {c.get('accent')}, caption highlight {c.get('caption_highlight')}")
     lines = [f"Brand: {b['name']}" + (f" - \"{b['tagline']}\"" if b.get("tagline") else "") +
              (f" ({b['handle']})" if b.get("handle") else ""),
              f"Colours: primary {c.get('primary')}, accent {c.get('accent')}, text {c.get('text')}, "

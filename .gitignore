@@ -15,3 +15,6 @@ evals/cases/*/input/
 evals/cases/*/output/
 evals/cases/*/work/
 evals/reports/**/*.mp4
+# draft voice-over (T26): separate TTS venv and the downloaded Kokoro model files
+.venv-tts/
+models/kokoro/

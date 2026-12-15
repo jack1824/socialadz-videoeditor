@@ -8,15 +8,21 @@ set of photos), using Claude Code as the editor and a local web UI as the contro
    │  upload clips/photos/music + reference link/file + brief      ▲ live log, stills, approve / change, output
    ▼                                                               │
  orchestrator/ (Node)  ── job folders in workspace/jobs/<id>/ ─────┘
-   │ 1. prepare   → runs tools/*.py itself (no tokens): download ref, measure cuts/beats/colour, index footage
-   │ 2. analyze   → Claude Agent SDK → subagent  style-analyst  → style_profile.json
-   │ 3. plan      → subagent  edit-planner   → edit_plan.json + rough-cut stills       ── waits for your approval
-   │ 4. render    → subagent  video-editor   → LUT grade, captions, music, final.mp4
-   │ 5. review    → subagent  qc-reviewer    → review.json (PASS, or fixes → video-editor, max 2 rounds)
-   │ Studio       → timeline editing + "Ask Claude" → edit-planner / motion-designer / sound-designer
-   │ Templates    → prepare → render_template (local, no Claude) → Studio
+   │ 1. prepare    → runs tools/*.py itself (no tokens): download ref, measure cuts/beats/colour, index footage
+   │ 2. preflight  → tools/preflight.py: resolution, length vs target, HDR, audio, music  (no tokens)
+   │ 3. analyze    → Claude Agent SDK → style-analyst → style_profile.json          (only with a reference)
+   │ 4. brief      → creative-director → 3 hooks, outline, CTA, honest length, gaps, shots to film
+   │                                                         ── gate 1: pick a hook / edit / add footage / skip
+   │ 5. plan       → edit-planner → edit_plan.json, checked by tools/validate_plan.py
+   │ 6. rough cut  → orchestrator: assemble, motion / sound passes if asked, stills + labelled animatic
+   │                                                         ── waits for your approval
+   │ 7. finish     → orchestrator renders final.mp4 itself (no tokens); a failed step gets one Claude repair
+   │ 8. QC         → tools/qc.py (hard checks), then the qc-reviewer critic: rubric + notes you accept or dismiss
+   │ Studio        → timeline editing + "Ask Claude" → edit-planner / motion-designer / sound-designer
+   │ Templates     → prepare → render_template (local, no Claude) → Studio
    ▼
- tools/ (Python + FFmpeg): analyze_reference · index_footage · beats · make_lut · render_edl · make_captions · make_title · make_sfx · peaks · photo_style · qc · render_template
+ tools/ (Python + FFmpeg): analyze_reference · index_footage · preflight · beats · make_lut · make_look · validate_plan ·
+   render_edl · make_captions · make_title · sfx_library · peaks · photo_style · qc · platforms · export_otio · render_template
 ```
 
 Photos follow the same path with the `photo-editor` subagent (look match → one-photo preview → approve → batch).
@@ -53,10 +59,17 @@ powershell -File scripts\start.ps1
 1. **New edit** → Video or Photos → add your clips/photos (and music for video).
 2. Reference: paste a link, upload the reference file(s), or pick a saved style.
 3. Write what the edit should do (length, what to open/close on, keep voice-over…), pick format/length, captions.
-4. Watch the log. When the strip reaches **Your OK** you see the plan table and stills from a rough cut.
+   **Creative brief first** is on by default (switch it off on the form, or "Skip the brief for new edits" later).
+4. **Footage check**: the clips are measured against your brief (resolution, length, HDR, sound). Problems show on
+   the job page before any Claude usage; without the brief the job waits there (Continue / Add more footage).
+5. **Gate 1, the brief**: three hook options to pick from, the outline, one call to action, what your footage can't
+   show and a list of shots to film, and an honest length (shorter than asked when the footage is short). Approve
+   (edit the text first if you like), add footage, write what to change, or skip it.
+6. When the strip reaches **Your OK** you see the plan table, stills and an animatic of the rough cut.
    Approve, or type changes ("start on the pour shot, fewer zooms") and Claude re-plans.
-5. The output appears with a player and download link, plus Claude's QC verdict.
-6. **Save style** stores the analysed style (profile + LUT) in `styles/` so the next edit can reuse it without a link.
+7. The output appears with a player and download link, the QC checks and the critic's rubric. The critic's fixes
+   are **notes**: accept or dismiss each, add your own at a time, then **Re-plan with accepted notes**.
+8. **Save style** stores the analysed style (profile + LUT) in `styles/` so the next edit can reuse it without a link.
 
 Links that need a login (often Instagram): set `SF_YTDLP_COOKIES_BROWSER=chrome` before starting, or download the
 reel yourself and upload the file.
@@ -79,8 +92,10 @@ reel yourself and upload the file.
   graphics, music ducking, SFX and loudness.
 - **Ask Claude** routes the request to `edit-planner`, `motion-designer` or `sound-designer`; they edit the same timeline
   and keep your manual changes. Undo restores your version if you don't like theirs.
-- Built-in assets: `tools/make_title.py` (animated transparent titles) and `tools/make_sfx.py` (royalty-free whoosh,
-  pop, impact, riser… made from maths). Add-ons like HyperFrames render richer graphics onto the GRAPHICS track.
+- Built-in assets: `tools/make_title.py` (animated transparent titles), `library/sfx/` (89 CC0 sound effects;
+  `tools/sfx_library.py --list/--copy`, licences in `library/sfx/LICENSES.md`) and `library/music/` (your own tracks
+  only, each with a `<track>.licence.json` sidecar; safe sources and their limits in `library/music/README.md`).
+  StyleForge never downloads music. Add-ons like HyperFrames render richer graphics onto the GRAPHICS track.
 
 ## Templates
 
@@ -114,7 +129,7 @@ curl -s -X POST 127.0.0.1:4777/api/jobs -H 'Content-Type: application/json' \
 
 **Adding a template**: follow `.claude/skills/video-templates/SKILL.md` - folder layout, `template.json` +
 `props.schema.json` + `props.default.json`, OFL/Apache fonts with their licence files, deterministic rendering (seeded
-randomness only), 9:16 safe zones with reflow for 16:9 and 1:1, text fitted to at most two lines, original design and
+randomness only), the platform safe zone (each template declares `safe_zone` in template.json and is checked against the job's profile in `data/platforms.json`) with reflow for 16:9 and 1:1, text fitted to at most two lines, original design and
 music only. Each template commits small **gallery assets**: `preview.mp4` (6 s, 540 px wide, muted loop),
 `poster.jpg` and `strip.jpg` (4 frames). Full renders live in `workspace/` and are never committed.
 
@@ -126,35 +141,40 @@ cd styleforge && claude
 > Create workspace/jobs/test1 with input/ and reference/ (I've copied my clips into input/).
 > Use the analyze-reference skill on https://www.instagram.com/reel/XXXX for workspace/jobs/test1,
   then have the style-analyst subagent write the style profile.
-> Have the edit-planner subagent plan a 20 s 9:16 edit, then the video-editor render it and the qc-reviewer check it.
+> Have the creative-director write a brief, then the edit-planner plan a 20 s 9:16 edit (it checks the plan with
+  tools/validate_plan.py), render it with tools/render_edl.py --stage all, run tools/qc.py and have the qc-reviewer check it.
 ```
-`/agents` lists the five subagents; skills load automatically when a task matches them.
+`/agents` lists the eight subagents; skills load automatically when a task matches them.
 
 ## What each Claude Code file does
 
 | File | Role |
 |---|---|
-| `CLAUDE.md` | project memory: job folder layout, who does what, rules (write only in the job folder, look at frames before judging, check stills before encoding, never reuse reference media) |
+| `CLAUDE.md` | project memory: job flow, folder layout, who does what, rules (write only in the job folder, look at frames before judging, validate plans, never reuse reference media) |
 | `AGENTS.md` | the same rules for other agents (Codex, Cursor) |
 | `.claude/agents/style-analyst.md` | reverse-engineers the reference into `style_profile.json` |
-| `.claude/agents/edit-planner.md` | chooses shots/in-outs/beat-synced cuts/effects → `edit_plan.json` |
-| `.claude/agents/video-editor.md` | builds the grade, renders, fixes errors |
+| `.claude/agents/creative-director.md` | the brief before planning: hooks, outline, CTA, honest length, coverage gaps, shot list |
+| `.claude/agents/edit-planner.md` | follows the approved brief: shots/in-outs/beat-synced cuts/effects → `edit_plan.json` (never renders) |
+| `.claude/agents/video-editor.md` | repair only: fixes the plan when a render, validation or QC hard check fails |
 | `.claude/agents/photo-editor.md` | photo look matching and batch processing |
-| `.claude/agents/qc-reviewer.md` | independent check → PASS or a short fix list |
+| `.claude/agents/qc-reviewer.md` | rubric critic: PASS / FIX / UNKNOWN per dimension with evidence; fixes become notes |
 | `.claude/agents/motion-designer.md` | titles, lower thirds, kinetic type, inserts on the GRAPHICS track |
 | `.claude/agents/sound-designer.md` | SFX placement, music start/drop alignment, levels |
 | `.claude/skills/analyze-reference` | metric meanings + the style profile schema |
+| `.claude/skills/creative-brief` | the brief schema, coverage method, honest length, hook patterns |
 | `.claude/skills/plan-edit` | the edit plan schema + how to map pacing/beats onto your footage |
 | `.claude/skills/color-match` | reference → `.cube` LUT, preview, tuning |
 | `.claude/skills/render-edit` | render stages, stills preview, error fixes |
 | `.claude/skills/social-captions` | word-highlight captions matched to the reference |
 | `.claude/skills/photo-style` | photo plan schema + batch commands |
-| `.claude/skills/qc-check` | QC numbers and thresholds |
+| `.claude/skills/qc-check` | QC v2 report fields, the critic rubric, time-coded notes |
+| `.claude/skills/brand-kit` | `brand/brand.json`: fields, how tools and agents apply it |
+| `.claude/skills/platform-profiles` | Reels / Shorts / TikTok (organic, ad) safe zones, caps and limits from `data/platforms.json` |
 | `.claude/skills/style-library` | saving/reusing styles |
 | `.claude/skills/video-templates` | adding a ready-made template: format, fonts and licences, determinism, safe zones, gallery assets |
 | `.claude/skills/timeline-edit` | how studio lanes map to the plan; editing without undoing the user's changes |
 | `.claude/skills/motion-graphics` | built-in title renderer + hand-off to HyperFrames/motion skills |
-| `.claude/skills/sound-design` | SFX kit + placement and level rules |
+| `.claude/skills/sound-design` | SFX library, music rules (own licensed tracks only), placement and levels |
 | `.claude/skills/addon-router` | which installed third-party skill to use for what |
 | `.claude/settings.json` | permissions for interactive use (tools allowed, edits to tools/ and orchestrator/ denied) |
 | `.mcp.json.example` | optional MCP servers (copy to `.mcp.json`) |
@@ -205,7 +225,10 @@ Third-party skills run code on your machine - read their SKILL.md/scripts before
 | `SF_BUDGET_JOB` | 6 | USD cap for all Claude stages of one job together (revisions and studio asks included) |
 | `SF_BUDGET_<KEY>` | see below | USD cap of one stage run, e.g. `SF_BUDGET_PLAN=3` |
 | `SF_EFFORT_<STAGE>` | see below | reasoning effort of one stage: `low`, `medium`, `high`, `xhigh`, `max` |
-| `SF_MAX_FIX_ROUNDS` | 2 | QC → fix loops |
+| `SF_MAX_FIX_ROUNDS` | 1 | automatic repair rounds after technical QC failures (taste notes never trigger one) |
+| `SF_CRITIC` | on | `off` skips the Claude critic after QC (no Claude usage after approval unless a step fails) |
+| `SF_BRIEF` | on | `off` skips the creative brief and gate 1 for every job (job option `brief: false` does it per job) |
+| `SF_PREFLIGHT_GATE` | on | `off` shows footage warnings without stopping (job option `preflight_gate: false`); the gate only stops jobs without the brief |
 | `SF_PY` | `.venv` python | Python command |
 | `SF_WHISPER_MODEL` | small | `base` (fast) … `large-v3` (accurate, best for Hindi/Hinglish) |
 | `SF_YTDLP_COOKIES_BROWSER` | – | e.g. `chrome`, for links that need a login |
@@ -223,12 +246,17 @@ Every stage has an explicit effort, a budget cap and its own short list of skill
 | Stage | Effort | Budget key (default USD) | Skills the session loads |
 |---|---|---|---|
 | analyze | medium | analyze (1.00) | analyze-reference |
-| plan (+ motion/sound passes) | high | plan (2.50) | plan-edit, timeline-edit, color-match, motion-graphics, sound-design, hyperframes, lower-thirds |
-| render, fix | medium | repair (0.75) | render-edit, plan-edit, color-match, social-captions |
-| review | high | critic (1.00) | qc-check |
+| brief (creative-director) | high | brief (1.00) | creative-brief, platform-profiles |
+| plan (edit-planner) | high | plan (2.50) | plan-edit, timeline-edit, color-match, platform-profiles |
+| motion / sound passes (only when the plan asks) | medium | motion / sound (1.00) | motion-graphics, hyperframes(-cli), lower-thirds, animation-principles, timeline-edit, platform-profiles / sound-design, timeline-edit |
+| repair (video-editor; only when a deterministic step fails) | medium | repair (0.75) | render-edit, plan-edit, color-match, social-captions |
+| review (the critic) | high | critic (1.00) | qc-check, platform-profiles |
 | studio "Ask" | medium | studio (0.75) | timeline-edit, plan-edit, motion-graphics, sound-design (+ the agents' own skills) |
 | photo_plan / photo_render / photo_review / photo_fix | medium | photo (1.00) | color-match, photo-style (+ qc-check for review) |
-| brief (not wired yet), motion, sound, repair | high / medium | brief, motion, sound (1.00), repair (0.75) | see `stages.mjs` |
+
+No Claude for prepare, preflight, rough cut, stills/animatic, the finish render and QC: the orchestrator runs the tools.
+Each Claude stage returns a structured result checked against `orchestrator/schemas/` (summary, files, assumptions,
+warnings; the critic's rubric; the creative brief), and fails if it does not.
 
 A stage gets min(its cap, what is left of the job budget). A stage that reaches its cap stops with a message that names
 the variable to raise; with less than $0.05 of the job budget left, the next stage is not started. Every run (finished
@@ -253,7 +281,31 @@ and at no cost: `cd orchestrator && node doctor.mjs --sessions [stage ...]`.
 ## Rights
 
 The reference is downloaded only to measure its style; its footage and music are never put in your output.
-Use music you have the rights to, and footage you shot or licensed.
+Downloading a reel may be against a platform's terms; that is your call (the New edit page says so). QC checks that no
+output frame or audio comes from the reference.
+Music comes only from your own tracks with a licence sidecar (`library/music/README.md`); sound effects from
+`library/sfx/` (CC0). Use footage you shot or licensed.
+
+## Brand kit
+
+One file, `brand/brand.json` (every field in `brand/README.md`; the brand-kit skill): name, tagline, colours, fonts
+(with their licence files in `brand/fonts/`), logo and placement, tone do/don't, CTA lines, intro cap, end card, caption
+style, loudness, per-platform overrides. `tools/brand.py` checks and resolves it (`--check`, `--summary --platform <id>`,
+`--template-props <template>`) and every tool, template and prompt reads it from there. The brief, plan, motion, studio
+and critic stages get a short brand note in their prompt and follow it over the reference's habits. A placeholder kit
+ships with the repo; with no file (or `SF_BRAND=none`, or job option `brand: false`) nothing changes.
+API: `GET /api/brand` (the resolved kit), `PUT /api/brand {brand}` (saved only if `brand.py --check` passes),
+`POST /api/brand/logo` / `POST /api/brand/font` (uploads into `brand/`, git-ignored).
+
+Two brand templates render with the kit: `templates/end-card` (CTA end card, appended as a clip with
+`render_template.py --clip`) and `templates/lower-third` (name strap, placed as an overlay with `--overlay`).
+
+## Evals
+
+`evals/run.py --case gym-01 --yes` re-runs a frozen case through the API (it approves the gates), then grades it:
+QC v2 hard checks, cost and time against the baseline, denials, skills per session. Reports go to
+`evals/reports/<date>/`; see `evals/README.md`. Each run with Claude stages costs real usage (it prints an estimate
+first).
 
 ## Troubleshooting
 
