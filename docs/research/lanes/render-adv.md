@@ -229,3 +229,24 @@ Follow-ups
    `speed_ramp: [{t: 0, speed: a}, {t: len, speed: b}]`; `ramp_blur` and `interpolate` checkboxes.
 2. `tools/validate_plan.py` (owner: orch-flow/lead): clip length with `speed_ramp` (use `render_edl.clip_duration`), and
    warn when `audio_lead` exceeds the previous clip's length or the source has no sound before `in`.
+
+## Voice-over in renders and the draft-voice rights rule (vo lane follow-ups #2 and #3; merged a9b3734)
+
+What changed
+- `tools/render_edl.py` finish: `plan.audio.voiceover {src, draft, start, gain_db, voice, engine}` is mixed into the
+  bed (delayed to `start`, padded to the cut) before SFX and the loudness pass; a missing file fails clearly. The
+  sidecar `<src without .wav>.json` line spans (shifted by `start`) are added to the speech regions used for ducking,
+  so `ducking: auto` lowers the music under every voice-over line, also when the clip sound is off
+  (`keep_clip_audio: false`). Finish reports `audio.voiceover` {src, draft, lines, ducks_music} and
+  `speech_source` "...+voiceover".
+- `tools/sfx_library.py` (now this lane's) `check_rights()`: an ad (`options.ad`) with a DRAFT voice-over is blocked
+  unless `options.allow_draft_voice` is true; otherwise (or for a normal job) a warning; the result gains `voiceover`.
+- Skills: plan-edit (`audio.voiceover`), render-edit. Tests: `tests/test_voiceover.py` (new, 6): mixed and audible at
+  its start, music exactly -10 dB under both lines and back up before them, missing file, no voice-over = no new keys;
+  rights: ad blocked, allowed ad / normal job warned, recorded voice fine.
+
+Acceptance: with no voice-over, final.mp4 is byte-identical to the renderer before this change (0c79f74) for: no
+music, music with ducking off, music with ducking auto, voice chain light (md5 compared). Finding while testing:
+`ducking: sidechain` (FFmpeg `sidechaincompress`) does not give byte-identical audio from run to run even with the same
+code (frame alignment of the two inputs); timeline ducking (the default when speech is known) and every other path are
+reproducible. Not changed; noted for anyone comparing renders.

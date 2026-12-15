@@ -1040,6 +1040,24 @@ def stem_levels(job: Path, inputs: list[str], parts: list[str], labels: list[str
     return res
 
 
+def voiceover_segments(vsrc: Path, vo: dict) -> list[tuple[float, float]]:
+    """Output-time spans of the voice-over's lines from its sidecar (<src minus .wav>.json, written by
+    tools/draft_vo.py: lines [{text, start, end}]), shifted by voiceover.start. [] without a sidecar."""
+    side = vsrc.with_suffix(".json")
+    try:
+        lines = json.loads(side.read_text()).get("lines") or []
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return []
+    st = float(vo.get("start", 0) or 0)
+    out = []
+    for ln in lines:
+        try:
+            out.append((st + float(ln["start"]), st + float(ln["end"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 def finish(job: Path, plan: dict) -> dict:
     o = plan["output"]
     asm = job / "work" / "assembled.mp4"
@@ -1060,6 +1078,13 @@ def finish(job: Path, plan: dict) -> dict:
     duck_mode = str(au.get("ducking") or ("auto" if au.get("duck_music_under_speech", True) else "off")).lower()
     want_speech = keep and (chain_mode != "off" or has_music)  # music: for timeline ducking and the voice/music ratio
     segs, seg_src = speech_segments(job) if want_speech else (None, None)
+    vo = au.get("voiceover") or {}
+    vsrc = rp(job, vo.get("src")) if vo.get("src") else None
+    if vo.get("src") and (not vsrc or not vsrc.exists()):
+        die(f"voiceover: source not found: {vo.get('src')}")
+    vo_segs = voiceover_segments(vsrc, vo) if vsrc else []
+    # music ducks under the clip speech AND the voice-over lines
+    duck_segs = ((segs or []) + vo_segs) if vo_segs else segs
     ainfo: dict = {"voice_chain": chain_mode, "speech_source": seg_src,
                    "speech_segments": len(merge_segments(segs, DUCK_HOLD)) if segs else (0 if segs is not None else None),
                    "speech_s": round(sum(b - a for a, b in merge_segments(segs, DUCK_HOLD)), 2) if segs else None}
@@ -1071,10 +1096,12 @@ def finish(job: Path, plan: dict) -> dict:
             chain_mode, merge_segments(segs, DUCK_HOLD) if segs else None,
             speech_level(job, segs, cg) if segs else None, L, cg)
     duck = "none"
-    if has_music and keep:
+    if has_music and (keep or vo_segs):
         duck = duck_mode if duck_mode in ("sidechain", "off") else \
-            ("timeline" if segs else "sidechain" if segs is None else "none")
-        if duck_mode in ("auto", "timeline") and segs is None:
+            ("timeline" if duck_segs else "sidechain" if duck_segs is None else "none")
+        if duck == "sidechain" and not keep:
+            duck = "none"  # nothing to key on without clip sound
+        if duck_mode in ("auto", "timeline") and duck_segs is None:
             ainfo["note"] = "no transcript and no VAD (faster-whisper missing): fell back to sidechain ducking"
     ainfo["ducking"] = duck
     stems: list[str] = []
@@ -1082,7 +1109,7 @@ def finish(job: Path, plan: dict) -> dict:
         mi = n_in
         n_in += 1
         if duck == "timeline":
-            raw, ainfo["duck_db"] = ducked_music(job, music, au, L, segs)
+            raw, ainfo["duck_db"] = ducked_music(job, music, au, L, duck_segs)
             cmd += ["-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", str(raw.resolve())]
             fc.append(f"[{mi}:a]anull[mu]")
         else:
@@ -1115,6 +1142,17 @@ def finish(job: Path, plan: dict) -> dict:
         if m.get("other_db") is not None and m.get("speech_db") is not None:
             ainfo["music_drop_in_speech_db"] = round(m["other_db"] - m["speech_db"], 1)
         ainfo["stems_db"] = lv
+    if vsrc:  # the voice-over (draft or recorded) joins the bed before SFX and the loudness pass
+        cmd += ["-i", str(vsrc.resolve())]
+        vst = int(float(vo.get("start", 0) or 0) * 1000)
+        fc.append(f"[{n_in}:a]aresample=48000,aformat=channel_layouts=stereo,volume={float(vo.get('gain_db', 0))}dB,"
+                  f"adelay={vst}|{vst},apad,atrim=duration={L:.3f}[vox]")
+        n_in += 1
+        mix_bed = mix_bed.replace("[abed]", "[abed0]") + ";[abed0][vox]amix=inputs=2:duration=first:normalize=0[abed]"
+        ainfo["voiceover"] = {"src": vo["src"], "draft": bool(vo.get("draft")), "lines": len(vo_segs),
+                              "ducks_music": bool(vo_segs and duck == "timeline")}
+        if vo_segs:
+            ainfo["speech_source"] = (f"{seg_src}+voiceover" if seg_src else "voiceover")
     fc.append(mix_bed)
     # ---- sound effects
     sfx_labels = []

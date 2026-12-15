@@ -84,6 +84,12 @@ Field notes
   just above the measured speech level. Use `light` for talking heads and voice-overs recorded on a phone, `strong`
   for noisy rooms (more denoise, can sound processed). Skipped automatically when no speech is found. Never on music
   or ambience-only clips (it would eat the sound).
+- `voiceover`: `{"src": "work/vo_draft.wav", "draft": true, "start": 0, "gain_db": 0, "voice": "af_heart", "engine":
+  "kokoro"}` = a voice-over track mixed into the bed from `start` (output seconds), before SFX and loudness. Its sidecar
+  (`<src without .wav>.json`, lines with start/end, written by `tools/draft_vo.py`) tells the renderer where the voice
+  speaks, so `ducking: auto` lowers the music under each line. `draft: true` = the Kokoro draft voice: for timing only;
+  an ad cannot be exported with it until the user confirms (rights check). A recorded voice uses the same field with
+  `draft: false`.
 - `ducking`: `auto` (default) | `timeline` | `sidechain` | `off`. `timeline` lowers the music by `duck_db` (default 10)
   only while someone speaks: from 150 ms before the first word, held through gaps under 0.4 s (no pumping between
   words), back up over 0.6 s. Speech comes from `work/transcript.json` (captions) or Silero VAD on the cut. `auto` =
