@@ -749,6 +749,12 @@ async function previewStage(id, ctl) {
   }
 }
 
+// The finish result (file, loudness, voice_to_music_db, ...) is kept for the studio's audio readout.
+function saveFinishReport(dir, r) {
+  if (!r?.finish) return;
+  try { fs.writeFileSync(path.join(dir, "work", "finish_report.json"), JSON.stringify({ ...r.finish, at: new Date().toISOString() }, null, 2)); } catch {}
+}
+
 async function finishStage(id, ctl) {
   const dir = jobDir(id);
   let t0 = Date.now();
@@ -771,6 +777,7 @@ async function finishStage(id, ctl) {
       }
     }
     const r = await render("finish");
+    saveFinishReport(dir, r);
     out = r?.finish?.output || path.join(dir, plan.output?.path || "output/final.mp4");
     if (!fs.existsSync(out)) throw Object.assign(new Error(`The render finished but ${path.relative(dir, out)} is missing.`), { kind: "tool" });
   });
@@ -1123,11 +1130,14 @@ export function studioRender(id, kind, times) {
   const label = kind === "all" ? "render_final" : `render_${kind}`;
   withStudioStatus(id, label, async (ctl) => {
     const dir = jobDir(id);
+    // a look/reference LUT the plan points at is rebuilt first, as in the pipeline's own finish stage
+    if (stages.includes("finish") || stages.includes("stills")) await ensureLut(id, ctl, readPlan(id));
     for (const st of stages) {
       const args = ["--job", dir, "--stage", st];
       if (st === "stills") args.push("--times", (times || []).join(",") || "0.5");
       if (st === "captions" && !readPlan(id)?.captions?.enabled) continue;
-      await runTool(id, ctl, "render_edl.py", args);
+      const r = await runTool(id, ctl, "render_edl.py", args);
+      if (st === "finish") saveFinishReport(dir, r);
     }
     await afterRender(id, ctl, stages);
   });
