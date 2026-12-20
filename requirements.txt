@@ -25,6 +25,14 @@ av>=12,<19                # PyAV 19 removed av.open(metadata_errors=...), which 
 opentimelineio==0.18.1
 OpenTimelineIO-Plugins==0.18.1   # EDL / FCP XML adapters (pulls in pyaaf2, pure Python)
 
+# Subject-aware reframing and text behind the person (tools/find_subject.py, tools/subject_mask.py; T20, T27):
+# Apple Vision through PyObjC, macOS only. Universal2 cp312 wheels (about 1.3 MB together), nothing compiled; tested 13.1.
+pyobjc-core==13.1; sys_platform == "darwin"
+pyobjc-framework-Cocoa==13.1; sys_platform == "darwin"
+pyobjc-framework-Quartz==13.1; sys_platform == "darwin"
+pyobjc-framework-CoreML==13.1; sys_platform == "darwin"
+pyobjc-framework-Vision==13.1; sys_platform == "darwin"
+
 # Optional (not installed by this file):
 # - photo background removal:  pip install "rembg>=2.0.60,<3"
 #   tools/photo_style.py always passes an explicit model (default isnet-general-use, Apache-2.0; see BG_MODELS there).
