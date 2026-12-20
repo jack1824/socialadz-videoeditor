@@ -488,10 +488,10 @@ async function showNew(opts = {}) {
     $("#usageT").textContent = local ? "Renders locally, no Claude usage" : "Plans with Claude";
     const nClips = media.items.length;
     $("#usageD").textContent = studioMain ? "Your clips go straight onto a timeline in the order you add them. You edit it by hand and render on this computer."
-      : local ? "A ready-made design rendered on this computer with your text, then opened in the studio."
+      : local ? "A ready-made intro or outro for your own footage, rendered on this computer with your text, then opened in the studio."
       : t === "photo" ? `Claude looks at the reference and ${nClips ? plural(nClips, "photo") : "your photos"} to match the look. Usage grows with the number of photos.`
       : `Claude reads contact sheets of ${nClips ? plural(nClips, "file") : "your clips"}${r === "none" ? "" : " and the reference"} to plan the cut. Usage grows with the number and length of clips.`;
-    const steps = isTpl ? ["Pick a template and type your text", "It renders on this computer", "Polish it in the studio, then render the final"]
+    const steps = isTpl ? ["Pick an intro or outro and type your text", "It renders on this computer", "Add your clips around it in the studio, then render the final"]
       : studioMain ? ["Add your clips", "They go onto a starter timeline", "Edit it in the studio, then render the final"]
       : t === "photo" ? [r === "none" ? "Measure your photos" : "Measure the reference and your photos", "Claude matches the look on one photo", "You approve it or ask for changes", "The whole batch is styled and checked"]
       : [r === "none" ? "Measure your clips" : "Measure the reference and your clips", r === "none" ? "Claude plans the cut from your brief" : "Claude plans the cut and shows stills", "You approve it or ask for changes", "Render and quality check"];
@@ -1012,9 +1012,13 @@ async function renderJob(job) {
   const isTpl = job.type === "template";
   const starter = isStarter(job);
   const local = isTpl || starter; // no Claude anywhere in these flows
-  const [planMd, styleMd, reviewTxt, notes, briefTxt, shotMd] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review"),
+  const [planMd, styleMd, reviewTxt, notes, briefTxt, shotMd, tplList] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review"),
     job.type === "video" && !isStarter(job) ? api(`/api/jobs/${job.id}/notes`).then((r) => r.notes || []).catch(() => []) : Promise.resolve([]),
-    fetchText(job, "creative_brief"), fetchText(job, "shot_list")]);
+    fetchText(job, "creative_brief"), fetchText(job, "shot_list"),
+    isTpl ? (templatesCache ? Promise.resolve(templatesCache) : loadTemplates().catch(() => [])) : Promise.resolve(null)]);
+  // the template's name from the catalogue (job.template is its id)
+  const tplName = isTpl ? (tplList || []).find((t) => t.id === job.template)?.name || job.template || "" : "";
+  const plat = job.type === "video" && job.options?.platform ? ` · ${PLATFORM_TEXT[job.options.platform] || job.options.platform}${job.options.ad ? " ad" : ""}` : "";
   let cbrief = null;
   try { cbrief = briefTxt ? JSON.parse(briefTxt) : null; } catch {}
   const atBrief = job.status === "awaiting_approval" && job.stage === "brief";
@@ -1095,7 +1099,7 @@ async function renderJob(job) {
       <header class="job-head">
         <div>
           <h1>${esc(job.title)} <span class="status ${job.status}">${esc(statusText(job))}</span></h1>
-          <div class="meta">${isTpl ? `Template: ${esc(job.template || "")}` : starter ? "Starter timeline" : job.type === "photo" ? "Photo look" : "Video edit"} · ${new Date(job.createdAt).toLocaleString()}${job.cost_usd ? ` · Claude usage $${job.cost_usd.toFixed(2)}` : local ? " · rendered locally, no Claude usage" : ""}${job.referenceUrl ? ` · <a href="${esc(job.referenceUrl)}" target="_blank" rel="noreferrer">reference</a>` : ""}</div>
+          <div class="meta">${isTpl ? `Template: ${esc(tplName)}` : starter ? "Starter timeline" : job.type === "photo" ? "Photo look" : "Video edit"}${esc(plat)} · ${new Date(job.createdAt).toLocaleString()}${job.cost_usd ? ` · Claude usage $${job.cost_usd.toFixed(2)}` : local ? " · rendered locally, no Claude usage" : ""}${job.referenceUrl ? ` · <a href="${esc(job.referenceUrl)}" target="_blank" rel="noreferrer">reference</a>` : ""}</div>
           ${job.error ? `<p class="form-error">${esc(job.error)}</p>` : ""}
         </div>
         <div class="actions">
