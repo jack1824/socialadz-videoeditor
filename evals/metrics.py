@@ -11,12 +11,14 @@ always "shots the detector found" (v2: detected_cuts + 1) and `qc.shots_planned`
 """
 import argparse
 import json
-import subprocess
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
+
 FFPROBE = str(ROOT / "bin" / "ffprobe") if (ROOT / "bin" / "ffprobe").exists() else "ffprobe"
 
 
@@ -35,8 +37,8 @@ def read_events(job: Path):
 
 def probe(path: Path):
     try:
-        r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration,size,bit_rate",
-                            "-of", "json", str(path)], capture_output=True, text=True, timeout=60)
+        r = run_ff([FFPROBE, "-v", "error", "-show_entries", "format=duration,size,bit_rate",
+                    "-of", "json", str(path)], capture_output=True, text=True, timeout=60)
         f = json.loads(r.stdout or "{}").get("format", {})
         return {"bytes": int(f.get("size", 0)), "duration_s": round(float(f.get("duration", 0)), 3),
                 "bitrate_mbps": round(int(f.get("bit_rate", 0)) / 1e6, 2)}

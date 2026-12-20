@@ -10,13 +10,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import preflight as pf  # noqa: E402
-from common import media_info  # noqa: E402
+from common import media_info, run_ff  # noqa: E402
 
 FFMPEG = shutil.which("ffmpeg")
 
 
 def ff(*args):
-    subprocess.run([FFMPEG, "-y", "-v", "error", *map(str, args)], check=True)
+    run_ff([FFMPEG, "-y", "-v", "error", *map(str, args)], check=True)
 
 
 def clip(path, size="320x568", r=30, d=2.0, vf=None, pix="yuv420p", audio=True):

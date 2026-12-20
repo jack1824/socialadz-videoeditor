@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import die, media_info, ok, write_json  # noqa: E402
+from common import die, media_info, ok, run_ff, write_json  # noqa: E402
 import platforms  # noqa: E402
 
 TOOLS = Path(__file__).resolve().parent
@@ -170,8 +170,8 @@ def cover(job: Path, plan: dict, video: Path, out: Path, t: float | None) -> dic
     dur = float(media_info(video).get("duration") or 0)
     t = min(max(t, 0.0), max(dur - 0.05, 0.0))
     out.parent.mkdir(parents=True, exist_ok=True)
-    p = subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-q:v", "2",
-                        str(out)], capture_output=True, text=True)
+    p = run_ff(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-q:v", "2",
+                str(out)], capture_output=True, text=True)
     if p.returncode != 0 or not out.exists():
         die(f"cover failed: {p.stderr[-300:]}")
     mi = media_info(out)

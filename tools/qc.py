@@ -30,7 +30,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from analyze_reference import detect_cuts, shot_stats  # noqa: E402
 from common import (IMAGE_EXT, color_stats_from_images, contact_sheet, list_media, media_info,  # noqa: E402
-                    need, ok, run, write_json)
+                    check_ff_popen, need, ok, popen_ff, run, run_ff, write_json)
 import platforms  # noqa: E402
 import render_edl  # noqa: E402
 
@@ -181,7 +181,7 @@ def ink_scan(job: Path, plan: dict, rect: dict, W: int, H: int, L: float, layer:
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x808080:s={W}x{H}:r={F}:d={L:.3f}", *vargs,
            "-filter_complex", ";".join(vparts + [f"[{vlabel}]fps={SCAN_FPS},format=gray[g]"]), "-map", "[g]",
            "-f", "rawvideo", "-"]
-    proc = subprocess.Popen(cmd, cwd=str(job), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = popen_ff(cmd, cwd=str(job), stdout=subprocess.PIPE, stderr=subprocess.PIPE, max_seconds=L + 5)
     n = inked = 0
     bg = None
     union = [W, H, -1, -1]
@@ -209,6 +209,7 @@ def ink_scan(job: Path, plan: dict, rect: dict, W: int, H: int, L: float, layer:
                             "ink_x": [round(bb[0] / W, 3), round((bb[2] + 1) / W, 3)]})
     err = proc.stderr.read().decode(errors="replace")
     proc.wait()
+    check_ff_popen(proc)
     res = {"frames_checked": n, "frames_with_ink": inked, "outside_frames": len(outside), "outside": outside[:8],
            "ink_union_px": union if inked else None, "passed": not outside}
     if proc.returncode != 0 or n == 0:
@@ -344,8 +345,8 @@ def grab_frames(video: Path, out_dir: Path, items: list[tuple[str, float]], widt
 def _thumbs(path: Path, fps: float, limit: int) -> np.ndarray:
     kind = "image" if path.suffix.lower() in IMAGE_EXT else "video"
     vf = ("" if kind == "image" else f"fps={fps},") + "scale=33:32:flags=area,format=gray"
-    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", vf, "-frames:v", str(limit),
-                        "-f", "rawvideo", "-"], capture_output=True)
+    p = run_ff(["ffmpeg", "-v", "error", "-i", str(path), "-vf", vf, "-frames:v", str(limit),
+                "-f", "rawvideo", "-"], capture_output=True)
     n = len(p.stdout) // (33 * 32)
     return np.frombuffer(p.stdout[: n * 33 * 32], np.uint8).reshape(n, 32, 33) if n else np.zeros((0, 32, 33), np.uint8)
 
@@ -361,8 +362,8 @@ def _features(th: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _audio(path: Path, rate: int = 4000, seconds: float = 180) -> np.ndarray:
-    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-t", str(seconds), "-ac", "1", "-ar", str(rate),
-                        "-f", "f32le", "-"], capture_output=True)
+    p = run_ff(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-t", str(seconds), "-ac", "1", "-ar", str(rate),
+                "-f", "f32le", "-"], capture_output=True)
     a = np.frombuffer(p.stdout, np.float32).astype(np.float64)
     return np.append(a[0], a[1:] - 0.97 * a[:-1]) if a.size > 1 else a  # pre-emphasis: hum and bass don't dominate
 

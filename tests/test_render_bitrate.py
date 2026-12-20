@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -43,11 +44,11 @@ def top_level_boxes(path: Path) -> list[str]:
 
 def make_noise_clip(path: Path, seconds: float, w: int = 270, h: int = 480, fps: int = 30):
     """A clip that x264 cannot compress (heavy temporal noise) with a tone, so a bitrate cap is always hit."""
-    subprocess.run(["ffmpeg", "-y", "-v", "error",
-                    "-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r={fps}:d={seconds}",
-                    "-f", "lavfi", "-i", f"sine=frequency=330:sample_rate=48000:duration={seconds}",
-                    "-vf", "noise=alls=60:allf=t", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0",
-                    "-c:a", "aac", "-shortest", str(path)], check=True)
+    run_ff(["ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r={fps}:d={seconds}",
+            "-f", "lavfi", "-i", f"sine=frequency=330:sample_rate=48000:duration={seconds}",
+            "-vf", "noise=alls=60:allf=t", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0",
+            "-c:a", "aac", "-shortest", str(path)], check=True)
 
 
 def make_job(root: Path, plan: dict, seconds: float = 8.0) -> Path:
@@ -127,9 +128,9 @@ class CappedRenderTest(unittest.TestCase):
             boxes = top_level_boxes(out)
             self.assertLess(boxes.index("moov"), boxes.index("mdat"), boxes)
             # keyframes every 2 s (60 frames at 30 fps), scene cuts aside: the first two are 0 and <= 2 s
-            p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
-                                "-show_entries", "frame=pts_time", "-of", "csv=p=0", str(out)],
-                               capture_output=True, text=True, check=True)
+            p = run_ff(["ffprobe", "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+                        "-show_entries", "frame=pts_time", "-of", "csv=p=0", str(out)],
+                       capture_output=True, text=True, check=True)
             keys = [float(x) for x in p.stdout.split() if x.strip()]
             self.assertGreaterEqual(len(keys), 4)
             self.assertTrue(all(b - a <= 2.01 for a, b in zip(keys, keys[1:])), keys)

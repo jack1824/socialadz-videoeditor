@@ -31,8 +31,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import (HDR_NPL, IMAGE_EXT, contact_sheet, die, ffprobe, hdr_class, media_info, need, ok,  # noqa: E402
-                    run, tonemap_filters, write_json)
+from common import (HDR_NPL, IMAGE_EXT, FFmpegTimeout, contact_sheet, die, ffprobe, hdr_class, media_info,  # noqa: E402
+                    media_seconds_cap, need, ok, run, run_ff, tonemap_filters, write_json)
 import platforms  # noqa: E402
 import brand as brandkit  # noqa: E402
 
@@ -442,8 +442,10 @@ def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int,
             for j, (a, b, v) in enumerate(steps):
                 fc += (f";[ra{j}]atrim=start={a:.5f}:end={b:.5f},asetpts=PTS-STARTPTS,aresample=48000,"
                        f"{atempo_chain(v)},apad,atrim=duration={(b - a) / v:.6f}[rq{j}]")
+            # apad=whole_dur after the multi-input concat (see jl_audio: plain apad + atrim after a multi-input
+            # filter may never end); the output -t D is the hard stop
             fc += (";" + "".join(f"[rq{j}]" for j in range(n)) + f"concat=n={n}:v=0:a=1,"
-                   f"aformat=channel_layouts=stereo,volume={gain}dB,apad,atrim=duration={D:.4f}[a]")
+                   f"aformat=channel_layouts=stereo,volume={gain}dB,apad=whole_dur={D:.4f},atrim=duration={D:.4f}[a]")
     else:
         fc = f"[0:v]{','.join(vf)}[v]"
     if has_a:
@@ -458,7 +460,7 @@ def render_segment(job: Path, c: dict, i: int, W: int, H: int, F: int, crf: int,
     cmd += ["-filter_complex", fc, "-map", "[v]", "-map", amap, "-t", f"{D:.4f}",
             "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-r", str(F), *tags,
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", str(out)]
-    run(cmd)
+    run(cmd, max_seconds=D + 5)
     real = media_info(out).get("duration", D)
     return out, float(real), cinfo
 
@@ -533,14 +535,14 @@ def jl_audio(job: Path, plan: dict, starts: list[float], durs: list[float], L: f
         fc = ";".join(parts) + f";{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=longest," \
              f"apad=whole_dur={L:.4f},atrim=duration={L:.4f}[ja]"
         run(["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", fc, "-map", "[ja]", "-t", f"{L:.4f}",
-             "-c:a", "pcm_s24le", str(wav)])  # -t: a hard stop, whatever the graph does
+             "-c:a", "pcm_s24le", str(wav)], max_seconds=L + 5)  # -t: a hard stop, whatever the graph does
     else:
         run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-t", f"{L:.4f}", "-i", "anullsrc=r=48000:cl=stereo",
-             "-c:a", "pcm_s24le", str(wav)])
+             "-c:a", "pcm_s24le", str(wav)], max_seconds=L + 5)
     asm = wd(job) / "assembled.mp4"
     tmp = wd(job) / "assembled_jl.mp4"
     run(["ffmpeg", "-y", "-v", "error", "-i", str(asm), "-i", str(wav), "-map", "0:v", "-map", "1:a", "-c:v", "copy",
-         "-c:a", "aac", "-b:a", "192k", "-t", f"{L:.4f}", str(tmp)])
+         "-c:a", "aac", "-b:a", "192k", "-t", f"{L:.4f}", str(tmp)], max_seconds=L + 5)
     tmp.replace(asm)
     edits = [{"between": [i - 1, i], "picture_cut": round(cut[i], 3), "audio_cut": round(e[i], 3),
               "offset": round(e[i] - cut[i], 3)} for i in range(1, n) if abs(e[i] - cut[i]) > 1e-3]
@@ -582,7 +584,7 @@ def assemble(job: Path, plan: dict) -> dict:
     cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(parts), "-map", f"[{cv}]", "-map", f"[{ca}]",
            "-c:v", "libx264", "-preset", o["preset"], "-crf", "16", "-r", str(F), "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "192k", str(out)]
-    run(cmd)
+    run(cmd, max_seconds=L + 5)  # the guard adds -t L+5: the cut can't run past its planned length
     timeline = {"duration": round(L, 3), "clips": [
         {"i": i, "src": c["src"], "start": round(starts[i], 3), "dur": round(durs[i], 3), "note": c.get("note")}
         for i, c in enumerate(plan["clips"])]}
@@ -843,7 +845,8 @@ def video_graph(job: Path, plan: dict, first_input: int, seek: float | None = No
 TRUE_PEAK_CEILING = -1.5  # dBTP for the finished mix (leaves room for the AAC encode, which adds about 0.1 dB)
 
 
-def loudness_filter(job: Path, inputs: list[str], fc: list[str], mix: str, target: float) -> tuple[str, dict]:
+def loudness_filter(job: Path, inputs: list[str], fc: list[str], mix: str, target: float,
+                    L: float | None = None) -> tuple[str, dict]:
     """Loudness for the final mix, measured first (pass 1, audio only), then applied (pass 2).
 
     The mix gets one constant gain to the target when its true peak allows it (also when trimming the gain by up to
@@ -854,7 +857,7 @@ def loudness_filter(job: Path, inputs: list[str], fc: list[str], mix: str, targe
     base = f"loudnorm=I={target}:TP={TRUE_PEAK_CEILING}:LRA=11"
     probe = ["ffmpeg", "-hide_banner", "-nostats", "-v", "info", *inputs,
              "-filter_complex", ";".join(fc + [f"{mix}{base}:print_format=json[ln]"]), "-map", "[ln]", "-f", "null", "-"]
-    p = subprocess.run(probe, cwd=str(job), capture_output=True, text=True)
+    p = run_ff(probe, cwd=str(job), capture_output=True, text=True, max_seconds=L + 5 if L else None)
     err = p.stderr or ""
     i, j = err.rfind("{"), err.rfind("}")
     try:
@@ -962,11 +965,12 @@ def merge_segments(segs: list[tuple[float, float]], hold: float) -> list[tuple[f
     return [(round(a, 3), round(b, 3)) for a, b in out]
 
 
-def decode_audio(src: Path, rate: int, channels: int, af: str | None = None):
+def decode_audio(src: Path, rate: int, channels: int, af: str | None = None, max_seconds: float | None = None):
+    """Raw float audio of src (through af). max_seconds: the output's known length + margin (default: src's)."""
     import numpy as np
     cmd = ["ffmpeg", "-v", "error", "-i", str(src), "-vn"] + (["-af", af] if af else []) + \
           ["-ac", str(channels), "-ar", str(rate), "-f", "f32le", "-"]
-    p = subprocess.run(cmd, capture_output=True)
+    p = run_ff(cmd, capture_output=True, max_seconds=max_seconds or media_seconds_cap(src))
     a = np.frombuffer(p.stdout, np.float32)
     return a.reshape(-1, channels) if channels > 1 else a
 
@@ -1013,7 +1017,7 @@ def ducked_music(job: Path, music: Path, au: dict, L: float, segs: list[tuple[fl
     mg, ms = float(au.get("music_gain_db", -4)), float(au.get("music_start", 0))
     af = (f"atrim=start={ms:.3f},asetpts=PTS-STARTPTS,aresample={SR},aformat=channel_layouts=stereo,"
           f"volume={mg}dB,apad,atrim=duration={L:.3f}")
-    m = decode_audio(music, SR, 2, af)
+    m = decode_audio(music, SR, 2, af, max_seconds=L + 5)  # af ends in atrim=duration=L
     depth = float(au.get("duck_db", DUCK_DB))
     g = duck_gain(np.arange(len(m)) / SR, segs, depth).astype(np.float32)
     out = wd(job) / "audio" / "music_ducked.f32"
@@ -1032,7 +1036,7 @@ def stem_levels(job: Path, inputs: list[str], parts: list[str], labels: list[str
     L = float(media_info(wd(job) / "assembled.mp4").get("duration") or 0) or 3600.0
     for lab, f in zip(labels, outs):
         cmd += ["-map", f"[{lab}]", "-t", f"{L:.3f}", "-ac", "1", "-ar", "8000", "-f", "f32le", str(f)]
-    p = subprocess.run(cmd, cwd=str(job), capture_output=True, text=True)
+    p = run_ff(cmd, cwd=str(job), capture_output=True, text=True, max_seconds=L + 5)
     if p.returncode != 0:
         return {"error": (p.stderr or "")[-300:]}
     res = {}
@@ -1181,7 +1185,7 @@ def finish(job: Path, plan: dict) -> dict:
         mix = f"[abed]{''.join(sfx_labels)}amix=inputs={len(sfx_labels) + 1}:duration=first:normalize=0,{tail}"
     else:
         mix = f"[abed]{tail}"
-    norm, loud = loudness_filter(job, cmd[4:], fc, mix, target)  # cmd[4:] = the inputs (cmd = ffmpeg -y -v error ...)
+    norm, loud = loudness_filter(job, cmd[4:], fc, mix, target, L)  # cmd[4:] = the inputs (cmd = ffmpeg -y -v error ...)
     fc.append(f"{mix}{norm},aresample=48000[aout]")
     # ---- picture
     vargs, vparts, vlabel = video_graph(job, plan, n_in)
@@ -1193,7 +1197,10 @@ def finish(job: Path, plan: dict) -> dict:
             *final_video_args(o, L),
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(out.resolve())]
     t0 = time.time()
-    p = subprocess.run(cmd, cwd=str(job), capture_output=True, text=True)
+    try:
+        p = run_ff(cmd, cwd=str(job), capture_output=True, text=True, max_seconds=L + 5)
+    except FFmpegTimeout as e:
+        die(f"finish failed: {e}")
     if p.returncode != 0:
         die("finish failed:\n" + (p.stderr or "")[-2500:])
     enc_s = round(time.time() - t0, 1)
@@ -1293,7 +1300,7 @@ def stills(job: Path, plan: dict, times: list[float], guides: bool = False) -> d
         p = sd / f"still_{k:02d}.jpg"
         cmd = ["ffmpeg", "-y", "-v", "error", "-copyts", "-ss", f"{t:.3f}", "-i", str(asm.resolve()), *vargs,
                "-filter_complex", ";".join(vparts), "-map", f"[{vlabel}]", "-frames:v", "1", "-q:v", "2", str(p.resolve())]
-        r = subprocess.run(cmd, cwd=str(job), capture_output=True, text=True)
+        r = run_ff(cmd, cwd=str(job), capture_output=True, text=True)
         if r.returncode == 0 and p.exists():
             paths.append(p)
     sheet = contact_sheet(paths, sd / "stills_sheet.jpg", cols=min(4, max(1, len(paths))), labels=[f"{t:.2f}s" for t in times])

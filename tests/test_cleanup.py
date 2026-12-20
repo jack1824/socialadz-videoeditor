@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -94,9 +95,9 @@ class JobTest(unittest.TestCase):
             job = Path(td)
             (job / "input").mkdir()
             (job / "analysis" / "footage").mkdir(parents=True)
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=gray:s=160x284:r=30:d={DURATION}",
-                            "-f", "lavfi", "-i", f"sine=f=200:d={DURATION}", "-c:v", "libx264", "-preset", "ultrafast",
-                            "-c:a", "aac", "-shortest", str(job / "input" / "talk.mp4")], check=True)
+            run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=gray:s=160x284:r=30:d={DURATION}",
+                    "-f", "lavfi", "-i", f"sine=f=200:d={DURATION}", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-c:a", "aac", "-shortest", str(job / "input" / "talk.mp4")], check=True)
             (job / "analysis" / "footage" / "footage_index.json").write_text(json.dumps(
                 {"videos": [{"id": "clip00", "path": str(job / "input" / "talk.mp4")}]}))
             (job / "analysis" / "footage" / "clip00_transcript.json").write_text(json.dumps({"words": WORDS}))

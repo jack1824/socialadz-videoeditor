@@ -14,6 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -35,9 +36,9 @@ def render_ass_frames(ass: Path, W: int, H: int, times: list[float]) -> list[np.
     """Draw an .ass file on a plain mid-grey frame at the given times; returns grey frames."""
     frames = []
     for t in times:
-        p = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x808080:s={W}x{H}:r=30:d={t + 0.1:.3f}",
-                            "-vf", f"ass={ass.name},format=gray", "-ss", f"{t:.3f}", "-frames:v", "1",
-                            "-f", "rawvideo", "-"], cwd=str(ass.parent), capture_output=True, check=True)
+        p = run_ff(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x808080:s={W}x{H}:r=30:d={t + 0.1:.3f}",
+                    "-vf", f"ass={ass.name},format=gray", "-ss", f"{t:.3f}", "-frames:v", "1",
+                    "-f", "rawvideo", "-"], cwd=str(ass.parent), capture_output=True, check=True)
         frames.append(np.frombuffer(p.stdout[: W * H], np.uint8).reshape(H, W))
     return frames
 

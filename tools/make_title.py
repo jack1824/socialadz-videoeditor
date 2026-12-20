@@ -18,13 +18,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import die, need, ok  # noqa: E402
+from common import die, need, ok, run_ff  # noqa: E402
 import brand as brandkit  # noqa: E402
 
 # Defaults when neither the command line nor the brand kit sets a style option (the behaviour before T10).
@@ -115,7 +114,7 @@ def main():
         graph.append(f"[{cur}]{','.join(post)}[out]")
         cmd = ["ffmpeg", "-y", "-v", "error", "-filter_complex", ";".join(graph), "-map", "[out]",
                "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", "-b:v", "0", "-crf", "30", "-t", f"{D:.3f}", str(out)]
-        p = subprocess.run(cmd, capture_output=True, text=True)
+        p = run_ff(cmd, capture_output=True, text=True)
         if p.returncode != 0:
             die("title render failed: " + p.stderr[-1200:])
     ok(graphic=str(out), width=W, height=H, duration=D, style=style, style_from=style_src,

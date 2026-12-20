@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 import export_otio  # noqa: E402
 
 try:
@@ -66,7 +67,7 @@ class GymExportTest(unittest.TestCase):
                 cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=160x284:r=30:d=10", "-f", "lavfi",
                        "-i", "sine=frequency=300:duration=10", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                        "-c:a", "aac", str(src)]
-            subprocess.run(cmd, check=True)
+            run_ff(cmd, check=True)
         for s in cls.plan.get("sfx") or []:
             if not (job / s["src"]).exists():
                 tone(job / s["src"], 0.4)

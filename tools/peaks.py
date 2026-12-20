@@ -7,14 +7,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import need, ok, write_json  # noqa: E402
+from common import media_seconds_cap, need, ok, run_ff, write_json  # noqa: E402
 
 
 def main():
@@ -25,8 +24,8 @@ def main():
     a = ap.parse_args()
     need("ffmpeg")
     sr = 8000
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", a.media, "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
-                         capture_output=True).stdout
+    raw = run_ff(["ffmpeg", "-v", "error", "-i", a.media, "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+                 capture_output=True, max_seconds=media_seconds_cap(a.media)).stdout
     x = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
     hop = max(1, sr // a.per_second)
     n = len(x) // hop

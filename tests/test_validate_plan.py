@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 import validate_plan as vp  # noqa: E402
 
 FFMPEG = shutil.which("ffmpeg")
@@ -16,9 +17,9 @@ GYM = ROOT / "evals" / "cases" / "gym-01"
 
 
 def make_clip(path: Path, w=270, h=480, d=3.0):
-    subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r=30:d={d}", "-f", "lavfi", "-i",
-                    f"sine=f=330:d={d}", "-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", str(path)], check=True)
+    run_ff([FFMPEG, "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r=30:d={d}", "-f", "lavfi", "-i",
+            f"sine=f=330:d={d}", "-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", str(path)], check=True)
 
 
 @unittest.skipUnless(FFMPEG, "ffmpeg not on PATH")

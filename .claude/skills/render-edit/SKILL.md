@@ -49,3 +49,7 @@ Errors and fixes
 - Music too loud under speech (`voice_to_music_db` under about 8) → raise `duck_db` (12-15) or lower `music_gain_db`;
   keep `ducking: auto`. Music pumping → use `ducking: timeline` (needs speech regions), not `sidechain`.
 - Hiss or room noise in a talking head → `voice_chain: light` (or `strong`); finish reports where it learned the noise.
+- `ffmpeg ran longer than its ... s limit` → every FFmpeg call is guarded (tools/common.py run_ff): killed after
+  `SF_FFMPEG_TIMEOUT` (default 1800 s, or 20 x the output length; ffprobe `SF_FFPROBE_TIMEOUT` 120 s), and each output is
+  capped at the planned length + 5 s or `SF_FFMPEG_MAX_SECONDS` (3600) and `SF_FFMPEG_MAX_BYTES` (8 GB). A slow machine
+  or very long edit: raise the env var; never bypass the guard with a hand-typed ffmpeg.

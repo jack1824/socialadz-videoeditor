@@ -14,6 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -24,12 +25,12 @@ WORDS = [(1.0, 1.3), (1.4, 1.8), (1.9, 2.3), (2.35, 2.9), (4.6, 5.0), (5.1, 5.6)
 
 
 def ffmpeg(*a):
-    subprocess.run(["ffmpeg", "-y", "-v", "error", *map(str, a)], check=True)
+    run_ff(["ffmpeg", "-y", "-v", "error", *map(str, a)], check=True)
 
 
 def loudness(path: Path) -> tuple[float, float]:
-    e = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
-                        "ebur128=peak=true:framelog=quiet", "-f", "null", "-"], capture_output=True, text=True).stderr
+    e = run_ff(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
+                "ebur128=peak=true:framelog=quiet", "-f", "null", "-"], capture_output=True, text=True).stderr
     return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", e)[-1]), float(re.findall(r"Peak:\s+(-?[\d.]+)", e)[-1])
 
 
@@ -131,8 +132,8 @@ class VoiceRenderTest(unittest.TestCase):
         segs = R.merge_segments(WORDS, R.DUCK_HOLD)
         asm = self.job / "work" / "assembled.mp4"
         expr, _ = R.voice_graph("light", segs, R.speech_level(self.job, segs, 0), 7.0, 0)
-        p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(asm), "-filter_complex", expr + "[o]", "-map", "[o]",
-                            "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True, check=True)
+        p = run_ff(["ffmpeg", "-v", "error", "-i", str(asm), "-filter_complex", expr + "[o]", "-map", "[o]",
+                    "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True, check=True)
         raw = R.decode_audio(asm, 16000, 1).astype(np.float64)
         out = np.frombuffer(p.stdout, np.float32).astype(np.float64)[: len(raw)]
         t = np.arange(len(raw)) / 16000

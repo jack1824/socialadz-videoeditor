@@ -39,7 +39,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import die, ok  # noqa: E402
+from common import die, media_seconds_cap, ok, run_ff  # noqa: E402
 import platforms  # noqa: E402
 import brand as brandkit  # noqa: E402
 
@@ -91,13 +91,12 @@ def transcribe(media: str) -> tuple[list[dict], dict]:
 def vad_segments(media: str) -> list[tuple[float, float]] | None:
     """Speech regions (s) from Silero VAD, bundled with faster-whisper; None when unavailable."""
     try:
-        import subprocess
         import numpy as np
         from faster_whisper.vad import VadOptions, get_speech_timestamps  # type: ignore
     except Exception:
         return None
-    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(media), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
-                       capture_output=True)
+    p = run_ff(["ffmpeg", "-v", "error", "-i", str(media), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+               capture_output=True, max_seconds=media_seconds_cap(media))
     a = np.frombuffer(p.stdout, np.float32)
     if a.size < 1600:
         return []

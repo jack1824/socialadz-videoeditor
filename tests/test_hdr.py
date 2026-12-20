@@ -13,6 +13,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -24,7 +25,7 @@ W, H = 192, 336
 
 
 def ff(*a):
-    subprocess.run(["ffmpeg", "-y", "-v", "error", *map(str, a)], check=True)
+    run_ff(["ffmpeg", "-y", "-v", "error", *map(str, a)], check=True)
 
 
 def to_hdr(sdr: Path, out: Path, trc: str):
@@ -36,16 +37,16 @@ def to_hdr(sdr: Path, out: Path, trc: str):
 
 
 def luma(path: Path) -> tuple[float, float]:
-    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "format=gray", "-f", "rawvideo", "-"],
-                       capture_output=True, check=True)
+    p = run_ff(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "format=gray", "-f", "rawvideo", "-"],
+               capture_output=True, check=True)
     a = np.frombuffer(p.stdout, np.uint8).astype(np.float64)
     return a.mean(), a.std()
 
 
 def tags(path: Path) -> list[str]:
-    p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                        "stream=color_primaries,color_transfer,color_space", "-of", "csv=p=0", str(path)],
-                       capture_output=True, text=True, check=True)
+    p = run_ff(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                "stream=color_primaries,color_transfer,color_space", "-of", "csv=p=0", str(path)],
+               capture_output=True, text=True, check=True)
     return p.stdout.strip().split(",")
 
 

@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import die, media_info, ok  # noqa: E402
+from common import check_ff_popen, die, media_info, ok, popen_ff  # noqa: E402
 
 MAX_RANGE = 5.0  # seconds per range until timing on more Macs is known
 QUALITY = {"fast": 2, "balanced": 1, "accurate": 0}  # VNGeneratePersonSegmentationRequestQualityLevel values
@@ -87,9 +87,9 @@ def parse_ranges(text: str) -> list[tuple[float, float]]:
 
 def decode(media: Path, a: float, b: float, w: int, h: int):
     """BGRA frames of [a, b) at w x h, in order."""
-    p = subprocess.Popen(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(media), "-an",
-                          "-vf", f"scale={w}:{h}", "-pix_fmt", "bgra", "-f", "rawvideo", "-"], stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL)
+    p = popen_ff(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(media), "-an",
+                  "-vf", f"scale={w}:{h}", "-pix_fmt", "bgra", "-f", "rawvideo", "-"], stdout=subprocess.PIPE,
+                 stderr=subprocess.DEVNULL, max_seconds=b - a + 5)
     n = w * h * 4
     try:
         while True:
@@ -101,6 +101,7 @@ def decode(media: Path, a: float, b: float, w: int, h: int):
         p.stdout.close()
         p.terminate()
         p.wait()
+        check_ff_popen(p)
 
 
 def make_mask(media: Path, ranges: list[tuple[float, float]], out: Path, scale: float = 0.5,
@@ -115,9 +116,18 @@ def make_mask(media: Path, ranges: list[tuple[float, float]], out: Path, scale: 
     sh = int(round(sw * H / W / 2)) * 2
     seg = Segmenter(quality)
     out.parent.mkdir(parents=True, exist_ok=True)
-    enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{mw}x{mh}",
-                            "-r", f"{fps:.6f}", "-i", "-", "-c:v", "ffv1", "-pix_fmt", "gray", str(out)],
-                           stdin=subprocess.PIPE)
+    enc = popen_ff(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{mw}x{mh}",
+                    "-r", f"{fps:.6f}", "-i", "-", "-c:v", "ffv1", "-pix_fmt", "gray", str(out)],
+                   stdin=subprocess.PIPE, max_seconds=dur + 5)
+
+    def put(buf: bytes):
+        try:
+            enc.stdin.write(buf)
+        except BrokenPipeError:  # the encoder died (or the FFmpeg guard stopped it)
+            enc.wait()
+            check_ff_popen(enc)
+            die("writing the mask video failed (the encoder stopped early)")
+
     total = int(round(dur * fps))
     black = np.zeros((mh, mw), np.uint8).tobytes()
     segmented, seg_time = 0, 0.0
@@ -125,7 +135,7 @@ def make_mask(media: Path, ranges: list[tuple[float, float]], out: Path, scale: 
     for a, b in ranges:
         first, last = int(np.ceil(a * fps - 1e-6)), min(int(np.ceil(b * fps - 1e-6)), total)
         while n < first and n < total:
-            enc.stdin.write(black)
+            put(black)
             n += 1
         for f in decode(media, first / fps, last / fps, sw, sh):
             if n >= last:
@@ -134,16 +144,17 @@ def make_mask(media: Path, ranges: list[tuple[float, float]], out: Path, scale: 
             m = seg(f, mw, mh)
             seg_time += time.time() - t0
             segmented += 1
-            enc.stdin.write(m.tobytes())
+            put(m.tobytes())
             n += 1
         while n < last:  # decoder ended early: hold black
-            enc.stdin.write(black)
+            put(black)
             n += 1
     while n < total:
-        enc.stdin.write(black)
+        put(black)
         n += 1
     enc.stdin.close()
     enc.wait()
+    check_ff_popen(enc)
     if enc.returncode != 0:
         die("writing the mask video failed")
     return {"mask": str(out), "frames": total, "segmented_frames": segmented, "size": [mw, mh], "quality": quality,

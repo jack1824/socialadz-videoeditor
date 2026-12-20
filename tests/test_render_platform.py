@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 sys.path.insert(0, str(Path(__file__).parent))
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
@@ -101,8 +102,8 @@ class StillsGuidesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             job = write_job(Path(td), {"clips": [CLIP], "output": {"width": W, "height": H, "platform": "reels_ad"},
                                        "captions": {"enabled": False}})
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x404040:s={W}x{H}:r=30:d=2",
-                            "-c:v", "libx264", "-preset", "ultrafast", str(job / "input" / "a.mp4")], check=True)
+            run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x404040:s={W}x{H}:r=30:d=2",
+                    "-c:v", "libx264", "-preset", "ultrafast", str(job / "input" / "a.mp4")], check=True)
             for args in (["--stage", "assemble"], ["--stage", "stills", "--times", "1.0", "--guides"]):
                 p = subprocess.run([sys.executable, str(TOOLS / "render_edl.py"), "--job", str(job), *args],
                                    capture_output=True, text=True)

@@ -24,13 +24,215 @@ def need(binary: str):
         die(f"'{binary}' not found on PATH. Run scripts/doctor to check your setup.")
 
 
-def run(cmd: list[str], check: bool = True, capture: bool = True) -> subprocess.CompletedProcess:
-    """Run a command; on failure print the tail of stderr and exit."""
-    p = subprocess.run(cmd, capture_output=capture, text=True)
+def run(cmd: list[str], check: bool = True, capture: bool = True, *, max_seconds: float | None = None,
+        max_bytes: int | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
+    """Run a command; on failure print the tail of stderr and exit. FFmpeg/ffprobe commands go through the guard
+    (run_ff): a time limit, and for ffmpeg an output duration and size cap on every output."""
+    if ff_kind(cmd):
+        try:
+            p = run_ff(cmd, max_seconds=max_seconds, max_bytes=max_bytes, timeout=timeout, capture_output=capture,
+                       text=True)
+        except FFmpegTimeout as e:
+            die(str(e))
+    else:
+        p = subprocess.run(cmd, capture_output=capture, text=True)
     if check and p.returncode != 0:
         tail = (p.stderr or "")[-2500:]
         die(f"command failed ({p.returncode}): {' '.join(cmd[:8])} ...\n{tail}")
     return p
+
+
+# ---------- FFmpeg guard ----------
+# After a runaway FFmpeg graph (amix -> apad -> atrim that never ended) wrote a 17.5 GB WAV and filled the disk
+# (2026-12-16), every ffmpeg/ffprobe call in tools/, tests/ and evals/ goes through run_ff / popen_ff:
+#   - a wall-clock timeout (SF_FFMPEG_TIMEOUT, default 1800 s, or 20 x the known output length when that is longer;
+#     ffprobe: SF_FFPROBE_TIMEOUT, default 120 s); the process is killed and FFmpegTimeout raised;
+#   - ffmpeg only: before every output file, `-t <max_seconds>` when that output sets no duration of its own
+#     (-t, -to, -frames[:spec], -vframes, -aframes; -shortest alone is not enough) and `-fs <max_bytes>` when it
+#     sets no -fs (not for `-f null`, which writes nothing). Defaults SF_FFMPEG_MAX_SECONDS (3600) and
+#     SF_FFMPEG_MAX_BYTES (8 GB); callers that know the output length pass max_seconds (length + margin).
+# The limits never change a normal output: -t/-fs only stop an output that would run past them.
+FF_TIMEOUT_DEFAULT = 1800.0
+FFPROBE_TIMEOUT_DEFAULT = 120.0
+FF_MAX_SECONDS_DEFAULT = 3600.0
+FF_MAX_BYTES_DEFAULT = 8 * 1024 ** 3
+FF_TIMEOUT_PER_SECOND = 20.0  # with a known output length: allow 20 s of wall clock per second of output
+
+# ffmpeg options that take no value (everything else starting with '-' takes exactly one). Boolean options also
+# have a "no" form (-noautorotate).
+_FF_FLAGS = {
+    "y", "n", "hide_banner", "nostats", "stats", "nostdin", "stdin", "an", "vn", "sn", "dn", "shortest", "copyts",
+    "start_at_zero", "re", "accurate_seek", "autorotate", "autoscale", "copyinkf", "benchmark", "benchmark_all",
+    "xerror", "ignore_unknown", "copy_unknown", "dump", "hex", "vstats", "psnr", "qphist", "bitexact", "fix_sub_duration",
+    "print_graphs", "debug_ts", "deinterlace", "intra", "sameq", "same_quant", "find_stream_info",
+    # information options (print and exit)
+    "version", "buildconf", "formats", "muxers", "demuxers", "devices", "codecs", "decoders", "encoders", "bsfs",
+    "protocols", "filters", "pix_fmts", "layouts", "sample_fmts", "dispositions", "colors", "hwaccels", "L",
+}
+_FF_DURATION_OPTS = {"t", "to", "frames", "vframes", "aframes", "dframes"}
+
+
+class FFmpegTimeout(subprocess.TimeoutExpired):
+    """An ffmpeg/ffprobe call ran past its time limit and was killed."""
+
+    def __str__(self):
+        name = os.path.basename(str(self.cmd[0])) if self.cmd else "ffmpeg"
+        env = "SF_FFPROBE_TIMEOUT" if name.startswith("ffprobe") else "SF_FFMPEG_TIMEOUT"
+        return (f"{name} ran longer than its {self.timeout:g} s limit and was stopped ({env}; raise it for very long "
+                f"media): {' '.join(map(str, self.cmd[:10]))} ...")
+
+
+def ff_kind(cmd) -> str | None:
+    """'ffmpeg' or 'ffprobe' when argv[0] is one of them (any path, optional .exe), else None."""
+    if isinstance(cmd, (str, bytes)) or not cmd:
+        return None
+    base = os.path.basename(str(cmd[0])).lower()
+    base = base[:-4] if base.endswith(".exe") else base
+    return base if base in ("ffmpeg", "ffprobe") else None
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        v = float(os.environ.get(name, "") or default)
+        return v if v > 0 else default
+    except ValueError:
+        return default
+
+
+def _ff_flag(name: str) -> bool:
+    return name in _FF_FLAGS or (name.startswith("no") and name[2:] in _FF_FLAGS)
+
+
+def ff_outputs(cmd: list[str]) -> list[tuple[int, int]]:
+    """(first option index, filename index) of every output file of an ffmpeg argv. An output's options are the
+    tokens since the previous input (-i X) or output filename."""
+    outs, i, start, n = [], 1, 1, len(cmd)
+    while i < n:
+        tok = str(cmd[i])
+        if tok == "-i":
+            i += 2
+            start = i
+        elif tok.startswith("-") and len(tok) > 1:
+            i += 1 if _ff_flag(tok[1:]) else 2
+        else:  # a filename: an output ("-" = stdout)
+            outs.append((start, i))
+            i += 1
+            start = i
+    return outs
+
+
+def ff_guard_args(cmd: list[str], max_seconds: float | None = None, max_bytes: int | None = None) -> list[str]:
+    """The ffmpeg argv with `-t max_seconds` (outputs without a duration of their own) and `-fs max_bytes` (outputs
+    without -fs, except `-f null`) inserted right before each output filename. ffprobe and other argv: unchanged."""
+    cmd = [str(c) for c in cmd]
+    if ff_kind(cmd) != "ffmpeg":
+        return cmd
+    secs = float(max_seconds) if max_seconds else _env_float("SF_FFMPEG_MAX_SECONDS", FF_MAX_SECONDS_DEFAULT)
+    size = int(max_bytes) if max_bytes else int(_env_float("SF_FFMPEG_MAX_BYTES", FF_MAX_BYTES_DEFAULT))
+    out, prev = [], 0
+    for start, fi in ff_outputs(cmd):
+        names, fmt, j = set(), None, start
+        while j < fi:
+            tok = cmd[j]
+            if tok.startswith("-") and len(tok) > 1:
+                name = tok[1:]
+                names.add(name.split(":", 1)[0])
+                if name == "f" and j + 1 < fi:
+                    fmt = cmd[j + 1]
+                j += 1 if _ff_flag(name) else 2
+            else:
+                j += 1
+        add = []
+        if not names & _FF_DURATION_OPTS:
+            add += ["-t", f"{secs:g}"]
+        if "fs" not in names and fmt != "null" and cmd[fi] != os.devnull:
+            add += ["-fs", str(size)]
+        out += cmd[prev:fi] + add
+        prev = fi
+    return out + cmd[prev:]
+
+
+def ff_timeout(cmd, timeout: float | None = None, max_seconds: float | None = None) -> float:
+    """Seconds an ffmpeg/ffprobe call may run: the explicit timeout, else SF_FFMPEG_TIMEOUT / SF_FFPROBE_TIMEOUT, else
+    the default (ffmpeg: 1800 s, or 20 x a known output length when that is longer; ffprobe: 120 s)."""
+    if timeout:
+        return float(timeout)
+    if ff_kind(cmd) == "ffprobe":
+        return _env_float("SF_FFPROBE_TIMEOUT", FFPROBE_TIMEOUT_DEFAULT)
+    if os.environ.get("SF_FFMPEG_TIMEOUT"):
+        return _env_float("SF_FFMPEG_TIMEOUT", FF_TIMEOUT_DEFAULT)
+    return max(FF_TIMEOUT_DEFAULT, FF_TIMEOUT_PER_SECOND * float(max_seconds or 0))
+
+
+def run_ff(cmd: list[str], *, max_seconds: float | None = None, max_bytes: int | None = None,
+           timeout: float | None = None, **kw) -> subprocess.CompletedProcess:
+    """subprocess.run for an ffmpeg/ffprobe argv, guarded: output caps inserted (ffmpeg) and a timeout; on expiry the
+    process is killed and FFmpegTimeout raised. Other keyword arguments go to subprocess.run."""
+    if not ff_kind(cmd):
+        raise ValueError(f"run_ff is for ffmpeg/ffprobe, got {cmd[:1]}")
+    argv = ff_guard_args(cmd, max_seconds, max_bytes)
+    limit = ff_timeout(cmd, timeout, max_seconds)
+    try:
+        return subprocess.run(argv, timeout=limit, **kw)
+    except subprocess.TimeoutExpired as e:
+        raise FFmpegTimeout(argv, limit, e.output, e.stderr) from None
+
+
+def popen_ff(cmd: list[str], *, max_seconds: float | None = None, max_bytes: int | None = None,
+             timeout: float | None = None, **kw) -> subprocess.Popen:
+    """subprocess.Popen for a streaming ffmpeg/ffprobe call, guarded like run_ff: output caps inserted and a timer
+    that kills the process when the time limit passes (proc.ff_timed_out is then True; check_ff_popen raises)."""
+    import threading
+    if not ff_kind(cmd):
+        raise ValueError(f"popen_ff is for ffmpeg/ffprobe, got {cmd[:1]}")
+    argv = ff_guard_args(cmd, max_seconds, max_bytes)
+    limit = ff_timeout(cmd, timeout, max_seconds)
+    proc = subprocess.Popen(argv, **kw)
+    proc.ff_timed_out = False
+    proc.ff_timeout = limit
+
+    def expire():
+        if proc.poll() is None:
+            proc.ff_timed_out = True
+            proc.kill()
+
+    timer = threading.Timer(limit, expire)
+    timer.daemon = True
+    timer.start()
+    proc.ff_timer = timer
+    return proc
+
+
+def check_ff_popen(proc: subprocess.Popen) -> None:
+    """After a popen_ff process ended: stop its timer; raise FFmpegTimeout if the timer killed it."""
+    t = getattr(proc, "ff_timer", None)
+    if t:
+        t.cancel()
+    if getattr(proc, "ff_timed_out", False):
+        raise FFmpegTimeout(proc.args, getattr(proc, "ff_timeout", 0))
+
+
+def media_seconds_cap(path: str | Path, margin: float = 60.0) -> float | None:
+    """max_seconds for an ffmpeg pass that decodes all of `path` (output as long as the input): its duration + margin,
+    or None (= the default cap) when it can't be read. Keeps long sources from being cut at the default cap."""
+    try:
+        p = run_ff(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                   capture_output=True, text=True)
+        d = float((p.stdout or "").strip().splitlines()[0])
+    except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        return None
+    return d + margin if d > 0 else None
+
+
+def _ff_excepthook(tp, val, tb, _prev=sys.excepthook):
+    """A tool killed by the guard reports it like die() (one JSON line), not with a traceback."""
+    if isinstance(val, FFmpegTimeout):
+        print(json.dumps({"ok": False, "error": str(val)}))
+        return
+    _prev(tp, val, tb)
+
+
+sys.excepthook = _ff_excepthook
 
 
 def ffprobe(path: str | Path) -> dict:
@@ -110,7 +312,7 @@ def color_tags(path: str | Path) -> dict:
     except OSError:
         return {}
     if key not in _TAG_CACHE:
-        p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        p = run_ff(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                             "stream=color_transfer,color_primaries,color_space,color_range,pix_fmt", "-of", "json", str(path)],
                            capture_output=True, text=True)
         try:
