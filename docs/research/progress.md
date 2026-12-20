@@ -81,6 +81,13 @@ critic tests); final eval + gym re-edit <= $12. Lead stops if the running total 
 | T10 | done | 22732db, f5d321a, fix-up ceeebf4 | brief/plan/motion/studio/critic prompts get the brand note; GET/PUT /api/brand (invalid kit -> 400, never written), logo/font uploads, GET /api/platforms | lead fix-up: shipped kit has `placeholder: true` -> prompts get neutral colours only, no brand name/CTA/end card unless the brief asks; saving from the Brand page clears it |
 | T02 follow-up | done | e59bbeb | literal `for` loops expanded per value; `sys.argv`/f-string/os.path.join paths resolved; the 2 resolvable eval denials now pass, `rm` still refused | `StructuredOutput` tool always allowed (needed for T13) |
 | T26 | done | ebbbf70 (lane/vo, merged 8b4274a) | 60-word script -> 22.6 s WAV (af_heart) in 4.3 s; Whisper reads it back 60/60; tests skip cleanly without .venv-tts | `.venv-tts` (uv CPython 3.12, wheels only, 161 MB) + Kokoro int8 92.4 MB + voices 28.2 MB in git-ignored `models/kokoro/`; phonemizer/eSpeak NG are GPL-3.0 (local install only, not redistributed); pace fitted to 150 wpm |
+| T19 | done | 2252080 (lane/render-adv, merged 8a7760e) | HLG/PQ copies of a gym clip convert within 1% brightness / 5% contrast of the SDR original (unconverted: 22% / 20% off); SDR segments byte-identical | zscale + Mobius at 203-nit white (Hable 34% too dark); log footage flagged, `clips[].input_lut` for the camera LUT; untested on real iPhone HDR |
+| T20 | done | bed0af0 | 16:9 sliding-subject fixture -> 9:16: subject centre in the middle 40% in 59/59 frames (centre crop 13/40); static shot = one focus point; 10 s 1080p analysed in 1.28 s | Apple Vision via pyobjc 13.1 (1.3 MB wheels) only; body box used when faces hidden |
+| T27 | done | 2eea97a | title pixels over the person 6,818 -> 1; 0.44 s per second of 1080p (balanced) | ranges > 5 s fall back to on top |
+| T21 | done | 0c79f74 | J-cut 0.4 s: audio leads at 1.60 s, picture cuts at 2.00 s, length unchanged; 1x->3x ramp within 1.5 frames, A/V sync within 15 ms | plans without the fields render byte-identically. During testing a non-ending `amix->apad->atrim` graph filled the disk (17.5 GB, 02:21-02:25 on 12-16); fixed with `apad=whole_dur` + `-t` |
+| T22 | done | 8caeba6 | 1:1 and 16:9 versions re-wrap captions inside each safe zone (30 frames each); cover = exact frame; one change per variant; checklist blocks ad with unlicensed music / draft voice, consent = reminder (Q8) | `render_edl --workdir` |
+| render-adv extras | done | 64256bb, 757e8cb, 4398d5d | brand captions (libass loads the real font family name), brand loudness default, logo bug; voice-over mix + ducking; cleanup after transcription, starter --use-cleanup, preflight voice_chain flag | with no brand / no voiceover output is byte-identical |
+| disk guard | done (part 1) | 76a239f | check.sh refuses to start below 10 GB free and killed a run when a 3 GB file pushed free space under the threshold | part 2 (timeouts + output limits on every FFmpeg call) in lane `ffmpeg-guard` |
 
 ## Follow-up registry (changes a lane needed in files it did not own)
 
@@ -120,18 +127,13 @@ Exact text is in each lane log (`docs/research/lanes/<lane>.md`, "Follow-ups"). 
 
 ## Resume here
 
-- Merged: T00-T09, T10 (assets), T12, T14, T15, T16, T17 (tool), T18, T23, T24, T25. Pushed.
-- In flight: `render-adv` (T19 T20 T27 T21 T22 + brand caption/loudness/logo + vo mix follow-ups), `ui-app` (wave 4).
-- Done since: `director` (T13 T11 T10-integration, merged 4d713dd), `vo` (T26, merged 8b4274a).
-- Next: `ui-studio` (studio.js/studio.mjs wiring) after `render-adv` merges; then final eval + gym-v2 + magic re-render +
-  Playwright.
-- Permission prompts blocked fresh Agent dispatches twice; new lanes reuse finished agents via SendMessage (their worktrees
-  already exist). Idle agents: orch-core, assets.
-- Lane branches live in the parent repo `/Users/arpitverma/Desktop/videoedit/.git`: fetch with
-  `git fetch /Users/arpitverma/Desktop/videoedit lane/<name>:lane/<name>`.
+- 2026-12-21: user said continue (steps 1-6). Old server on 4777 stopped. Integrity check after the 12-16 disk-full window:
+  git fsck clean (both repos), 135 files changed in 01:50-02:50 all valid (py compiles, JSON parses, node --check, none
+  empty except .gitkeep), pip check clean in .venv and .venv-tts, imports OK, 3 empty test temp dirs removed, 25 GB free.
+- Merged: all 28 backlog tasks' backend work (render-adv merged 8a7760e). Pushed 76a239f.
+- In flight: `ffmpeg-guard` (timeouts + output limits on every FFmpeg call, lint test), `ui-app` (app/job/brand UI, T17
+  planner wiring, agent/prompt follow-ups), `ui-studio` (studio wiring incl. T17 proposals, export dialog, phone layout).
+- Next: merge those three, then the full eval, gym -v2 re-edit, magic-school re-render, Playwright on 4790, final report.
 - Job-session usage: $3.03 of $25.
-- Mid-course gym-01 eval (f4b3e6d, critic off): $1.16 vs $3.58, 203 s vs 831 s, 3 skills/session vs 87, 3 denials vs 17
-  (policy refinements sent to `director`), 16.2 MB vs 340.9 MB, QC 21 shots = plan, 21.33 s. Report:
-  `evals/reports/2026-12-16/gym-01.md`.
-- How to resume: read this file, `git log --oneline feature/research-upgrades`, fetch any finished `lane/*` from the
-  parent repo, merge, `scripts/check.sh`, push, continue the lane plan.
+- How to resume: read this file, `git log --oneline feature/research-upgrades`, fetch finished `lane/*` from the parent
+  repo `/Users/arpitverma/Desktop/videoedit/.git`, merge, `scripts/check.sh`, push, continue.
