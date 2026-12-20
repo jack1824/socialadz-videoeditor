@@ -220,7 +220,7 @@ def preflight(job: Path, target: float | None = None) -> dict:
     for cls, what in (("hlg", "HDR (HLG)"), ("pq", "HDR (PQ / HDR10)")):
         hit = [c for c in clips if c.get("transfer_class") == cls]
         if hit:
-            add(f"hdr_{cls}", "warn", f"{names(hit)}: {what} video. It is converted to normal (SDR) video before grading, so very bright "
+            add(f"hdr_{cls}", "info", f"{names(hit)}: {what} video. It is converted to normal (SDR) video before grading, so very bright "
                 "highlights are rolled off and colours may differ a little from the phone's HDR view. For exact colours export these "
                 "clips as SDR (HDR off / 'Most compatible' on the phone).", hit)
     logs = [c for c in clips if c.get("transfer_class") == "log"]

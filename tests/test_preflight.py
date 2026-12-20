@@ -70,7 +70,8 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(self.by["hlg.mp4"]["transfer_class"], "hlg")
         self.assertEqual(self.by["pq.mp4"]["transfer_class"], "pq")
         self.assertEqual(self.by["sdr.mp4"]["transfer_class"], "sdr")
-        self.assertEqual(self.codes["hdr_hlg"]["severity"], "warn")
+        self.assertEqual(self.codes["hdr_hlg"]["severity"], "info")  # converted automatically (T19); log stays "warn"
+        self.assertEqual(self.codes["log"]["severity"], "warn") if "log" in self.codes else None
         self.assertIn("hlg.mp4", self.codes["hdr_hlg"]["clips"])
         self.assertIn("pq.mp4", self.codes["hdr_pq"]["clips"])
         self.assertEqual(sorted(self.res["flags"]["hdr_clips"]), ["hlg.mp4", "pq.mp4"])
