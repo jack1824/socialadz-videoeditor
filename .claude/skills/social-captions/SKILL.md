@@ -11,6 +11,12 @@ missing or belongs to another cut; otherwise it reuses it, word fixes included. 
 .srt next to the video (`output/captions.srt`). The platform profile sets the default `y` and the widest a line may be
 (platform-profiles skill; `<python> tools/platforms.py --job <job>` prints both).
 
+Brand kit: with `brand/brand.json` (brand-kit skill), its caption style (font file, size, colours, outline, case) is
+the default UNDER `plan.captions.style`: any key the plan sets wins; a plan `font` drops the brand's font file. The
+font is named by the family libass matches in the file (e.g. "Montserrat ExtraBold") and the renderer passes the
+brand font folder to libass (`fontsdir`). `SF_BRAND=none`, plan `"brand": false` or `make_captions.py --no-brand`
+= no brand.
+
 ## `work/transcript.json`
 
 ```json

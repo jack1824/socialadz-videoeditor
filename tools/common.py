@@ -97,15 +97,70 @@ def list_media(folder: str | Path, kinds=("video", "image", "audio")) -> list[Pa
     return sorted(p for p in folder.rglob("*") if p.suffix.lower() in exts and p.is_file())
 
 
+# ---------- HDR / colour transfer ----------
+HDR_TRANSFERS = {"arib-std-b67": "hlg", "smpte2084": "pq"}
+_TAG_CACHE: dict = {}
+
+
+def color_tags(path: str | Path) -> dict:
+    """Colour tags of the first video stream: color_transfer, color_primaries, color_space, pix_fmt (cached)."""
+    path = Path(path)
+    try:
+        key = (str(path.resolve()), path.stat().st_mtime_ns)
+    except OSError:
+        return {}
+    if key not in _TAG_CACHE:
+        p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=color_transfer,color_primaries,color_space,color_range,pix_fmt", "-of", "json", str(path)],
+                           capture_output=True, text=True)
+        try:
+            st = (json.loads(p.stdout or "{}").get("streams") or [{}])[0]
+        except ValueError:
+            st = {}
+        _TAG_CACHE[key] = {k: st.get(k) for k in ("color_transfer", "color_primaries", "color_space", "color_range", "pix_fmt")}
+    return _TAG_CACHE[key]
+
+
+def hdr_class(path: str | Path) -> str | None:
+    """'hlg' or 'pq' for HDR video, else None (SDR, images, unknown)."""
+    if Path(path).suffix.lower() in IMAGE_EXT:
+        return None
+    return HDR_TRANSFERS.get(str(color_tags(path).get("color_transfer") or "").lower())
+
+
+HDR_NPL = 203  # cd/m2 that becomes SDR white: BT.2408 reference white, where phones put SDR-level picture in HLG/PQ
+
+
+def tonemap_filters(path: str | Path, npl: int = HDR_NPL) -> list[str]:
+    """HLG/PQ -> SDR BT.709 (S46, S47): to linear light with reference white (npl) at 1.0, BT.2020 -> BT.709
+    primaries, Mobius tone curve (keeps contrast and colour of in-range picture, rolls off highlights above white),
+    back to BT.709 transfer and matrix, limited range, 8-bit 4:2:0. Empty for SDR sources, so their chain is unchanged.
+    (Hable at npl 100, the common recipe, came out 34% darker than the SDR original on the BT.2408 test fixture.)"""
+    cls = hdr_class(path)
+    if not cls:
+        return []
+    t = color_tags(path)
+    tin = "arib-std-b67" if cls == "hlg" else "smpte2084"
+    pin = "bt2020" if str(t.get("color_primaries") or "bt2020").startswith("bt2020") else "bt709"
+    mtx = "bt2020nc" if str(t.get("color_space") or "bt2020nc").startswith("bt2020") else "bt709"
+    rng = "pc" if str(t.get("color_range") or "") in ("pc", "jpeg") else "tv"
+    # setparams first: zscale finds no conversion path when the decoded frames carry no colour properties
+    return [f"setparams=range={rng}:color_primaries={pin}:color_trc={tin}:colorspace={mtx}",
+            f"zscale=tin={tin}:pin={pin}:min={mtx}:rin={rng}:t=linear:npl={npl}", "format=gbrpf32le", "zscale=p=bt709",
+            "tonemap=tonemap=mobius:desat=0", "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]
+
+
 def extract_frames(video: str | Path, out_dir: str | Path, times: list[float], width: int = 640, prefix: str = "f") -> list[Path]:
-    """Grab single frames at given timestamps (fast seek)."""
+    """Grab single frames at given timestamps (fast seek). HDR (HLG/PQ) video is tone-mapped to SDR first, so contact
+    sheets and LUTs see the picture the render will show."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
+    vf = ",".join(tonemap_filters(video) + [f"scale={width}:-2"])
     for i, t in enumerate(times):
         p = out_dir / f"{prefix}_{i:03d}_{t:07.2f}.jpg"
         run(["ffmpeg", "-y", "-v", "error", "-ss", f"{max(t, 0):.3f}", "-i", str(video), "-frames:v", "1",
-             "-vf", f"scale={width}:-2", "-q:v", "3", str(p)])
+             "-vf", vf, "-q:v", "3", str(p)])
         if p.exists():
             paths.append(p)
     return paths

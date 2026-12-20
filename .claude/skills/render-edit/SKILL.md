@@ -12,7 +12,7 @@ Run from the repo root. `<job>` = the job folder path given in the task (e.g. `w
 
 | Command | Result |
 |---|---|
-| `<python> tools/render_edl.py --job <job> --stage assemble` | `work/seg_*.mp4`, `work/assembled.mp4`, `work/timeline.json` (start time of each clip in the output) |
+| `<python> tools/render_edl.py --job <job> --stage assemble` | `work/seg_*.mp4`, `work/assembled.mp4`, `work/timeline.json` (start time of each clip in the output); reports `hdr_clips` (tone-mapped to SDR), `log_clips` + `warnings` (log needs `clips[].input_lut`), `stabilised_clips` |
 | `... --stage captions [--retranscribe]` | `work/captions.ass` + `work/captions.srt` from `work/transcript.json` (transcribed with faster-whisper only when missing or made for another cut; word fixes are kept; social-captions skill). Skipped if captions are disabled |
 | `... --stage stills --times 0.4,2.1,5.0 [--guides]` | `work/stills/stills_sheet.jpg` — the finished look (grade, look, texts, captions) at those output times, no full encode; `--guides` draws the platform safe zone in red |
 | `... --stage finish` | `output/...mp4` — grade, look, overlay graphics, texts, captions, music mix + ducking, SFX, loudness normalisation |
@@ -22,11 +22,14 @@ The finished file is H.264 High, yuv420p, a closed 2 s GOP, AAC 48 kHz, `+fastst
 bitrate capped at `output.max_bitrate_mbps` (default: the platform profile's cap, 12 Mbps up to 30 fps, 16 above).
 `finish` returns `file` (`bytes`, `mb`, `avg_mbps`, `video_mbps`, `max_bitrate_mbps`, `encode_s`, codecs), `platform`
 (profile id, `issues` against its limits, `notes`), `safe_zone_warnings` (texts/captions/overlays estimated outside the
-profile's safe zone), `audio` (voice chain used and its noise sample / compressor threshold, `ducking` mode,
-`speech_source` transcript|vad, `speech_segments`, `voice_to_music_db` = voice minus music during speech (aim for
+profile's safe zone), `brand` (name, logo drawn, loudness target and where it came from; null without a brand), `audio` (voice chain used and its noise sample / compressor threshold, `ducking` mode,
+`speech_source` transcript|vad (+voiceover), `speech_segments`, `voiceover` {src, draft, lines, ducks_music}, `voice_to_music_db` = voice minus music during speech (aim for
 about 10-20 dB under talk), `music_drop_in_speech_db` = the bed's measured drop) and `warnings` (all of the above plus
 file over 100 MB, video bitrate over the cap). Report the size
 and bitrate to the user; never re-encode the output by hand to shrink it. Profiles: platform-profiles skill.
+
+`--plan <file>` renders another plan of the same job and `--workdir work/versions/<name>` keeps its working files apart
+(`tools/export_versions.py` uses both for platform versions and variants; the master's `work/` is never touched).
 
 Workflow: assemble once → stills → adjust `look`/`texts`/`captions.style`/`focus_x` → stills again → finish once.
 Changing only look/texts/audio needs `finish` only; caption style or words need `captions` + `finish` (no new

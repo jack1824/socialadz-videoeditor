@@ -351,8 +351,22 @@ def check_rights(job: Path) -> dict:
         if rec is None:
             warnings.append(f"SFX '{src}' is not from the library (no rights.json entry); check its licence "
                             "or replace it with a library sound (sfx_library.py --copy).")
+    vo = (plan.get("audio") or {}).get("voiceover") or {}
+    vo_info = None
+    if vo.get("src"):
+        vo_info = {"src": vo["src"], "draft": bool(vo.get("draft"))}
+    if vo.get("src") and vo.get("draft"):  # a Kokoro draft voice (tools/draft_vo.py) is for timing, not publishing
+        if is_ad and not (jobj.get("options") or {}).get("allow_draft_voice"):
+            blocked = True
+            reasons.append(f"This job is an ad and its voice-over '{vo['src']}' is still the DRAFT voice (Kokoro). "
+                           "Replace it with the real recording (audio.voiceover.src, draft false), or confirm in the "
+                           "studio that the draft voice may be exported.")
+        else:
+            warnings.append(f"Voice-over '{vo['src']}' is a DRAFT voice (Kokoro): replace it with a real recording "
+                            "before publishing.")
     msg = " ".join(reasons) if blocked else ("Rights OK." if not warnings else "Rights OK with warnings.")
-    return {"ad": is_ad, "blocked": blocked, "message": msg, "warnings": warnings, "music": music_info, "sfx": sfx_out}
+    return {"ad": is_ad, "blocked": blocked, "message": msg, "warnings": warnings, "music": music_info, "sfx": sfx_out,
+            "voiceover": vo_info}
 
 
 # ---------------------------------------------------------------- --build (dev only)
