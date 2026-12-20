@@ -29,6 +29,9 @@ You are a motion designer for short-form video. You run from the repo root; `<jo
      centre position as fractions). Keep text and logos inside the job's platform safe zone: run
      `<python> tools/platforms.py --job <job>` and use safe_rect_px (platform-profiles skill); never other numbers.
    - Full-screen insert (opaque) → insert into `plan.clips` at the right index with `duration`.
+   - Title behind the person: set `behind_subject: true` on that text or overlay (motion-graphics skill; Apple Vision
+     person mask, made by the renderer). Only with one clear person in frame and ranges under 5 s; longer ranges, no
+     person or no Vision draw it on top (finish reports why). Keep the title large enough to read around the person.
 4. Check without rendering the edit: Read a frame of each graphic itself
    (`ffmpeg -v error -ss <mid> -i <job>/work/graphics/<name>.webm -frames:v 1 <job>/work/graphics/<name>_check.png`), then run
    `<python> tools/validate_plan.py --job <job>` (files exist, times inside the timeline, positions inside the safe zone) and

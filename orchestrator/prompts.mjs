@@ -1,4 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import { noteLine } from "./notes.mjs";
+import { ROOT } from "./config.mjs";
 import { brandSummary } from "./brand.mjs";
 
 // T10: the brand kit note (tools/brand.py --summary for the job's platform) for the stages that make creative choices or
@@ -42,7 +45,12 @@ export const preflightNote = (job) => {
     rules.push(`the footage is shorter than the ${p.target_seconds} s target: prefer an honest edit of about ${f.suggested_seconds} s over ` +
       `repeating shots, and list in plan_summary.md the shots to film to reach ${p.target_seconds} s`);
   }
-  if (f.hdr_clips?.length) rules.push(`${f.hdr_clips.join(", ")} are HDR or log: keep the look gentle and say in the summary that they are graded as SDR`);
+  // T19: HLG/PQ clips are tone-mapped to SDR by the renderer; log footage is not converted (it needs the camera's LUT)
+  const logClips = new Set((p.warnings || []).filter((w) => w.code === "log").flatMap((w) => w.clips || []));
+  const hdr = (f.hdr_clips || []).filter((c) => !logClips.has(c));
+  if (hdr.length) rules.push(`${hdr.join(", ")} are HDR: the renderer converts them to SDR automatically (highlights rolled off), so grade them like the rest`);
+  if (logClips.size) rules.push(`${[...logClips].join(", ")} look like log footage, which is NOT converted: set clips[].input_lut to the camera maker's conversion LUT (.cube) if the user has one in input/, else keep the look gentle and ask for the LUT in plan_summary.md`);
+  if (f.voice_chain) rules.push(`speech in ${(f.speech_clips || []).join(", ") || "the footage"}: set audio.voice_chain: "${f.voice_chain}" (FFmpeg voice clean-up)`);
   if (rules.length) lines.push(`Rules from it: ${rules.join("; ")}.`);
   return lines.join("\n") + "\n";
 };
@@ -56,6 +64,12 @@ export const draftVoiceNote = (job) => {
     "(keep draft: true; plan-edit skill), time the cuts and texts to its lines, and say in plan_summary.md that it must be replaced by a real recording before publishing" +
     `${job.options?.ad ? " (an ad export is blocked while the draft voice is in it)" : ""}.\n`;
 };
+
+// T17: talking-head clean-up proposals (tools/cleanup_speech.py, run by index_footage after transcription).
+export const cleanupNote = (rel) =>
+  rel && fs.existsSync(path.join(ROOT, rel, "analysis", "cleanup.json"))
+    ? `TALKING-HEAD CLEAN-UP PROPOSALS: ${rel}/analysis/cleanup.json lists silences, fillers and retakes (proposals, not cuts). Plan the talking-head clips around the kept takes, apply only listed silences and high-confidence fillers, and name every proposal id you applied in plan_summary.md; never cut inside a word.\n`
+    : "";
 
 // Time-coded notes the user accepted (qc/notes.json, T13): the plan revision applies them and reports their ids.
 export const notesBlock = (notes) =>
@@ -133,7 +147,7 @@ and ${rel}/plan/shot_list.md, and the user approves it (or picks another hook, e
   // Top-level edit-planner (T06): plans and validates; the orchestrator renders the rough cut, stills and animatic.
   plan: (job, rel, ctx = {}) => `Job folder: ${rel}
 ${brief(job)}
-${brandNote(job)}${preflightNote(job)}${briefBlock(ctx.brief, rel)}${draftVoiceNote(job)}${notesBlock(ctx.notes)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
+${brandNote(job)}${preflightNote(job)}${briefBlock(ctx.brief, rel)}${draftVoiceNote(job)}${cleanupNote(rel)}${notesBlock(ctx.notes)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
 Write ${rel}/plan/edit_plan.json and ${rel}/plan/plan_summary.md (you are the edit-planner; your role is above).
 Inputs: ${rel}/analysis/style_profile.json and metrics.json (when there is a reference), ${rel}/analysis/footage/footage_index.json
 and the footage contact sheets.

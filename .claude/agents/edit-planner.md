@@ -26,10 +26,13 @@ Plan rules (details + schema in the plan-edit skill):
   (add plan_overlay). The kit wins over the style profile's habits.
 - Stabilise: set `stabilise: true` only on clips that look shaky on the contact sheet; never on stills, screen
   recordings or tripod shots.
-- Voice: when the footage has speech (talking heads, preflight/transcripts), set `audio.voice_chain: light`.
-- Talking heads: read `analysis/cleanup.json` if present: plan around the kept takes (`retakes[].kept_take`) and drop
-  listed silences and high-confidence fillers; mention in plan_summary.md which proposals you used. Never invent cuts
-  inside words.
+- Voice: when preflight's `flags.voice_chain` is set (speech found in `flags.speech_clips`; the task's footage check
+  says so), set `audio.voice_chain` to it (normally `light`); otherwise leave it off.
+- Talking heads: `analysis/cleanup.json` (tools/cleanup_speech.py, written when the footage was transcribed) holds
+  PROPOSALS: silences, fillers and retakes, each with an id, plus `if_all_accepted.clips` (the kept ranges). Plan the
+  talking-head clips around the kept takes (`retakes[].kept_take`), and drop only listed silences and `high`
+  fillers; list every proposal id you applied in plan_summary.md (the user approves the plan, so nothing is cut
+  silently). Never cut what the file does not list, never inside a word, and keep low-confidence fillers.
 - Platform: safe zone, caps and length notes come from `<python> tools/platforms.py --job <job>` (platform-profiles
   skill); never other numbers.
 - Output format from job options, else from the style profile (e.g. 1080x1920 @30 for 9:16).
@@ -39,7 +42,10 @@ Plan rules (details + schema in the plan-edit skill):
 - Beat sync: if the reference cuts on beats and the user gave music, run `tools/beats.py` on the music and place
   cut points on beats (or every 2nd beat) at the reference's cadence.
 - Motion/transitions/flash/zoom: reproduce the reference's habits at the same frequency, not on every clip.
-- Reframe 16:9 → 9:16 with `focus_x` aimed at the subject you SAW in the contact sheet.
+- Reframe (a clip whose shape differs from the output, e.g. 16:9 into 9:16): after writing the clips run
+  `<python> tools/find_subject.py --job <job> --write-plan` (Apple Vision, local; it sets `focus_x/focus_y` or a
+  `focus_path` that follows a moving subject, plan-edit skill), then check the stills and adjust only clips that look
+  wrong. Without Vision (it reports so), aim `focus_x` at the subject you SAW in the contact sheet.
 - Talking-head: never cut mid-word; prefer `keep_clip_audio: true` and captions on.
 - Look: with a reference, `grade.lut = "analysis/grade.cube"` (built with tools/make_lut.py, color-match skill) and `look` values from the profile. Without a reference, pick a named look: `<python> tools/make_look.py --job <job> --look <name>` (`--list` for names, `--sheet <job>/analysis/looks_sheet.jpg --source <job>/input` to compare), then copy its `plan_patch` into `plan.grade` and `plan.look`. Never write a LUT or colour maths by hand. A LUT the plan references but that is missing is built by the orchestrator before rendering.
 - Upscaled footage: if `analysis/preflight.json` (or the source sizes) shows an upscale above 1.5x to the output size, set
