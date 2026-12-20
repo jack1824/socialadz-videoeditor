@@ -23,12 +23,11 @@ import datetime as dt
 import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import die, loudness_lufs, need, ok  # noqa: E402
+from common import die, loudness_lufs, need, ok, run_ff  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "library" / "sfx"
@@ -496,9 +495,9 @@ def measure(path: Path) -> dict:
     import soundfile as sf
     x, _ = sf.read(str(path), always_2d=True)
     peak = float(np.abs(x).max())
-    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af",
-                        "apad=pad_dur=0.4,ebur128=metadata=1,ametadata=print:key=lavfi.r128.M", "-f", "null", "-"],
-                       capture_output=True, text=True)
+    p = run_ff(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af",
+                "apad=pad_dur=0.4,ebur128=metadata=1,ametadata=print:key=lavfi.r128.M", "-f", "null", "-"],
+               capture_output=True, text=True)
     ms = [float(v) for v in re.findall(r"lavfi\.r128\.M=(-?[\d.]+)", p.stderr or "")]
     ii = re.findall(r"I:\s+(-?[\d.]+)\s+LUFS", p.stderr or "")
     li = float(ii[-1]) if ii else None
@@ -529,9 +528,9 @@ def cmd_build(dry: bool):
         out = LIB / rel
         if not dry:
             out.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map_metadata", "-1", "-fflags", "+bitexact",
-                            "-flags:a", "+bitexact", "-ar", "48000", "-ac", "1" if mono else "2", "-c:a", "pcm_s16le",
-                            str(out)], check=True)
+            run_ff(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map_metadata", "-1", "-fflags", "+bitexact",
+                    "-flags:a", "+bitexact", "-ar", "48000", "-ac", "1" if mono else "2", "-c:a", "pcm_s16le",
+                    str(out)], check=True)
             info = sf.info(str(out))
             dur, ch = round(info.frames / info.samplerate, 3), info.channels
             total += out.stat().st_size

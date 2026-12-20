@@ -13,6 +13,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -35,8 +36,8 @@ CLIP = {"src": "input/a.mp4", "in": 0, "out": 2, "focus_x": 0.4, "zoom": {"from"
 def mean_shift(video: Path, w: int = 270, h: int = 480) -> float:
     """Mean frame-to-frame translation (pixels at w x h) from phase correlation."""
     import cv2
-    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"scale={w}:{h},format=gray",
-                        "-f", "rawvideo", "-"], capture_output=True, check=True)
+    p = run_ff(["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"scale={w}:{h},format=gray",
+                "-f", "rawvideo", "-"], capture_output=True, check=True)
     n = len(p.stdout) // (w * h)
     fr = np.frombuffer(p.stdout[: n * w * h], np.uint8).reshape(n, h, w).astype(np.float64)
     win = cv2.createHanningWindow((w, h), cv2.CV_64F)
@@ -74,18 +75,18 @@ class ShakyClipTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
             still = td / "still.png"
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "mandelbrot=s=520x894",
-                            "-frames:v", "1", str(still)], check=True)
+            run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "mandelbrot=s=520x894",
+                    "-frames:v", "1", str(still)], check=True)
             jobs = {}
             for name, stab in (("plain", False), ("stab", True)):
                 job = td / name
                 (job / "input").mkdir(parents=True)
                 (job / "plan").mkdir()
                 # hand-held shake: two sines per axis, up to about +-14 px a frame at 480x854
-                subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", "30", "-t", "3", "-i", str(still),
-                                "-vf", "crop=480:854:x='20+12*sin(n*1.9)+7*sin(n*0.7)':y='20+12*cos(n*1.3)+7*sin(n*2.3)'",
-                                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", str(job / "input" / "a.mp4")],
-                               check=True)
+                run_ff(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", "30", "-t", "3", "-i", str(still),
+                        "-vf", "crop=480:854:x='20+12*sin(n*1.9)+7*sin(n*0.7)':y='20+12*cos(n*1.3)+7*sin(n*2.3)'",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", str(job / "input" / "a.mp4")],
+                       check=True)
                 plan = {"output": {"width": 270, "height": 480, "fps": 30},
                         "clips": [{"src": "input/a.mp4", "in": 0, "out": 3, "stabilise": stab}]}
                 (job / "plan" / "edit_plan.json").write_text(json.dumps(plan))

@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 import sfx_library as lib  # noqa: E402
 
 TOOL = ROOT / "tools" / "sfx_library.py"
@@ -231,9 +232,9 @@ class RenderWithLibraryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             job = make_job(Path(td))
             (job / "input").mkdir()
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=1.5",
-                            "-f", "lavfi", "-i", "sine=frequency=220:duration=1.5", "-shortest",
-                            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(job / "input" / "a.mp4")], check=True)
+            run_ff(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=1.5",
+                    "-f", "lavfi", "-i", "sine=frequency=220:duration=1.5", "-shortest",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(job / "input" / "a.mp4")], check=True)
             _, res = run_tool("--copy", "whoosh-classic,hit-metal-clang", "--job", str(job))
             plan = {"output": {"width": 180, "height": 320, "fps": 30, "path": "output/t.mp4", "crf": 28},
                     "clips": [{"src": "input/a.mp4", "in": 0, "out": 1.5}],

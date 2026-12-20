@@ -14,6 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -116,9 +117,9 @@ class CaptionRenderTest(unittest.TestCase):
         job = self.job = Path(self.td.name) / "job"
         for d in ("input", "plan", "work"):
             (job / d).mkdir(parents=True)
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x303030:s=270x480:r=30:d=4",
-                        "-f", "lavfi", "-i", "sine=f=220:d=4", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
-                        "-shortest", str(job / "input" / "a.mp4")], check=True)
+        run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x303030:s=270x480:r=30:d=4",
+                "-f", "lavfi", "-i", "sine=f=220:d=4", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                "-shortest", str(job / "input" / "a.mp4")], check=True)
         plan = {"output": {"width": 270, "height": 480, "fps": 30},
                 "clips": [{"src": "input/a.mp4", "in": 0, "out": 4}],
                 "audio": {"keep_clip_audio": True, "fade_out": 0},
@@ -143,8 +144,8 @@ class CaptionRenderTest(unittest.TestCase):
         return json.loads(p.stdout)
 
     def frame(self, t: float) -> np.ndarray:
-        p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t}", "-i", str(self.job / "output" / "final.mp4"),
-                            "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
+        p = run_ff(["ffmpeg", "-v", "error", "-ss", f"{t}", "-i", str(self.job / "output" / "final.mp4"),
+                    "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
         return np.frombuffer(p.stdout, np.uint8).reshape(480, 270).astype(np.int16)
 
     def srt_texts(self) -> list[str]:
@@ -159,8 +160,8 @@ class CaptionRenderTest(unittest.TestCase):
         self.assertEqual(self.srt_texts()[0], "HELLO THERE MY")
         self.assertEqual(" ".join(self.srt_texts()), "HELLO THERE MY FRIEND WELCOME BACK")
         # the srt is a valid subtitle file for players (FFmpeg reads it as SubRip)
-        pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0",
-                             str(self.job / "output" / "captions.srt")], capture_output=True, text=True)
+        pr = run_ff(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0",
+                     str(self.job / "output" / "captions.srt")], capture_output=True, text=True)
         self.assertEqual(pr.stdout.strip(), "subrip")
         # what the studio will call: fix "my" -> "dear"
         lst = json.loads(subprocess.run([sys.executable, str(TOOLS / "make_captions.py"), "--transcript",

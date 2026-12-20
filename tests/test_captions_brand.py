@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -77,11 +78,11 @@ class RenderBrandTest(unittest.TestCase):
         job = self.job = td / "job"
         for d in ("input", "plan", "work"):
             (job / d).mkdir(parents=True)
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x303030:s=270x480:r=30:d=2.5",
-                        "-f", "lavfi", "-i", "sine=f=330:d=2.5", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
-                        "-shortest", str(job / "input" / "a.mp4")], check=True)
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=200x100", "-frames:v", "1",
-                        str(td / "logo.png")], check=True)
+        run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x303030:s=270x480:r=30:d=2.5",
+                "-f", "lavfi", "-i", "sine=f=330:d=2.5", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                "-shortest", str(job / "input" / "a.mp4")], check=True)
+        run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=200x100", "-frames:v", "1",
+                str(td / "logo.png")], check=True)
         self.brand = brand_file(td, str(td / "logo.png"))
         plan = {"output": {"width": 270, "height": 480, "fps": 30}, "clips": [{"src": "input/a.mp4", "in": 0, "out": 2.5}],
                 "audio": {"keep_clip_audio": True, "fade_out": 0}, "captions": {"enabled": True}}
@@ -105,8 +106,8 @@ class RenderBrandTest(unittest.TestCase):
         return json.loads(p.stdout)["finish"]
 
     def frame(self) -> list:
-        p = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(self.job / "output" / "final.mp4"), "-frames:v", "1",
-                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True)
+        p = run_ff(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(self.job / "output" / "final.mp4"), "-frames:v", "1",
+                    "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True)
         return p.stdout
 
     def test_brand_render(self):
@@ -129,8 +130,8 @@ class RenderBrandTest(unittest.TestCase):
             else:
                 os.environ["SF_BRAND"] = saved
         self.assertIn(":fontsdir=", ass)
-        p = subprocess.run(["ffmpeg", "-v", "verbose", "-f", "lavfi", "-i", "color=s=270x480:d=1", "-vf", ass, "-f", "null", "-"],
-                           cwd=str(self.job), capture_output=True, text=True)
+        p = run_ff(["ffmpeg", "-v", "verbose", "-f", "lavfi", "-i", "color=s=270x480:d=1", "-vf", ass, "-f", "null", "-"],
+                   cwd=str(self.job), capture_output=True, text=True)
         self.assertIn("-> Montserrat-ExtraBold", p.stderr)
         import numpy as np
         f = np.frombuffer(self.frame(), np.uint8).reshape(480, 270, 3).astype(int)

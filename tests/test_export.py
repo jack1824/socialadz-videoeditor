@@ -14,6 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -48,9 +49,9 @@ def make_job(td: Path, plan: dict) -> Path:
     job = td / "job"
     for d in ("input", "plan", "work"):
         (job / d).mkdir(parents=True)
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3", "-f", "lavfi", "-i",
-                    "sine=d=3", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest",
-                    str(job / "input" / "a.mp4")], check=True)
+    run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3", "-f", "lavfi", "-i",
+            "sine=d=3", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest",
+            str(job / "input" / "a.mp4")], check=True)
     (job / "plan" / "edit_plan.json").write_text(json.dumps(plan))
     return job
 
@@ -121,13 +122,13 @@ class VersionsTest(unittest.TestCase):
             self.assertEqual(r["cover"]["t"], 1.7)
             self.assertEqual(r["cover"]["size"], [270, 480])
             def px(p):
-                q = subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
-                                   capture_output=True, check=True)
+                q = run_ff(["ffmpeg", "-v", "error", "-i", str(p), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                           capture_output=True, check=True)
                 return np.frombuffer(q.stdout, np.uint8).astype(float)
             def grab(t, name):
                 f = job / name
-                subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(t), "-i", str(job / "output" / "final.mp4"),
-                                "-frames:v", "1", "-q:v", "2", str(f)], check=True)
+                run_ff(["ffmpeg", "-y", "-v", "error", "-ss", str(t), "-i", str(job / "output" / "final.mp4"),
+                        "-frames:v", "1", "-q:v", "2", str(f)], check=True)
                 return px(f)
             c = px(job / "output" / "cover.jpg")
             self.assertLess(np.abs(c - grab(1.7, "ref.jpg")).mean(), 1)       # the frame at 1.7 s

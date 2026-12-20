@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -24,9 +25,9 @@ class StarterCleanupTest(unittest.TestCase):
             job = Path(td)
             (job / "input").mkdir()
             (job / "analysis").mkdir()
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=160x284:r=30:d=8", "-f", "lavfi",
-                            "-i", "sine=d=8", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest",
-                            str(job / "input" / "talk.mp4")], check=True)
+            run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=160x284:r=30:d=8", "-f", "lavfi",
+                    "-i", "sine=d=8", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest",
+                    str(job / "input" / "talk.mp4")], check=True)
             keep = [{"src": "input/talk.mp4", "in": 0.4, "out": 2.1}, {"src": "input/talk.mp4", "in": 4.0, "out": 7.5}]
             (job / "analysis" / "cleanup.json").write_text(json.dumps({"clips": [
                 {"src": "input/talk.mp4", "if_all_accepted": {"clips": keep, "cut_s": 2.8}}]}))
@@ -49,9 +50,9 @@ class PreflightVoiceTest(unittest.TestCase):
             (job / "input").mkdir()
             (job / "analysis" / "footage").mkdir(parents=True)
             vid = job / "input" / "talk.mp4"
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x284:r=30:d=2", "-f", "lavfi",
-                            "-i", "sine=d=2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(vid)],
-                           check=True)
+            run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x284:r=30:d=2", "-f", "lavfi",
+                    "-i", "sine=d=2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(vid)],
+                   check=True)
             entry = {"id": "clip00", "path": str(vid), "width": 160, "height": 284, "duration": 2.0, "fps": 30,
                      "has_audio": True, "transcript_words": 25}
             idx = job / "analysis" / "footage" / "footage_index.json"

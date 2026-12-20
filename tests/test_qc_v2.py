@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -40,7 +41,7 @@ def write_ass(path: Path, events: list[tuple], size: int = 14):
 
 
 def ffmpeg(*args):
-    subprocess.run(["ffmpeg", "-y", "-v", "error", *map(str, args)], check=True)
+    run_ff(["ffmpeg", "-y", "-v", "error", *map(str, args)], check=True)
 
 
 def run_tool(script, *args, env=None):

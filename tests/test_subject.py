@@ -13,6 +13,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -25,15 +26,15 @@ HAVE_VISION = FS.vision_available()
 
 def ball_clip(path: Path, x_expr: str, seconds: float = 4.0):
     """A white disc on a dark 16:9 canvas, its left edge at x_expr (pixels, may use t)."""
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x181818:s=640x360:r=30:d={seconds}",
-                    "-f", "lavfi", "-i", "color=c=white:s=90x90:r=30,format=rgba,geq=lum='p(X,Y)':a='if(lte(hypot(X-45,Y-45),44),255,0)'",
-                    "-filter_complex", f"[0:v][1:v]overlay=x='{x_expr}':y=135:shortest=1,format=yuv420p",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", str(path)], check=True)
+    run_ff(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x181818:s=640x360:r=30:d={seconds}",
+            "-f", "lavfi", "-i", "color=c=white:s=90x90:r=30,format=rgba,geq=lum='p(X,Y)':a='if(lte(hypot(X-45,Y-45),44),255,0)'",
+            "-filter_complex", f"[0:v][1:v]overlay=x='{x_expr}':y=135:shortest=1,format=yuv420p",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", str(path)], check=True)
 
 
 def centroids(video: Path, w: int, h: int) -> list[float]:
-    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", "format=gray", "-f", "rawvideo", "-"],
-                       capture_output=True, check=True)
+    p = run_ff(["ffmpeg", "-v", "error", "-i", str(video), "-vf", "format=gray", "-f", "rawvideo", "-"],
+               capture_output=True, check=True)
     fr = np.frombuffer(p.stdout, np.uint8).reshape(-1, h, w)
     out = []
     for f in fr[::3]:

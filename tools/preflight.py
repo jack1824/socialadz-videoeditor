@@ -18,14 +18,13 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import IMAGE_EXT, die, list_media, media_info, need, ok, write_json  # noqa: E402
+from common import IMAGE_EXT, die, list_media, media_info, media_seconds_cap, need, ok, run_ff, write_json  # noqa: E402
 from validate_plan import output_size, read_json, target_seconds  # noqa: E402
 
 UPSCALE_WARN = 1.5   # above this a 1080 px export looks soft (and grain/sharpen make it worse)
@@ -35,7 +34,7 @@ LOG_WORDS = re.compile(r"\b(apple[\s_-]?log|s-?log\d?|v-?log|c-?log\d?|f-?log\d?
 
 # ---------------------------------------------------------------- probing (also used by tools/index_footage.py)
 def ffprobe_json(path: Path, *extra: str) -> dict:
-    p = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", *extra, str(path)], capture_output=True, text=True)
+    p = run_ff(["ffprobe", "-v", "error", "-print_format", "json", *extra, str(path)], capture_output=True, text=True)
     try:
         return json.loads(p.stdout or "{}")
     except ValueError:
@@ -89,8 +88,8 @@ def stream_info(path: Path) -> dict:
 
 def frame_timing(path: Path, seconds: float = 10.0) -> dict:
     """Variable frame rate check on the first `seconds`: share of frame gaps more than 25% off the median gap."""
-    p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", f"%+{seconds}",
-                        "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    p = run_ff(["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", f"%+{seconds}",
+                "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
     ts = sorted(float(x) for x in re.findall(r"^\s*(-?[\d.]+)", p.stdout or "", re.M))
     if len(ts) < 10:
         return {"vfr": None}
@@ -104,8 +103,8 @@ def frame_timing(path: Path, seconds: float = 10.0) -> dict:
 
 
 def audio_level(path: Path) -> dict:
-    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"],
-                       capture_output=True, text=True)
+    p = run_ff(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+               capture_output=True, text=True, max_seconds=media_seconds_cap(path))
     m = re.search(r"max_volume:\s*(-?[\d.]+|-inf) dB", p.stderr or "")
     mean = re.search(r"mean_volume:\s*(-?[\d.]+|-inf) dB", p.stderr or "")
     mx = float(m.group(1)) if m and m.group(1) != "-inf" else -120.0
@@ -118,8 +117,8 @@ def gray_frame(path: Path, t: float) -> np.ndarray | None:
     w, h = info.get("width"), info.get("height")
     if not w or not h:
         return None
-    p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(t, 0):.3f}", "-i", str(path), "-frames:v", "1",
-                        "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True)
+    p = run_ff(["ffmpeg", "-v", "error", "-ss", f"{max(t, 0):.3f}", "-i", str(path), "-frames:v", "1",
+                "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True)
     if p.returncode or len(p.stdout) < w * h:
         return None
     return np.frombuffer(p.stdout[: w * h], np.uint8).reshape(h, w)

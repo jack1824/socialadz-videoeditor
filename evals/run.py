@@ -54,6 +54,7 @@ sys.path.insert(0, str(EVALS))
 sys.path.insert(0, str(ROOT / "tools"))
 import graders  # noqa: E402
 import metrics  # noqa: E402
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 
 HARNESS_VERSION = 1
 DEFAULT_PORT = 4796
@@ -136,6 +137,7 @@ def generate_fixture(spec: dict, out: Path) -> Path:
     size = spec.get("size", "1080x1920")
     if not re.fullmatch(r"\d{2,4}x\d{2,4}", size):
         raise SystemExit(f"fixture {name}: size must be WxH")
+    secs = 1.0
     if spec.get("kind", "video") == "image":
         cmd = [FFMPEG, "-y", "-v", "error", "-f", "lavfi", "-i", f"{pattern}=size={size}", "-frames:v", "1", str(dst)]
     else:
@@ -147,7 +149,7 @@ def generate_fixture(spec: dict, out: Path) -> Path:
                     "-c:a", "aac", "-b:a", "128k"]
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads", "1",
                 "-shortest", str(dst)]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = run_ff(cmd, capture_output=True, text=True, max_seconds=secs + 5)
     if p.returncode != 0 or not dst.exists():
         raise SystemExit(f"fixture {name} failed: {p.stderr[-500:]}")
     return dst
@@ -436,9 +438,9 @@ def drive(client: Client, job_id: str, *, routes: list[str], cap: float, timeout
 # ---------------------------------------------------------------- collection
 def ffprobe_streams(path: Path) -> dict:
     try:
-        r = subprocess.run([FFPROBE, "-v", "error", "-show_entries",
-                            "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate",
-                            "-of", "json", str(path)], capture_output=True, text=True, timeout=60)
+        r = run_ff([FFPROBE, "-v", "error", "-show_entries",
+                    "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate",
+                    "-of", "json", str(path)], capture_output=True, text=True, timeout=60)
         d = json.loads(r.stdout or "{}")
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         return {"error": str(e)}

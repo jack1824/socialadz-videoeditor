@@ -14,6 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -25,7 +26,7 @@ LINES = [{"text": "First line.", "start": 0.0, "end": 1.2}, {"text": "Second lin
 
 
 def ff(*a):
-    subprocess.run(["ffmpeg", "-y", "-v", "error", *map(str, a)], check=True)
+    run_ff(["ffmpeg", "-y", "-v", "error", *map(str, a)], check=True)
 
 
 @unittest.skipUnless(HAVE_FFMPEG, "ffmpeg not on PATH")
@@ -56,8 +57,8 @@ class VoiceoverMixTest(unittest.TestCase):
         return json.loads(p.stdout)["finish"]
 
     def band(self, freq: float, t0: float, t1: float) -> float:
-        p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.job / "output" / "final.mp4"), "-vn", "-ac", "1",
-                            "-ar", "16000", "-f", "f32le", "-"], capture_output=True, check=True)
+        p = run_ff(["ffmpeg", "-v", "error", "-i", str(self.job / "output" / "final.mp4"), "-vn", "-ac", "1",
+                    "-ar", "16000", "-f", "f32le", "-"], capture_output=True, check=True)
         a = np.frombuffer(p.stdout, np.float32).astype(np.float64)[int(t0 * 16000):int(t1 * 16000)]
         t = np.arange(len(a)) / 16000
         return float(np.hypot(a @ np.cos(2 * np.pi * freq * t), a @ np.sin(2 * np.pi * freq * t)) / len(a))

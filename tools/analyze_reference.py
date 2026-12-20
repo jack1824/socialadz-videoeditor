@@ -14,7 +14,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -23,7 +22,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import (IMAGE_EXT, color_stats_from_images, contact_sheet, extract_frames, list_media,  # noqa: E402
-                    loudness_lufs, media_info, need, ok, run, write_json)
+                    loudness_lufs, media_info, need, ok, run, run_ff, write_json)
 
 
 def detect_cuts(video: Path, duration: float) -> tuple[list[float], str]:
@@ -36,7 +35,8 @@ def detect_cuts(video: Path, duration: float) -> tuple[list[float], str]:
     except Exception:
         pass
     # Fallback: ffmpeg scene score
-    p = run(["ffmpeg", "-hide_banner", "-i", str(video), "-an", "-vf", "select='gt(scene,0.32)',showinfo", "-f", "null", "-"], check=False)
+    p = run(["ffmpeg", "-hide_banner", "-i", str(video), "-an", "-vf", "select='gt(scene,0.32)',showinfo", "-f", "null", "-"], check=False,
+            max_seconds=duration + 60 if duration else None)
     import re
     cuts = [float(m) for m in re.findall(r"pts_time:([\d.]+)", p.stderr or "")]
     cuts = [c for c in cuts if 0.05 < c < duration - 0.05]
@@ -46,7 +46,7 @@ def detect_cuts(video: Path, duration: float) -> tuple[list[float], str]:
 def luma_curve(video: Path, fps: int = 10, w: int = 96, h: int = 96) -> np.ndarray:
     """Decode a tiny fixed-size grayscale proxy (aspect doesn't matter for these metrics)."""
     cmd = ["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"fps={fps},scale={w}:{h},format=gray", "-f", "rawvideo", "-"]
-    raw = subprocess.run(cmd, capture_output=True).stdout
+    raw = run_ff(cmd, capture_output=True).stdout
     n = len(raw) // (w * h)
     if n == 0:
         return np.zeros((0, h, w), np.uint8)

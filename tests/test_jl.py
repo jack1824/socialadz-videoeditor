@@ -13,6 +13,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 if (ROOT / "bin" / "ffmpeg").exists():
     os.environ["PATH"] = str(ROOT / "bin") + os.pathsep + os.environ.get("PATH", "")
 
@@ -23,7 +24,7 @@ W, H, F = 160, 284, 30
 
 
 def ff(*a):
-    subprocess.run(["ffmpeg", "-y", "-v", "error", *map(str, a)], check=True)
+    run_ff(["ffmpeg", "-y", "-v", "error", *map(str, a)], check=True)
 
 
 def render(job: Path, plan: dict, stage: str = "assemble") -> dict:
@@ -38,8 +39,8 @@ def render(job: Path, plan: dict, stage: str = "assemble") -> dict:
 
 def tone_energy(path: Path, freq: float, win: float = 0.02) -> tuple[np.ndarray, np.ndarray]:
     """Per-window energy of one frequency (Goertzel-style projection) in a file's audio."""
-    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
-                       capture_output=True, check=True)
+    p = run_ff(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+               capture_output=True, check=True)
     a = np.frombuffer(p.stdout, np.float32).astype(np.float64)
     n = int(win * 16000)
     k = len(a) // n
@@ -91,8 +92,8 @@ class JCutTest(unittest.TestCase):
             t, e = tone_energy(job / "work" / "assembled.mp4", 440)
             self.assertAlmostEqual(t[e > 0.3].max(), 1.6, delta=0.04)  # a's sound ends at the audio edit
             # the picture still cuts at 2.0 s: frame colour
-            p = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.9", "-i", str(job / "work" / "assembled.mp4"),
-                                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True)
+            p = run_ff(["ffmpeg", "-v", "error", "-ss", "1.9", "-i", str(job / "work" / "assembled.mp4"),
+                        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True)
             px = np.frombuffer(p.stdout, np.uint8).reshape(H, W, 3)[H // 2, W // 2]
             self.assertGreater(int(px[0]), 200)  # still red at 1.9 s
             # an L-cut the other way: a's sound runs 0.3 s into b's picture
@@ -116,8 +117,8 @@ class RampRenderTest(unittest.TestCase):
             self.assertEqual(r["speed_ramps"], [0])
             seg = job / "work" / "seg_000.mp4"
             # read the Y plane as stored (a gray conversion would rescale the limited-range values)
-            p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(seg), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
-                               capture_output=True, check=True)
+            p = run_ff(["ffmpeg", "-v", "error", "-i", str(seg), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
+                       capture_output=True, check=True)
             fsz = W * H * 3 // 2
             raw = np.frombuffer(p.stdout, np.uint8)
             lum = raw[: len(raw) // fsz * fsz].reshape(-1, fsz)[:, (H // 2) * W + W // 2].astype(float)

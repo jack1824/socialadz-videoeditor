@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -35,7 +34,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import IMAGE_EXT, die, media_info, ok, write_json  # noqa: E402
+from common import IMAGE_EXT, die, media_info, ok, run_ff, write_json  # noqa: E402
 
 SAMPLE_WIDTH = 480
 STEP = 3              # every 3rd frame
@@ -108,7 +107,7 @@ def sample_frames(src: Path, t0: float, t1: float | None, fps: float, width: int
     vf = f"scale={width}:{H}" if is_img else f"select='not(mod(n,{step}))',scale={width}:{H}"
     cmd += ["-vf", vf, "-fps_mode", "passthrough", "-frames:v", "1" if is_img else "100000",
             "-pix_fmt", "bgra", "-f", "rawvideo", "-"]
-    p = subprocess.run(cmd, capture_output=True)
+    p = run_ff(cmd, capture_output=True)
     n = len(p.stdout) // (width * H * 4)
     frames = np.frombuffer(p.stdout[: n * width * H * 4], np.uint8).reshape(n, H, width, 4)
     times = [t0 + k * step / (fps or 30) for k in range(n)]

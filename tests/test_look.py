@@ -12,6 +12,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+from common import run_ff  # noqa: E402  (the FFmpeg guard: timeouts and output caps)
 import make_look  # noqa: E402
 
 REQUIRED = ["clean", "warm-film", "cool-steel", "teal-warm", "moody-low-key", "bright-airy", "black-white"]
@@ -130,8 +131,8 @@ class CliTest(unittest.TestCase):
             job = td / "job"
             (job / "input").mkdir(parents=True)
             frame = job / "input" / "frame.png"
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x568", "-frames:v", "1", str(frame)],
-                           check=True)
+            run_ff(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x568", "-frames:v", "1", str(frame)],
+                   check=True)
             res = self.run_tool("--job", str(job), "--look", "cool steel")
             self.assertEqual(res["look"], "cool-steel")
             self.assertEqual(res["plan_patch"]["grade"]["lut"], "analysis/grade.cube")
@@ -143,8 +144,8 @@ class CliTest(unittest.TestCase):
                 out = td / f"{k}.png"
                 cube = td / f"{k}.cube"
                 self.run_tool("--look", k, "--out", str(cube))
-                p = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(frame), "-vf", f"lut3d=file='{cube.as_posix()}'", str(out)],
-                                   capture_output=True, text=True)
+                p = run_ff(["ffmpeg", "-v", "error", "-y", "-i", str(frame), "-vf", f"lut3d=file='{cube.as_posix()}'", str(out)],
+                           capture_output=True, text=True)
                 self.assertEqual(p.returncode, 0, p.stderr)
                 graded[k] = cv2.imread(str(out)).astype(float)
             for a, b in itertools.combinations(REQUIRED, 2):

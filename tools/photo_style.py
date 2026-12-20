@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -36,7 +35,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import contact_sheet, die, list_media, need, ok  # noqa: E402
+from common import contact_sheet, die, list_media, need, ok, run_ff  # noqa: E402
 
 
 # rembg models whose weights are licensed for commercial use (licence of the weights, approx. download size).
@@ -106,8 +105,8 @@ def crop_aspect(img: np.ndarray, aspect: str | None, focus) -> np.ndarray:
 def apply_lut3d(img: np.ndarray, cube: Path, strength: float, tmp: Path) -> np.ndarray:
     src, dst = tmp / "in.png", tmp / "out.png"
     cv2.imwrite(str(src), img)
-    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf", f"lut3d=file='{cube.resolve().as_posix()}'", str(dst)],
-                       capture_output=True, text=True)
+    r = run_ff(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf", f"lut3d=file='{cube.resolve().as_posix()}'", str(dst)],
+               capture_output=True, text=True)
     if r.returncode != 0:
         die("lut3d failed: " + r.stderr[-500:])
     g = cv2.imread(str(dst))
