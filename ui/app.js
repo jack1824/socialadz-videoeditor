@@ -304,6 +304,37 @@ let newPage = null; // file bins of the open New edit page (object URLs are rele
 
 const ASPECT_TEXT = { "9:16": "9:16 vertical", "4:5": "4:5 feed", "1:1": "1:1 square", "16:9": "16:9 landscape", match: "Match reference" };
 
+// Platform profiles (data/platforms.json via GET /api/platforms): the picker sends options.platform (an organic id) and
+// options.ad; the server checks both. The hint shows the chosen profile's length notes (and its CTA rule for ads).
+const PLATFORMS = [["reels", "Reels"], ["shorts", "Shorts"], ["tiktok", "TikTok"], ["generic", "Any"]];
+const PLATFORM_TEXT = { reels: "Reels", shorts: "Shorts", tiktok: "TikTok", generic: "any platform" };
+let platformsCache = null;
+const loadPlatforms = () => (platformsCache ||= api("/api/platforms").catch((e) => { platformsCache = null; throw e; }));
+const noRefs = (t) => String(t || "").replace(/\s*\[S\d+\](\[S\d+\])*/g, "").trim();
+function platformHint(cat, platform, ad) {
+  const profiles = cat?.profiles || {};
+  const adId = `${platform}_ad`;
+  const p = profiles[ad && profiles[adId] ? adId : platform];
+  if (!p) return "Sets the safe zone for text, the file and bitrate caps and the length notes.";
+  const parts = [`${p.label}: ${noRefs(p.length_notes)}`];
+  if (ad && profiles[adId]) parts.push(noRefs(p.cta_notes));
+  if (ad && !profiles[adId]) parts.push("There is no separate ad profile for Any: the ad checks (music and voice rights) still apply; for an ad safe zone pick the platform.");
+  return parts.filter(Boolean).join(" ");
+}
+// The same two controls for the template form (the New edit page has them in index.html).
+const platformFieldHTML = (idp) => `<fieldset class="field"><legend id="${idp}L">Platform</legend>
+  <div class="seg" role="radiogroup" aria-labelledby="${idp}L" aria-describedby="${idp}Hint">${PLATFORMS.map(([v, t], i) => `<label><input type="radio" name="platform" value="${v}"${i ? "" : " checked"} /><span>${t}</span></label>`).join("")}</div>
+  <label class="check"><input type="checkbox" name="ad" aria-describedby="${idp}Hint" /> <span>This is a paid ad <small>(stricter text zone and ad limits)</small></span></label>
+  <small class="hint" id="${idp}Hint"></small></fieldset>`;
+// Live hint for a platform fieldset inside `root` (radios name="platform", checkbox name="ad").
+function bindPlatformHint(root, hintEl, onChange) {
+  const pick = () => ({ platform: root.querySelector('input[name="platform"]:checked')?.value || "reels", ad: !!root.querySelector('input[name="ad"]')?.checked });
+  const show = () => loadPlatforms().then((cat) => { if (hintEl.isConnected) { const { platform, ad } = pick(); hintEl.textContent = platformHint(cat, platform, ad); } }, () => {});
+  root.querySelectorAll('input[name="platform"], input[name="ad"]').forEach((el) => el.addEventListener("change", () => { show(); onChange?.(); }));
+  show();
+  return pick;
+}
+
 // Leave whatever page was showing (the live log stream, the New edit page's file previews).
 function leavePage() {
   closeStream();
@@ -356,6 +387,7 @@ async function showNew(opts = {}) {
   const lenChoice = () => form.querySelector('input[name="len"]:checked')?.value || "";
   const seconds = () => (lenChoice() === "custom" ? Number(F.target_seconds.value) : Number(lenChoice())) || 0;
   const studioOnlyAllowed = () => type() === "video" && ref() !== "template";
+  const platformPick = bindPlatformHint(form, $("#platHint"));
 
   // ----- problems: what's missing and how to fix it, next to the step -----
   function problems(mode) {
@@ -438,6 +470,7 @@ async function showNew(opts = {}) {
     // format line (a starter timeline has no reference to match, no captions and no target length: the studio sets those)
     const studioMain = studioFirst && studioOnlyAllowed();
     const fmt = [studioMain && aspect() === "match" ? "9:16 vertical (no reference to match)" : ASPECT_TEXT[aspect()]];
+    if (t === "video") { const pp = platformPick(); fmt.push(`${PLATFORM_TEXT[pp.platform] || pp.platform}${pp.ad ? " ad" : ""}`); }
     if (t === "video" && studioMain) fmt.push("length and captions set in the studio");
     else if (t === "video") {
       const s = seconds();
@@ -539,6 +572,9 @@ async function showNew(opts = {}) {
       if (F.creative_brief && !F.creative_brief.checked) options.brief = false; // T11: plan straight from the text
       options.analyze_reference_speech = F.analyze_reference_speech.checked;
       if (seconds()) options.target_seconds = seconds();
+      const pp = platformPick();
+      options.platform = pp.platform;
+      if (pp.ad) options.ad = true;
     }
     if (mode === "studio") {
       options.studio_only = true;
@@ -736,6 +772,7 @@ export function openTemplatePicker({ preselect } = {}) {
           <form class="tpl-form" id="tplForm" novalidate>
             ${fields.map(fieldHTML).join("")}
             ${aspects.length > 1 ? `<fieldset class="field"><legend id="tplAspL">Format</legend><div class="seg" role="radiogroup" aria-labelledby="tplAspL">${aspects.map((a) => `<label><input type="radio" name="tplAspect" value="${esc(a)}"${a === aspect ? " checked" : ""} /><span><i class="ar ${{ "9:16": "r916", "16:9": "r169", "1:1": "r11", "4:5": "r45" }[a] || "r11"}" aria-hidden="true"></i>${esc(a)}</span></label>`).join("")}</div></fieldset>` : `<p class="hint">Format: ${esc(aspect)}</p>`}
+            ${platformFieldHTML("tplPlat")}
             <p class="form-error" id="tplErr" role="alert"></p>
             <div class="dlg-actions" style="margin-top:4px">
               <button type="button" class="btn" id="tplCancel">Cancel</button>
@@ -782,6 +819,7 @@ export function openTemplatePicker({ preselect } = {}) {
         tf.parentElement.querySelector("#tplPrevMedia").className = `tpl-media ${arCls[aspect] || ""}`;
         textFields.forEach(check);
       }));
+      const platformPick = bindPlatformHint(tf, tf.querySelector("#tplPlatHint"));
       (tf.querySelector("input[type=text]") || tf.querySelector("input"))?.focus();
 
       tf.addEventListener("submit", async (e) => {
@@ -809,7 +847,7 @@ export function openTemplatePicker({ preselect } = {}) {
         btn.textContent = "Creating…";
         try {
           const job = await api("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ type: "template", template: tpl.id, title, props, options: { aspect } }) });
+            body: JSON.stringify({ type: "template", template: tpl.id, title, props, options: { aspect, ...platformPick() } }) });
           created = job;
           await loadJobs();
           dlg.close();
