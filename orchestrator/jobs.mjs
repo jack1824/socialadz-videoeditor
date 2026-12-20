@@ -177,6 +177,7 @@ export function readTemplate(id) {
     aspects: aspects.length ? aspects : TEMPLATE_ASPECTS.slice(),
     default_aspect: aspects.includes(t.default_aspect) ? t.default_aspect : (aspects[0] || TEMPLATE_ASPECTS[0]),
     tags: Array.isArray(t.tags) ? t.tags.filter((x) => typeof x === "string") : [],
+    brand: t.brand === true, // empty fields are filled from the brand kit (brand/brand.json) at render time
     fields,
     preview_url: templateFileUrl(id, t.preview),
     poster_url: templateFileUrl(id, t.poster),

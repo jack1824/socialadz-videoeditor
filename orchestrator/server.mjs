@@ -10,7 +10,7 @@ import { startJob, approve, revise, cancel, resume, markInterrupted, isStarterJo
 import { runDoctor } from "./doctor.mjs";
 import { mountStudio } from "./studio.mjs";
 import { readNotes, addNote, setNoteStatus } from "./notes.mjs";
-import { brandTool, saveBrand } from "./brand.mjs";
+import { brandTool, saveBrand, BRAND_FILE } from "./brand.mjs";
 import { draftVoiceStatus } from "./voice.mjs";
 
 // Platform profiles (data/platforms.json, platform-profiles skill): the New edit choice is one of the organic ids;
@@ -257,7 +257,13 @@ app.get("/api/templates", (req, res) => res.json(listTemplates()));
 app.get("/api/templates/:id", (req, res) => {
   const t = readTemplate(req.params.id);
   if (!t) return res.status(404).json({ error: "no such template" });
-  res.json({ ...t, defaults: templateDefaults(t.id) });
+  // brand-aware templates ("brand": true): what each empty field becomes from the brand kit, for the form's placeholders
+  let brandProps = null;
+  if (t.brand === true) {
+    const r = brandTool(["--template-props", t.id]);
+    if (r.status === 0 && r.json?.props) brandProps = Object.fromEntries(Object.entries(r.json.props).filter(([k]) => !k.startsWith("_")));
+  }
+  res.json({ ...t, defaults: templateDefaults(t.id), brand_props: brandProps });
 });
 
 // Any file inside one template folder (previews, posters, fonts for text measuring). Range works via sendFile.
@@ -310,9 +316,21 @@ app.get("/api/platforms", (req, res) => res.json(platformCatalogue()));
 // GET -> the resolved brand ({brand: null} without one); PUT {brand} -> brand.py --check on a temp copy, saved only when
 // valid (400 with its errors otherwise); POST /api/brand/logo|font -> uploads into brand/logo or brand/fonts/uploads
 // (git-ignored); the page then sets logo.file / fonts.<role>.file + licence and PUTs the brand.
+// `raw` is brand/brand.json as written (the Brand page edits it; `brand` is the resolved kit with absolute paths and
+// *_hex values), also when the file has problems (400 with brand.py's errors), so the page can show and fix them.
 app.get("/api/brand", (req, res) => {
   const r = brandTool([]);
-  res.status(r.status === 0 ? 200 : 400).json(r.json);
+  let raw = null;
+  try { raw = JSON.parse(fs.readFileSync(BRAND_FILE, "utf8")); } catch {}
+  res.status(r.status === 0 ? 200 : 400).json({ ...r.json, raw });
+});
+// Files of the kit (logo, fonts) for the Brand page's preview: inside brand/ only.
+app.get("/api/brand/file", (req, res) => {
+  const base = path.join(ROOT, "brand");
+  const p = path.resolve(ROOT, String(req.query.path || ""));
+  if (!p.startsWith(base + path.sep) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) return res.sendStatus(404);
+  if (!fs.realpathSync(p).startsWith(fs.realpathSync(base) + path.sep)) return res.sendStatus(404);
+  res.sendFile(p, { headers: { "Cache-Control": "no-cache" } });
 });
 app.put("/api/brand", (req, res) => {
   const r = saveBrand(req.body?.brand);
