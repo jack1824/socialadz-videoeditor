@@ -75,6 +75,7 @@ const ARTIFACTS = [
   ["photo_preview", "work/preview/before_after.jpg"],
   ["stills", "work/stills/stills_sheet.jpg"],
   ["animatic", "work/animatic.mp4"], // low-res rough cut with shot labels (orchestrator, after planning)
+  ["draft_vo", "work/vo_draft.wav"], // DRAFT voice-over (tools/draft_vo.py after gate 1; for timing only)
   ["qc_review", "qc/review.json"],
   ["qc_sheet", "qc/output_contact_sheet.jpg"],
   ["before_after", "output/before_after.jpg"],

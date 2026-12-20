@@ -61,11 +61,11 @@ const STAGE_EXTRA = {
   fix: "Fixes", photo_fix: "Fixes", render_preview: "Preview render", render_stills: "Stills", render_finish: "Finish render",
   render_final: "Render final", studio_ask: "Studio change", template_render: "Re-render template",
   render: "Render", review: "Critic", repair: "Repair (Claude)",
-  motion: "Motion pass", sound: "Sound pass", preview: "Stills + animatic",
+  motion: "Motion pass", sound: "Sound pass", preview: "Stills + animatic", draft_vo: "Draft voice-over",
 };
 // Stages drawn on another stage's frame of the strip: sub-steps, and stage names of jobs made before the
 // deterministic render (render, fix). A repair shows on the step it repairs.
-const STRIP_ALIAS = { review: "qc", fix: "qc", render: "finish", photo_fix: "photo_review", motion: "rough_cut", sound: "rough_cut", preview: "rough_cut" };
+const STRIP_ALIAS = { draft_vo: "plan", review: "qc", fix: "qc", render: "finish", photo_fix: "photo_review", motion: "rough_cut", sound: "rough_cut", preview: "rough_cut" };
 const stripStage = (job) => {
   const st = job.stage === "repair" ? job.repair_for || "finish" : job.stage;
   return STRIP_ALIAS[st] || st;
@@ -958,6 +958,9 @@ function briefGate(job, b) {
       <h3>Call to action</h3>
       <p><input id="bgCta" value="${esc(b.cta?.line || "")}" aria-label="Call to action" style="min-width:18em" readonly /> <small>at ${esc(b.cta?.at_seconds)} s</small></p>
       ${b.cta?.how ? `<p class="hint">${esc(b.cta.how)}</p>` : ""}
+      ${String(b.vo_script || "").trim() ? `<h3>Voice-over script</h3>
+      <div class="vo-script">${String(b.vo_script).split("\n").filter((l) => l.trim()).map((l) => `<p>${esc(l)}</p>`).join("")}</div>
+      <div class="draft-vo" id="draftVo" aria-live="polite"><p class="hint">Checking the draft voice…</p></div>` : ""}
       ${b.coverage?.gaps?.length ? `<h3>What your footage doesn't show</h3><ul class="preflight">${b.coverage.gaps.map((g) => `<li><strong>${esc(g.beat)}:</strong> ${esc(g.missing)}</li>`).join("")}</ul>` : `<p class="hint">Your footage covers every beat.</p>`}
       ${b.shot_list?.length ? `<h3>Film these</h3><table class="rubric"><thead><tr><th>Shot</th><th>Fills</th><th>How to film</th></tr></thead><tbody>${b.shot_list.map((x) => row([`${esc(x.shot)}${x.seconds ? ` <small>(${esc(x.seconds)} s)</small>` : ""}`, esc(x.why), esc(x.how_to_film)])).join("")}</tbody></table>` : ""}
       ${b.risks?.length ? `<details><summary>Risks</summary><ul>${b.risks.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : ""}
@@ -1045,6 +1048,7 @@ async function renderJob(job) {
       <p class="hint">${job.type === "photo" ? "One photo has been styled as a preview." : "Stills below show the look at key moments of a rough cut."} Approve to render, or describe what to change.</p>
       ${img(job, job.type === "photo" ? "photo_preview" : "stills", job.type === "photo" ? "Preview: before and after" : "Stills from the rough cut")}
       ${job.type !== "photo" && job.artifacts.animatic ? `<figure class="animatic"><video class="out" controls muted playsinline preload="metadata" src="${fileUrl(job.id, job.artifacts.animatic.path)}&v=${job.artifacts.animatic.mtime}"></video><figcaption>Animatic: the rough cut with shot numbers and notes (small and fast to load; the final render is full quality)</figcaption></figure>` : ""}
+      ${job.type !== "photo" && job.artifacts.draft_vo ? `<figure class="draft-audio"><audio controls preload="none" src="${fileUrl(job.id, job.artifacts.draft_vo.path)}&v=${job.artifacts.draft_vo.mtime}"></audio><figcaption><b class="draft-tag">DRAFT</b> voice-over made on this computer for timing; it is mixed in at the final render. Replace it with your own recording before publishing.</figcaption></figure>` : ""}
       ${planMd ? `<div class="md">${md(planMd)}</div>` : ""}
       <div class="approve-row">
         <textarea id="fbText" rows="3" aria-label="What to change" placeholder="e.g. Start on the latte-art shot, fewer zooms, captions a bit higher"></textarea>
@@ -1125,6 +1129,27 @@ async function renderJob(job) {
   if (film && cur && film.scrollWidth > film.clientWidth) film.scrollLeft = cur.offsetLeft - (film.clientWidth - cur.offsetWidth) / 2;
 }
 
+// Gate 1, T26: "Make a draft voice-over" (Kokoro on this computer, after the brief is approved; no Claude usage).
+// When the voice or its model is not set up, say what to run in a terminal; the server never downloads it.
+const DRAFT_VO_PREF = "sf-draft-vo";
+async function fillDraftVoice(box, job) {
+  let st;
+  try { st = await api("/api/draft-voice"); } catch (e) { st = { available: false, message: e.message }; }
+  if (!box.isConnected) return;
+  if (!st.available) {
+    box.innerHTML = `<p class="hint"><strong>Draft voice-over:</strong> ${esc(st.message).replace(esc(st.setup || "\u0000"), `<code>${esc(st.setup)}</code>`)}</p>`;
+    return;
+  }
+  let pref = {};
+  try { pref = JSON.parse(localStorage.getItem(DRAFT_VO_PREF) || "{}"); } catch {}
+  const voice = st.voices.some((v) => v.id === pref.voice) ? pref.voice : st.default;
+  box.innerHTML = `<label class="check"><input type="checkbox" id="draftVoOn"${pref.on ? " checked" : ""} /> <span>Make a draft voice-over <small>(on this computer after you approve, no Claude usage)</small></span></label>
+    <div class="vo-row"><label for="draftVoVoice">Voice</label><select id="draftVoVoice">${st.voices.map((v) => `<option value="${esc(v.id)}"${v.id === voice ? " selected" : ""}>${esc(v.label)}</option>`).join("")}</select></div>
+    <p class="hint">For timing the script only: the planner cuts to it, and it is marked DRAFT. Replace it with your own recording before publishing${job.options?.ad ? " - an ad cannot be exported with the draft voice" : ""}.</p>`;
+  const save = () => { try { localStorage.setItem(DRAFT_VO_PREF, JSON.stringify({ on: $("#draftVoOn").checked, voice: $("#draftVoVoice").value })); } catch {} };
+  box.querySelectorAll("input, select").forEach((el) => el.addEventListener("change", save));
+}
+
 function bindJobActions(job) {
   const post = (path, body) => api(`/api/jobs/${job.id}/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   const guard = (btn, fn) => btn && btn.addEventListener("click", async () => {
@@ -1149,8 +1174,9 @@ function bindJobActions(job) {
   guard($("#briefApproveBtn"), () => {
     const hooks = {};
     document.querySelectorAll(".bg-line").forEach((i) => { hooks[i.dataset.hook] = i.value; });
+    const vo = $("#draftVoOn")?.checked ? { voice: $("#draftVoVoice")?.value } : undefined;
     return post("approve", { brief: { chosen_hook: document.querySelector('input[name="bgHook"]:checked')?.value, hooks,
-      cta_line: $("#bgCta")?.value, recommended_seconds: Number($("#bgLen")?.value) || undefined } });
+      cta_line: $("#bgCta")?.value, recommended_seconds: Number($("#bgLen")?.value) || undefined }, draft_vo: vo });
   });
   guard($("#briefSkipBtn"), () => post("approve", { skip_brief: true }));
   $("#briefEditBtn")?.addEventListener("click", () => {
@@ -1158,6 +1184,7 @@ function bindJobActions(job) {
     document.querySelector(".bg-line")?.focus();
   });
   $("#skipBriefNext")?.addEventListener("change", (e) => setSkipBriefPref(e.target.checked));
+  if ($("#draftVo")) fillDraftVoice($("#draftVo"), job);
   guard($("#replanNotesBtn"), () => post("revise", { feedback: "Apply the accepted time-coded notes (qc/notes.json)." }));
   // preflight gate: "Add more footage" uploads into the job's input/ (studio library endpoint); "Continue" then
   // indexes and checks the footage again before any Claude stage

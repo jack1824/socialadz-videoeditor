@@ -11,6 +11,7 @@ import { runDoctor } from "./doctor.mjs";
 import { mountStudio } from "./studio.mjs";
 import { readNotes, addNote, setNoteStatus } from "./notes.mjs";
 import { brandTool, saveBrand } from "./brand.mjs";
+import { draftVoiceStatus } from "./voice.mjs";
 
 // Platform profiles (data/platforms.json, platform-profiles skill): the New edit choice is one of the organic ids;
 // `ad: true` picks its *_ad twin. Unknown ids fall back to the file's default (render-qc follow-up 5).
@@ -162,7 +163,9 @@ app.post("/api/jobs/:id/approve", (req, res) => {
   if (j.status !== "awaiting_approval") return res.status(409).json({ error: `job is ${j.status}` });
   // at gate 1 the body carries the user's brief choices: {brief: {chosen_hook, hooks: {h1..h3}, cta_line, recommended_seconds}, skip_brief}
   const b = req.body && typeof req.body === "object" ? req.body : {};
-  approve(j.id, { brief: b.brief && typeof b.brief === "object" ? b.brief : undefined, skip_brief: b.skip_brief === true });
+  // draft_vo: {voice} = "Make a draft voice-over" was ticked (T26; runs locally after the brief is approved)
+  const draftVo = b.draft_vo && typeof b.draft_vo === "object" && !Array.isArray(b.draft_vo) ? { voice: String(b.draft_vo.voice || "").slice(0, 40) } : undefined;
+  approve(j.id, { brief: b.brief && typeof b.brief === "object" ? b.brief : undefined, skip_brief: b.skip_brief === true, draft_vo: draftVo });
   res.json({ ok: true });
 });
 
@@ -295,6 +298,10 @@ app.get("/api/jobs/:id/events", (req, res) => {
 });
 
 app.get("/api/doctor", async (req, res) => res.json(await runDoctor()));
+
+// Draft voice-over (T26): is the local Kokoro voice set up, and which voices does it have. Never downloads: when the
+// model is missing, `message` tells the user the one command to run in a terminal.
+app.get("/api/draft-voice", async (req, res) => res.json(await draftVoiceStatus({ fresh: req.query.fresh === "1" })));
 
 // Platform profiles for the New edit picker and the studio's safe-zone guide (data/platforms.json as it is).
 app.get("/api/platforms", (req, res) => res.json(platformCatalogue()));

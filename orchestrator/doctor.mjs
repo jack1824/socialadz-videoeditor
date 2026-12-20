@@ -1,7 +1,8 @@
 // Checks that every dependency StyleForge needs is installed. `npm run doctor` or GET /api/doctor.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { PY_ABS as PY } from "./config.mjs";
+import { PY_ABS as PY, PY_TTS, TTS_SETUP_COMMAND, ROOT } from "./config.mjs";
+import path from "node:path";
 
 function check(name, cmd, args, { required = true, parse = (s) => s.split("\n")[0], hint = "" } = {}) {
   const r = spawnSync(cmd, args, { encoding: "utf8" });
@@ -33,6 +34,12 @@ export async function runDoctor() {
   for (const f of ["xfade", "lut3d", "ass", "drawtext", "sidechaincompress", "loudnorm"]) {
     checks.push({ name: `ffmpeg filter: ${f}`, ok: new RegExp(`\\s${f}\\s`).test(ff), required: f !== "ass", hint: f === "ass" || f === "drawtext" ? "Use a full FFmpeg build (with libass/freetype)" : "" });
   }
+  // optional: the draft voice-over (T26) in its own venv; OK when .venv-tts runs draft_vo.py --list-voices (model present)
+  const ttsHint = `optional (draft voice-over): make .venv-tts from requirements-tts.txt, then run ${TTS_SETUP_COMMAND} once`;
+  checks.push(PY_TTS
+    ? { ...check("draft voice (Kokoro)", PY_TTS, [path.join(ROOT, "tools", "draft_vo.py"), "--list-voices"], { required: false, hint: ttsHint,
+        parse: (s) => { try { const j = JSON.parse(s.slice(s.indexOf("{"))); return `${j.voices.length} voices, default ${j.default}`; } catch { return "ok"; } } }) }
+    : { name: "draft voice (Kokoro)", ok: false, required: false, detail: "not set up", hint: ttsHint });
   let sdk = { name: "Claude Agent SDK", ok: false, required: true, hint: "cd orchestrator && npm install" };
   try { await import("@anthropic-ai/claude-agent-sdk"); sdk.ok = true; sdk.detail = "installed"; } catch (e) { sdk.detail = e.message.slice(0, 120); }
   checks.push(sdk);

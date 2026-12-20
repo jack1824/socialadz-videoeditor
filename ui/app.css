@@ -536,3 +536,16 @@ ul.preflight li strong { color: var(--warn); }
 .brief-gate .hook-opt small { color: var(--muted); }
 .brief-gate input.bg-line { width: 100%; min-width: 14em; font-weight: 600; }
 .brief-gate input[readonly] { background: transparent; border-color: transparent; color: inherit; }
+
+/* T26: draft voice-over at gate 1 */
+.brief-gate .vo-script { border-left: 3px solid var(--c-voice); padding: 4px 12px; margin: 4px 0 10px; font-size: .93rem; }
+.brief-gate .vo-script p { margin: .2em 0; }
+.draft-vo { display: flex; flex-direction: column; gap: 2px; padding: 4px 12px 0; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--panel2); }
+.draft-vo .vo-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .9rem; }
+.draft-vo .vo-row label { font-weight: 600; }
+.draft-vo select { min-height: 40px; max-width: 100%; }
+.draft-vo .hint { margin: 8px 0 10px; }
+.draft-vo code { font-family: var(--mono); font-size: .85em; background: var(--bg); border: 1px solid var(--line); padding: 0 4px; border-radius: 3px; overflow-wrap: anywhere; }
+.approval figure.draft-audio { margin-top: 12px; }
+.approval figure.draft-audio audio { width: 100%; max-width: 480px; }
+.approval .draft-tag { background: var(--final); color: var(--on-final); padding: 0 5px; border-radius: 3px; font-size: .75rem; font-weight: 700; margin-right: 4px; }

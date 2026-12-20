@@ -47,6 +47,16 @@ export const preflightNote = (job) => {
   return lines.join("\n") + "\n";
 };
 
+// The draft voice-over made after gate 1 (T26, tools/draft_vo.py): the planner times the cut to it.
+export const draftVoiceNote = (job) => {
+  const d = job.draft_vo;
+  if (!d?.src) return "";
+  return `DRAFT VOICE-OVER (made on this computer with Kokoro from the brief's vo_script, for timing only): ${d.src}, ${d.duration ?? "?"} s, ` +
+    `line start/end times in ${d.src.replace(/\.wav$/, ".json")}. Put it in the plan as audio.voiceover = ${JSON.stringify(d.plan_patch?.audio?.voiceover || { src: d.src, draft: true })} ` +
+    "(keep draft: true; plan-edit skill), time the cuts and texts to its lines, and say in plan_summary.md that it must be replaced by a real recording before publishing" +
+    `${job.options?.ad ? " (an ad export is blocked while the draft voice is in it)" : ""}.\n`;
+};
+
 // Time-coded notes the user accepted (qc/notes.json, T13): the plan revision applies them and reports their ids.
 export const notesBlock = (notes) =>
   notes?.length
@@ -123,7 +133,7 @@ and ${rel}/plan/shot_list.md, and the user approves it (or picks another hook, e
   // Top-level edit-planner (T06): plans and validates; the orchestrator renders the rough cut, stills and animatic.
   plan: (job, rel, ctx = {}) => `Job folder: ${rel}
 ${brief(job)}
-${brandNote(job)}${preflightNote(job)}${briefBlock(ctx.brief, rel)}${notesBlock(ctx.notes)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
+${brandNote(job)}${preflightNote(job)}${briefBlock(ctx.brief, rel)}${draftVoiceNote(job)}${notesBlock(ctx.notes)}${job.options?.no_reference ? "There is NO reference for this job: plan from the brief, the footage and good short-form practice (strong hook, varied shot lengths, cuts on beats if music is given). style_profile.json does not exist.\n" : ""}
 Write ${rel}/plan/edit_plan.json and ${rel}/plan/plan_summary.md (you are the edit-planner; your role is above).
 Inputs: ${rel}/analysis/style_profile.json and metrics.json (when there is a reference), ${rel}/analysis/footage/footage_index.json
 and the footage contact sheets.
