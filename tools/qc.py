@@ -424,6 +424,19 @@ def reference_leak(job: Path, outp: Path, dur: float) -> dict:
 
 
 # ---------------------------------------------------------------- main
+def loudness_target(job: Path, plan: dict) -> float:
+    """The loudness the renderer aimed at (render_edl finish): plan audio.target_lufs, else the brand kit's
+    loudness_lufs, else -14."""
+    au = plan.get("audio") or {}
+    if au.get("target_lufs") is not None:
+        return float(au["target_lufs"])
+    try:
+        b = render_edl.brand_of(job, dict(plan))  # a copy: brand_of caches the kit on the dict it gets
+    except Exception:  # noqa: BLE001 - an unreadable kit must not break QC
+        b = None
+    return float((b or {}).get("loudness_lufs") or -14)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True)
@@ -536,7 +549,7 @@ def main():
     lap("shots")
 
     au = plan.get("audio") or {}
-    target = float(au.get("target_lufs", -14))
+    target = loudness_target(job, plan)
     lufs, tp = sig["integrated_lufs"], sig["true_peak_dbtp"]
     if info.get("has_audio") and lufs is not None:
         check("loudness", abs(lufs - target) <= LOUDNESS_ISSUE_LU, {"lufs": lufs, "target": target},

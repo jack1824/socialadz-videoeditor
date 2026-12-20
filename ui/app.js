@@ -61,11 +61,11 @@ const STAGE_EXTRA = {
   fix: "Fixes", photo_fix: "Fixes", render_preview: "Preview render", render_stills: "Stills", render_finish: "Finish render",
   render_final: "Render final", studio_ask: "Studio change", template_render: "Re-render template",
   render: "Render", review: "Critic", repair: "Repair (Claude)",
-  motion: "Motion pass", sound: "Sound pass", preview: "Stills + animatic",
+  motion: "Motion pass", sound: "Sound pass", preview: "Stills + animatic", draft_vo: "Draft voice-over",
 };
 // Stages drawn on another stage's frame of the strip: sub-steps, and stage names of jobs made before the
 // deterministic render (render, fix). A repair shows on the step it repairs.
-const STRIP_ALIAS = { review: "qc", fix: "qc", render: "finish", photo_fix: "photo_review", motion: "rough_cut", sound: "rough_cut", preview: "rough_cut" };
+const STRIP_ALIAS = { draft_vo: "plan", review: "qc", fix: "qc", render: "finish", photo_fix: "photo_review", motion: "rough_cut", sound: "rough_cut", preview: "rough_cut" };
 const stripStage = (job) => {
   const st = job.stage === "repair" ? job.repair_for || "finish" : job.stage;
   return STRIP_ALIAS[st] || st;
@@ -117,6 +117,9 @@ function renderSide() {
   const home = $("#homeLink");
   if (view === "home") home.setAttribute("aria-current", "page");
   else home.removeAttribute("aria-current");
+  const bl = $("#brandLink");
+  if (view === "brand") bl.setAttribute("aria-current", "page");
+  else bl.removeAttribute("aria-current");
   const nav = $("#jobList");
   if (!jobs.length) { nav.innerHTML = `<p class="empty-list">No edits yet. Pick a start on Home or press New edit.</p>`; return; }
   nav.innerHTML = jobs.map((j) => `
@@ -304,6 +307,37 @@ let newPage = null; // file bins of the open New edit page (object URLs are rele
 
 const ASPECT_TEXT = { "9:16": "9:16 vertical", "4:5": "4:5 feed", "1:1": "1:1 square", "16:9": "16:9 landscape", match: "Match reference" };
 
+// Platform profiles (data/platforms.json via GET /api/platforms): the picker sends options.platform (an organic id) and
+// options.ad; the server checks both. The hint shows the chosen profile's length notes (and its CTA rule for ads).
+const PLATFORMS = [["reels", "Reels"], ["shorts", "Shorts"], ["tiktok", "TikTok"], ["generic", "Any"]];
+const PLATFORM_TEXT = { reels: "Reels", shorts: "Shorts", tiktok: "TikTok", generic: "any platform" };
+let platformsCache = null;
+const loadPlatforms = () => (platformsCache ||= api("/api/platforms").catch((e) => { platformsCache = null; throw e; }));
+const noRefs = (t) => String(t || "").replace(/\s*\[S\d+\](\[S\d+\])*/g, "").trim();
+function platformHint(cat, platform, ad) {
+  const profiles = cat?.profiles || {};
+  const adId = `${platform}_ad`;
+  const p = profiles[ad && profiles[adId] ? adId : platform];
+  if (!p) return "Sets the safe zone for text, the file and bitrate caps and the length notes.";
+  const parts = [`${p.label}: ${noRefs(p.length_notes)}`];
+  if (ad && profiles[adId]) parts.push(noRefs(p.cta_notes));
+  if (ad && !profiles[adId]) parts.push("There is no separate ad profile for Any: the ad checks (music and voice rights) still apply; for an ad safe zone pick the platform.");
+  return parts.filter(Boolean).join(" ");
+}
+// The same two controls for the template form (the New edit page has them in index.html).
+const platformFieldHTML = (idp) => `<fieldset class="field"><legend id="${idp}L">Platform</legend>
+  <div class="seg" role="radiogroup" aria-labelledby="${idp}L" aria-describedby="${idp}Hint">${PLATFORMS.map(([v, t], i) => `<label><input type="radio" name="platform" value="${v}"${i ? "" : " checked"} /><span>${t}</span></label>`).join("")}</div>
+  <label class="check"><input type="checkbox" name="ad" aria-describedby="${idp}Hint" /> <span>This is a paid ad <small>(stricter text zone and ad limits)</small></span></label>
+  <small class="hint" id="${idp}Hint"></small></fieldset>`;
+// Live hint for a platform fieldset inside `root` (radios name="platform", checkbox name="ad").
+function bindPlatformHint(root, hintEl, onChange) {
+  const pick = () => ({ platform: root.querySelector('input[name="platform"]:checked')?.value || "reels", ad: !!root.querySelector('input[name="ad"]')?.checked });
+  const show = () => loadPlatforms().then((cat) => { if (hintEl.isConnected) { const { platform, ad } = pick(); hintEl.textContent = platformHint(cat, platform, ad); } }, () => {});
+  root.querySelectorAll('input[name="platform"], input[name="ad"]').forEach((el) => el.addEventListener("change", () => { show(); onChange?.(); }));
+  show();
+  return pick;
+}
+
 // Leave whatever page was showing (the live log stream, the New edit page's file previews).
 function leavePage() {
   closeStream();
@@ -356,6 +390,7 @@ async function showNew(opts = {}) {
   const lenChoice = () => form.querySelector('input[name="len"]:checked')?.value || "";
   const seconds = () => (lenChoice() === "custom" ? Number(F.target_seconds.value) : Number(lenChoice())) || 0;
   const studioOnlyAllowed = () => type() === "video" && ref() !== "template";
+  const platformPick = bindPlatformHint(form, $("#platHint"));
 
   // ----- problems: what's missing and how to fix it, next to the step -----
   function problems(mode) {
@@ -438,6 +473,7 @@ async function showNew(opts = {}) {
     // format line (a starter timeline has no reference to match, no captions and no target length: the studio sets those)
     const studioMain = studioFirst && studioOnlyAllowed();
     const fmt = [studioMain && aspect() === "match" ? "9:16 vertical (no reference to match)" : ASPECT_TEXT[aspect()]];
+    if (t === "video") { const pp = platformPick(); fmt.push(`${PLATFORM_TEXT[pp.platform] || pp.platform}${pp.ad ? " ad" : ""}`); }
     if (t === "video" && studioMain) fmt.push("length and captions set in the studio");
     else if (t === "video") {
       const s = seconds();
@@ -455,10 +491,10 @@ async function showNew(opts = {}) {
     $("#usageT").textContent = local ? "Renders locally, no Claude usage" : "Plans with Claude";
     const nClips = media.items.length;
     $("#usageD").textContent = studioMain ? "Your clips go straight onto a timeline in the order you add them. You edit it by hand and render on this computer."
-      : local ? "A ready-made design rendered on this computer with your text, then opened in the studio."
+      : local ? "A ready-made intro or outro for your own footage, rendered on this computer with your text, then opened in the studio."
       : t === "photo" ? `Claude looks at the reference and ${nClips ? plural(nClips, "photo") : "your photos"} to match the look. Usage grows with the number of photos.`
       : `Claude reads contact sheets of ${nClips ? plural(nClips, "file") : "your clips"}${r === "none" ? "" : " and the reference"} to plan the cut. Usage grows with the number and length of clips.`;
-    const steps = isTpl ? ["Pick a template and type your text", "It renders on this computer", "Polish it in the studio, then render the final"]
+    const steps = isTpl ? ["Pick an intro or outro and type your text", "It renders on this computer", "Add your clips around it in the studio, then render the final"]
       : studioMain ? ["Add your clips", "They go onto a starter timeline", "Edit it in the studio, then render the final"]
       : t === "photo" ? [r === "none" ? "Measure your photos" : "Measure the reference and your photos", "Claude matches the look on one photo", "You approve it or ask for changes", "The whole batch is styled and checked"]
       : [r === "none" ? "Measure your clips" : "Measure the reference and your clips", r === "none" ? "Claude plans the cut from your brief" : "Claude plans the cut and shows stills", "You approve it or ask for changes", "Render and quality check"];
@@ -539,6 +575,9 @@ async function showNew(opts = {}) {
       if (F.creative_brief && !F.creative_brief.checked) options.brief = false; // T11: plan straight from the text
       options.analyze_reference_speech = F.analyze_reference_speech.checked;
       if (seconds()) options.target_seconds = seconds();
+      const pp = platformPick();
+      options.platform = pp.platform;
+      if (pp.ad) options.ad = true;
     }
     if (mode === "studio") {
       options.studio_only = true;
@@ -701,8 +740,12 @@ export function openTemplatePicker({ preselect } = {}) {
       body.querySelectorAll("video").forEach((v) => v.pause());
       head.textContent = tpl.name;
       body.innerHTML = `<p class="hint">Loading ${esc(tpl.name)}…</p>`;
-      let defaults = {};
-      try { defaults = (await api(`/api/templates/${encodeURIComponent(tpl.id)}`)).defaults || {}; } catch {}
+      let defaults = {}, brandProps = {};
+      try {
+        const full = await api(`/api/templates/${encodeURIComponent(tpl.id)}`);
+        defaults = full.defaults || {};
+        brandProps = full.brand_props || {}; // brand-aware templates: what an empty field becomes (brand/brand.json)
+      } catch {}
       if (!dlg.open) return;
       const aspects = tpl.aspects?.length ? tpl.aspects : ["9:16"];
       let aspect = aspects.includes(tpl.default_aspect) ? tpl.default_aspect : aspects[0];
@@ -713,15 +756,20 @@ export function openTemplatePicker({ preselect } = {}) {
       const fieldHTML = (f) => {
         const id = fid(f), label = esc(f.label || f.key);
         const dv = defaults[f.key] ?? f.default ?? "";
+        const bv = String(brandProps[f.key] ?? "");
         if (f.type === "color") {
-          const v = /^#[0-9a-f]{6}$/i.test(String(dv)) ? String(dv) : "#ffffff";
-          return `<div class="field"><label for="${id}">${label}</label><div class="color-row"><input type="color" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}" /><output for="${id}" id="${id}_v">${esc(v.toUpperCase())}</output></div></div>`;
+          // an empty colour of a brand-aware template = the kit's colour; it is sent as "" unless changed, so the
+          // render keeps following the kit
+          const fromBrand = !dv && /^#[0-9a-f]{6}$/i.test(bv);
+          const v = /^#[0-9a-f]{6}$/i.test(String(dv)) ? String(dv) : fromBrand ? bv : "#ffffff";
+          return `<div class="field"><label for="${id}">${label}</label><div class="color-row"><input type="color" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}"${fromBrand ? ` data-brand="${esc(v.toLowerCase())}"` : ""} /><output for="${id}" id="${id}_v">${esc(v.toUpperCase())}${fromBrand ? " (brand kit)" : ""}</output></div></div>`;
         }
         const max = Number(f.max) || 0;
         const v = String(dv);
         return `<div class="field">
           <div class="lab-row"><label for="${id}">${label}${f.required ? "" : ` <span class="opt-tag">(optional)</span>`}</label>${max ? `<span class="count" id="${id}_c">${chars(v)} / ${max}</span>` : ""}</div>
-          <input type="text" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}"${max ? ` maxlength="${max}"` : ""}${f.required ? " required" : ""} autocomplete="off" aria-describedby="${max ? `${id}_c ` : ""}${id}_fit ${id}_err" />
+          <input type="text" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}"${!v && bv ? ` placeholder="${esc(bv)}" data-brand="1"` : ""}${max ? ` maxlength="${max}"` : ""}${f.required ? " required" : ""} autocomplete="off" aria-describedby="${max ? `${id}_c ` : ""}${!v && bv ? `${id}_b ` : ""}${id}_fit ${id}_err" />
+          ${!v && bv ? `<small class="brand-ph" id="${id}_b">Empty uses your brand kit: "${esc(bv)}"</small>` : ""}
           <p class="fit" id="${id}_fit" aria-live="polite"></p>
           <p class="field-error" id="${id}_err" role="alert"></p>
         </div>`;
@@ -736,6 +784,7 @@ export function openTemplatePicker({ preselect } = {}) {
           <form class="tpl-form" id="tplForm" novalidate>
             ${fields.map(fieldHTML).join("")}
             ${aspects.length > 1 ? `<fieldset class="field"><legend id="tplAspL">Format</legend><div class="seg" role="radiogroup" aria-labelledby="tplAspL">${aspects.map((a) => `<label><input type="radio" name="tplAspect" value="${esc(a)}"${a === aspect ? " checked" : ""} /><span><i class="ar ${{ "9:16": "r916", "16:9": "r169", "1:1": "r11", "4:5": "r45" }[a] || "r11"}" aria-hidden="true"></i>${esc(a)}</span></label>`).join("")}</div></fieldset>` : `<p class="hint">Format: ${esc(aspect)}</p>`}
+            ${platformFieldHTML("tplPlat")}
             <p class="form-error" id="tplErr" role="alert"></p>
             <div class="dlg-actions" style="margin-top:4px">
               <button type="button" class="btn" id="tplCancel">Cancel</button>
@@ -754,7 +803,7 @@ export function openTemplatePicker({ preselect } = {}) {
         const el = tf.querySelector(`#${fid(f)}`);
         const out = tf.querySelector(`#${fid(f)}_fit`);
         if (!el || !out) return;
-        const est = f.font && families[f.key] === undefined ? null : fitEstimate(f, el.value, aspect, families[f.key]);
+        const est = f.font && families[f.key] === undefined ? null : fitEstimate(f, el.value || (el.dataset.brand ? el.placeholder : ""), aspect, families[f.key]);
         const text = est?.text || "";
         if (out.textContent !== text) out.textContent = text;
         out.className = `fit ${est?.cls || ""}`;
@@ -775,13 +824,14 @@ export function openTemplatePicker({ preselect } = {}) {
       });
       fields.filter((f) => f.type === "color").forEach((f) => {
         const el = tf.querySelector(`#${fid(f)}`);
-        el.addEventListener("input", () => (tf.querySelector(`#${fid(f)}_v`).textContent = el.value.toUpperCase()));
+        el.addEventListener("input", () => (tf.querySelector(`#${fid(f)}_v`).textContent = el.value.toUpperCase() + (el.dataset.brand && el.value.toLowerCase() === el.dataset.brand ? " (brand kit)" : "")));
       });
       tf.querySelectorAll('input[name="tplAspect"]').forEach((r) => r.addEventListener("change", () => {
         aspect = r.value;
         tf.parentElement.querySelector("#tplPrevMedia").className = `tpl-media ${arCls[aspect] || ""}`;
         textFields.forEach(check);
       }));
+      const platformPick = bindPlatformHint(tf, tf.querySelector("#tplPlatHint"));
       (tf.querySelector("input[type=text]") || tf.querySelector("input"))?.focus();
 
       tf.addEventListener("submit", async (e) => {
@@ -800,7 +850,7 @@ export function openTemplatePicker({ preselect } = {}) {
         const props = {};
         for (const f of fields) {
           const el = tf.querySelector(`#${fid(f)}`);
-          props[f.key] = f.type === "color" ? el.value.toUpperCase() : el.value.trim();
+          props[f.key] = f.type === "color" ? (el.dataset.brand && el.value.toLowerCase() === el.dataset.brand ? "" : el.value.toUpperCase()) : el.value.trim();
         }
         const title = (fields.some((f) => f.key === "title") && props.title) || tpl.name;
         const btn = tf.querySelector("#tplCreate");
@@ -809,7 +859,7 @@ export function openTemplatePicker({ preselect } = {}) {
         btn.textContent = "Creating…";
         try {
           const job = await api("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ type: "template", template: tpl.id, title, props, options: { aspect } }) });
+            body: JSON.stringify({ type: "template", template: tpl.id, title, props, options: { aspect, ...platformPick() } }) });
           created = job;
           await loadJobs();
           dlg.close();
@@ -920,6 +970,9 @@ function briefGate(job, b) {
       <h3>Call to action</h3>
       <p><input id="bgCta" value="${esc(b.cta?.line || "")}" aria-label="Call to action" style="min-width:18em" readonly /> <small>at ${esc(b.cta?.at_seconds)} s</small></p>
       ${b.cta?.how ? `<p class="hint">${esc(b.cta.how)}</p>` : ""}
+      ${String(b.vo_script || "").trim() ? `<h3>Voice-over script</h3>
+      <div class="vo-script">${String(b.vo_script).split("\n").filter((l) => l.trim()).map((l) => `<p>${esc(l)}</p>`).join("")}</div>
+      <div class="draft-vo" id="draftVo" aria-live="polite"><p class="hint">Checking the draft voice…</p></div>` : ""}
       ${b.coverage?.gaps?.length ? `<h3>What your footage doesn't show</h3><ul class="preflight">${b.coverage.gaps.map((g) => `<li><strong>${esc(g.beat)}:</strong> ${esc(g.missing)}</li>`).join("")}</ul>` : `<p class="hint">Your footage covers every beat.</p>`}
       ${b.shot_list?.length ? `<h3>Film these</h3><table class="rubric"><thead><tr><th>Shot</th><th>Fills</th><th>How to film</th></tr></thead><tbody>${b.shot_list.map((x) => row([`${esc(x.shot)}${x.seconds ? ` <small>(${esc(x.seconds)} s)</small>` : ""}`, esc(x.why), esc(x.how_to_film)])).join("")}</tbody></table>` : ""}
       ${b.risks?.length ? `<details><summary>Risks</summary><ul>${b.risks.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : ""}
@@ -942,7 +995,7 @@ const pfWarn = (job) => (job.preflight?.warnings || []).filter((w) => w.severity
 function preflightList(job) {
   const ws = [...(job.preflight?.warnings || [])].sort((a, b) => (a.severity === "warn" ? 0 : 1) - (b.severity === "warn" ? 0 : 1));
   if (!ws.length) return `<p class="hint">No problems found in your footage.</p>`;
-  return `<ul class="preflight">${ws.map((w) => `<li>${w.severity === "warn" ? "<strong>Check:</strong> " : ""}${esc(w.text)}</li>`).join("")}</ul>`;
+  return `<ul class="preflight">${ws.map((w) => `<li class="${w.severity === "warn" ? "warn" : "info"}">${w.severity === "warn" ? "<strong>Check:</strong> " : ""}${esc(w.text)}</li>`).join("")}</ul>`;
 }
 function preflightPanel(job) {
   if (!job.preflight) return "";
@@ -974,9 +1027,13 @@ async function renderJob(job) {
   const isTpl = job.type === "template";
   const starter = isStarter(job);
   const local = isTpl || starter; // no Claude anywhere in these flows
-  const [planMd, styleMd, reviewTxt, notes, briefTxt, shotMd] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review"),
+  const [planMd, styleMd, reviewTxt, notes, briefTxt, shotMd, tplList] = await Promise.all([fetchText(job, "plan_summary"), fetchText(job, "style_profile_md"), fetchText(job, "qc_review"),
     job.type === "video" && !isStarter(job) ? api(`/api/jobs/${job.id}/notes`).then((r) => r.notes || []).catch(() => []) : Promise.resolve([]),
-    fetchText(job, "creative_brief"), fetchText(job, "shot_list")]);
+    fetchText(job, "creative_brief"), fetchText(job, "shot_list"),
+    isTpl ? (templatesCache ? Promise.resolve(templatesCache) : loadTemplates().catch(() => [])) : Promise.resolve(null)]);
+  // the template's name from the catalogue (job.template is its id)
+  const tplName = isTpl ? (tplList || []).find((t) => t.id === job.template)?.name || job.template || "" : "";
+  const plat = job.type === "video" && job.options?.platform ? ` · ${PLATFORM_TEXT[job.options.platform] || job.options.platform}${job.options.ad ? " ad" : ""}` : "";
   let cbrief = null;
   try { cbrief = briefTxt ? JSON.parse(briefTxt) : null; } catch {}
   const atBrief = job.status === "awaiting_approval" && job.stage === "brief";
@@ -1002,6 +1059,8 @@ async function renderJob(job) {
       <h2 id="apH">Check the plan before rendering</h2>
       <p class="hint">${job.type === "photo" ? "One photo has been styled as a preview." : "Stills below show the look at key moments of a rough cut."} Approve to render, or describe what to change.</p>
       ${img(job, job.type === "photo" ? "photo_preview" : "stills", job.type === "photo" ? "Preview: before and after" : "Stills from the rough cut")}
+      ${job.type !== "photo" && job.artifacts.animatic ? `<figure class="animatic"><video class="out" controls muted playsinline preload="metadata" src="${fileUrl(job.id, job.artifacts.animatic.path)}&v=${job.artifacts.animatic.mtime}#t=0.8"></video><figcaption>Animatic: the rough cut with shot numbers and notes (small and fast to load; the final render is full quality)</figcaption></figure>` : ""}
+      ${job.type !== "photo" && job.artifacts.draft_vo ? `<figure class="draft-audio"><audio controls preload="none" src="${fileUrl(job.id, job.artifacts.draft_vo.path)}&v=${job.artifacts.draft_vo.mtime}"></audio><figcaption><b class="draft-tag">DRAFT</b> voice-over made on this computer for timing; it is mixed in at the final render. Replace it with your own recording before publishing.</figcaption></figure>` : ""}
       ${planMd ? `<div class="md">${md(planMd)}</div>` : ""}
       <div class="approve-row">
         <textarea id="fbText" rows="3" aria-label="What to change" placeholder="e.g. Start on the latte-art shot, fewer zooms, captions a bit higher"></textarea>
@@ -1057,7 +1116,7 @@ async function renderJob(job) {
       <header class="job-head">
         <div>
           <h1>${esc(job.title)} <span class="status ${job.status}">${esc(statusText(job))}</span></h1>
-          <div class="meta">${isTpl ? `Template: ${esc(job.template || "")}` : starter ? "Starter timeline" : job.type === "photo" ? "Photo look" : "Video edit"} · ${new Date(job.createdAt).toLocaleString()}${job.cost_usd ? ` · Claude usage $${job.cost_usd.toFixed(2)}` : local ? " · rendered locally, no Claude usage" : ""}${job.referenceUrl ? ` · <a href="${esc(job.referenceUrl)}" target="_blank" rel="noreferrer">reference</a>` : ""}</div>
+          <div class="meta">${isTpl ? `Template: ${esc(tplName)}` : starter ? "Starter timeline" : job.type === "photo" ? "Photo look" : "Video edit"}${esc(plat)} · ${new Date(job.createdAt).toLocaleString()}${job.cost_usd ? ` · Claude usage $${job.cost_usd.toFixed(2)}` : local ? " · rendered locally, no Claude usage" : ""}${job.referenceUrl ? ` · <a href="${esc(job.referenceUrl)}" target="_blank" rel="noreferrer">reference</a>` : ""}</div>
           ${job.error ? `<p class="form-error">${esc(job.error)}</p>` : ""}
         </div>
         <div class="actions">
@@ -1080,6 +1139,27 @@ async function renderJob(job) {
   // Narrow screens scroll the film strip: keep the current stage in view.
   const film = main.querySelector(".strip"), cur = film?.querySelector('[aria-current="step"]');
   if (film && cur && film.scrollWidth > film.clientWidth) film.scrollLeft = cur.offsetLeft - (film.clientWidth - cur.offsetWidth) / 2;
+}
+
+// Gate 1, T26: "Make a draft voice-over" (Kokoro on this computer, after the brief is approved; no Claude usage).
+// When the voice or its model is not set up, say what to run in a terminal; the server never downloads it.
+const DRAFT_VO_PREF = "sf-draft-vo";
+async function fillDraftVoice(box, job) {
+  let st;
+  try { st = await api("/api/draft-voice"); } catch (e) { st = { available: false, message: e.message }; }
+  if (!box.isConnected) return;
+  if (!st.available) {
+    box.innerHTML = `<p class="hint"><strong>Draft voice-over:</strong> ${esc(st.message).replace(esc(st.setup || "\u0000"), `<code>${esc(st.setup)}</code>`)}</p>`;
+    return;
+  }
+  let pref = {};
+  try { pref = JSON.parse(localStorage.getItem(DRAFT_VO_PREF) || "{}"); } catch {}
+  const voice = st.voices.some((v) => v.id === pref.voice) ? pref.voice : st.default;
+  box.innerHTML = `<label class="check"><input type="checkbox" id="draftVoOn"${pref.on ? " checked" : ""} /> <span>Make a draft voice-over <small>(on this computer after you approve, no Claude usage)</small></span></label>
+    <div class="vo-row"><label for="draftVoVoice">Voice</label><select id="draftVoVoice">${st.voices.map((v) => `<option value="${esc(v.id)}"${v.id === voice ? " selected" : ""}>${esc(v.label)}</option>`).join("")}</select></div>
+    <p class="hint">For timing the script only: the planner cuts to it, and it is marked DRAFT. Replace it with your own recording before publishing${job.options?.ad ? " - an ad cannot be exported with the draft voice" : ""}.</p>`;
+  const save = () => { try { localStorage.setItem(DRAFT_VO_PREF, JSON.stringify({ on: $("#draftVoOn").checked, voice: $("#draftVoVoice").value })); } catch {} };
+  box.querySelectorAll("input, select").forEach((el) => el.addEventListener("change", save));
 }
 
 function bindJobActions(job) {
@@ -1106,8 +1186,9 @@ function bindJobActions(job) {
   guard($("#briefApproveBtn"), () => {
     const hooks = {};
     document.querySelectorAll(".bg-line").forEach((i) => { hooks[i.dataset.hook] = i.value; });
+    const vo = $("#draftVoOn")?.checked ? { voice: $("#draftVoVoice")?.value } : undefined;
     return post("approve", { brief: { chosen_hook: document.querySelector('input[name="bgHook"]:checked')?.value, hooks,
-      cta_line: $("#bgCta")?.value, recommended_seconds: Number($("#bgLen")?.value) || undefined } });
+      cta_line: $("#bgCta")?.value, recommended_seconds: Number($("#bgLen")?.value) || undefined }, draft_vo: vo });
   });
   guard($("#briefSkipBtn"), () => post("approve", { skip_brief: true }));
   $("#briefEditBtn")?.addEventListener("click", () => {
@@ -1115,6 +1196,7 @@ function bindJobActions(job) {
     document.querySelector(".bg-line")?.focus();
   });
   $("#skipBriefNext")?.addEventListener("change", (e) => setSkipBriefPref(e.target.checked));
+  if ($("#draftVo")) fillDraftVoice($("#draftVo"), job);
   guard($("#replanNotesBtn"), () => post("revise", { feedback: "Apply the accepted time-coded notes (qc/notes.json)." }));
   // preflight gate: "Add more footage" uploads into the job's input/ (studio library endpoint); "Continue" then
   // indexes and checks the footage again before any Claude stage
@@ -1322,6 +1404,7 @@ async function showHome() {
 
   page.addEventListener("click", (e) => { if (e.target.closest("[data-doctor]")) openDoctor(); });
   checkSetup().then((r) => alive() && renderSetupStrip(r), (e) => alive() && renderSetupStrip(null, e));
+  renderBrandStrip(alive);
 
   // "Use template" opens the template dialog straight on that template's fields
   const grid = $("#startGrid");
@@ -1339,6 +1422,335 @@ async function showHome() {
   } catch (e) {
     if (alive()) page.querySelector(".sec-head .hint").outerHTML = `<p class="form-error" role="alert">Couldn't load the templates: ${esc(e.message)}</p>`;
   }
+}
+
+// ---------- brand kit page (#/brand): every field of brand/brand.json over GET / PUT /api/brand ----------
+// The page edits the file as written (`raw`); tools/brand.py checks it on save (errors come back per field) and
+// orchestrator/brand.mjs clears `placeholder` when the user saves. Logo and font files upload into brand/ first.
+const BRAND_COLORS = ["primary", "accent", "text", "background", "caption_highlight"];
+const BRAND_COLOR_TEXT = { primary: "Primary", accent: "Accent", text: "Text", background: "Background", caption_highlight: "Caption highlight" };
+const brandSections = (raw) => {
+  const roles = [...new Set(["heading", "body", "caption", ...Object.keys(raw.fonts || {})])];
+  const colors = [...new Set([...BRAND_COLORS, ...Object.keys(raw.colors || {})])];
+  return [
+    { id: "identity", title: "Name and lines", hint: "Used by the end card, lower thirds and the brand note Claude reads.", fields: [
+      ["name", "Name", "text", { max: 30, required: true }], ["tagline", "Tagline", "text", { max: 48 }],
+      ["end_line", "End line", "text", { max: 32, hint: "Closing line of the magic-school template; the call to action when there are no lines below." }],
+      ["handle", "Handle", "text", { max: 30, ph: "@yourname" }], ["website", "Website", "text", { ph: "example.com" }]] },
+    { id: "logo", title: "Logo", hint: "A transparent PNG, WebP or SVG. PNG and WebP are also drawn as a small logo in the corner of renders (inside the safe zone); SVG shows on the end card only.", fields: [
+      ["logo.file", "Logo file", "file", { kind: "logo" }],
+      ["logo.placement", "Corner", "select", { options: ["top-left", "top-right", "bottom-left", "bottom-right", "center"] }],
+      ["logo.max_width", "Width (share of the frame)", "num", { min: 0.04, max: 0.5, step: 0.01 }],
+      ["logo.min_px", "Never smaller than (px)", "num", { min: 16, max: 1080, step: 1 }],
+      ["logo.opacity", "Opacity", "num", { min: 0.1, max: 1, step: 0.05 }]] },
+    { id: "colors", title: "Colours", hint: "A colour is #RRGGBB or the name of another colour here (e.g. accent), so changing one changes everything that uses it.", fields:
+      colors.map((k) => [`colors.${k}`, BRAND_COLOR_TEXT[k] || k, "color"]) },
+    ...roles.map((r) => ({ id: `font-${r}`, title: `Font: ${r}`, hint: r === "heading" ? "Titles, the end card name, lower-third names." : r === "body" ? "Taglines, buttons, handles, lower-third roles." : r === "caption" ? "Burned-in captions." : "", fields: [
+      [`fonts.${r}.family`, "Family", "text", { ph: "Montserrat" }], [`fonts.${r}.file`, "Font file (.ttf / .otf)", "font", { role: r }],
+      [`fonts.${r}.weight`, "Weight", "num", { min: 100, max: 900, step: 100 }], [`fonts.${r}.licence`, "Licence file", "text", { ph: "brand/fonts/<family>/OFL.txt" }]] })),
+    { id: "tone", title: "Tone", hint: "Short sentences, one per line. Claude follows them when it writes hooks, text and calls to action.", fields: [
+      ["tone.do", "Do", "lines"], ["tone.dont", "Don't", "lines"]] },
+    { id: "cta", title: "Calls to action", fields: [
+      ["cta.lines", "Lines (one per line, up to 32 characters each)", "lines"], ["cta.default", "Default line", "text", { max: 32 }]] },
+    { id: "timing", title: "Timing and sound", fields: [
+      ["intro_max_seconds", "Branding before the hook, at most (s)", "num", { min: 0, max: 15, step: 0.5 }],
+      ["loudness_lufs", "Loudness target (LUFS)", "num", { min: -24, max: -9, step: 0.5, hint: "-14 suits Reels, Shorts and TikTok." }]] },
+    { id: "captions", title: "Caption style", fields: [
+      ["caption_style.font", "Font", "role", { roles }], ["caption_style.size_px", "Size (px on a 1080x1920 frame)", "num", { min: 24, max: 160, step: 1 }],
+      ["caption_style.color", "Colour", "color"], ["caption_style.highlight", "Highlighted word", "color"],
+      ["caption_style.outline_color", "Outline colour", "color"], ["caption_style.outline_px", "Outline (px)", "num", { min: 0, max: 20, step: 1 }],
+      ["caption_style.max_lines", "Lines at most", "num", { min: 1, max: 3, step: 1 }], ["caption_style.uppercase", "Upper case", "bool"]] },
+    { id: "text", title: "Titles", fields: [
+      ["text_style.font", "Font", "role", { roles }], ["text_style.color", "Colour", "color"],
+      ["text_style.stroke_px", "Stroke (px)", "num", { min: 0, max: 30, step: 1 }], ["text_style.stroke_color", "Stroke colour", "color"],
+      ["text_style.box", "Bar behind the text", "color", { empty: true, hint: "Empty: no bar." }]] },
+    { id: "lower", title: "Lower third", fields: [
+      ["lower_third.template", "Template", "text"], ["lower_third.seconds", "Length (s)", "num", { min: 2, max: 6, step: 0.5 }],
+      ["lower_third.align", "Position", "select", { options: ["left", "right", "center"] }],
+      ["lower_third.bar", "Panel", "color"], ["lower_third.accent", "Stripe", "color"], ["lower_third.name_color", "Name", "color"], ["lower_third.role_color", "Role", "color"]] },
+    { id: "end", title: "End card", fields: [
+      ["end_card.template", "Template", "text"], ["end_card.seconds", "Length (s)", "num", { min: 2, max: 6, step: 0.5 }],
+      ["end_card.background", "Background", "color"],
+      ["end_card.cta", "Button text", "text", { hint: '"default" (the default line above), a line number from the list (0 = first), or your own text.' }],
+      ["end_card.show_logo", "Show the logo", "bool"], ["end_card.show_tagline", "Show the tagline", "bool"]] },
+    { id: "platforms", title: "Per-platform changes", fields: [
+      ["platforms", "Overrides (JSON)", "json", { hint: 'Fields that differ on one platform, e.g. {"tiktok": {"cta": {"default": "Follow for part 2"}}}. Ads use the base name.' }]] },
+  ];
+};
+const getPath = (o, p) => p.split(".").reduce((a, k) => (a == null ? undefined : a[k]), o);
+function setPath(o, p, v) {
+  const ks = p.split(".");
+  let cur = o;
+  ks.slice(0, -1).forEach((k) => { if (!cur[k] || typeof cur[k] !== "object" || Array.isArray(cur[k])) cur[k] = {}; cur = cur[k]; });
+  if (v === undefined) delete cur[ks.at(-1)];
+  else cur[ks.at(-1)] = v;
+}
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+const fullHex = (h) => (h.length === 4 ? `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}` : h).toLowerCase();
+const brandFileUrl = (rel) => `/api/brand/file?path=${encodeURIComponent(rel)}`;
+const brandFonts = new Map();
+function brandFont(rel) {
+  if (!rel || !/\.(ttf|otf)$/i.test(rel)) return Promise.resolve(null);
+  if (!brandFonts.has(rel)) {
+    const family = `sf-brand-font-${brandFonts.size}`;
+    brandFonts.set(rel, new FontFace(family, `url("${brandFileUrl(rel)}")`).load().then((f) => { document.fonts.add(f); return family; }).catch(() => null));
+  }
+  return brandFonts.get(rel);
+}
+// Black or white text on a background, whichever reads better (WCAG relative luminance).
+function onColour(hex) {
+  const h = fullHex(hex).slice(1);
+  const lin = (i) => { const c = parseInt(h.slice(i, i + 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const L = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+  return L > 0.4 ? "#111111" : "#ffffff";
+}
+
+async function showBrand() {
+  const seq = navSeq;
+  leavePage();
+  const main = $("#main");
+  main.innerHTML = `<section class="page brand-page"><p>Loading your brand kit…</p></section>`;
+  let got;
+  try {
+    const r = await fetch("/api/brand");
+    got = await r.json();
+  } catch (e) { got = { ok: false, error: e.message }; }
+  if (seq !== navSeq) return;
+  let raw = got.raw && typeof got.raw === "object" ? got.raw : { version: 1, name: "" };
+  const noFile = !got.raw;
+  const sections = brandSections(raw);
+  const fid = (p) => `bk_${p.replace(/\W/g, "_")}`;
+  const colourOf = (v, form) => {
+    // resolve a colour value or role name through the colours on the form (one level of names, like brand.py)
+    const s = String(v || "").trim();
+    if (HEX.test(s)) return fullHex(s);
+    const ref = form?.querySelector(`#${fid(`colors.${s}`)}`)?.value?.trim() ?? raw.colors?.[s];
+    return ref && HEX.test(ref) ? fullHex(ref) : HEX.test(String(raw.colors?.[ref] || "")) ? fullHex(raw.colors[ref]) : null;
+  };
+  const fieldHTML = ([p, label, type, o = {}]) => {
+    const id = fid(p), v = getPath(raw, p);
+    const help = `${o.hint ? `<small id="${id}_h">${esc(o.hint)}</small>` : ""}<p class="field-error" id="${id}_err" role="alert"></p>`;
+    const desc = `aria-describedby="${o.hint ? `${id}_h ` : ""}${id}_err"`;
+    if (type === "bool") return `<div class="field bk-bool"><label class="check"><input type="checkbox" id="${id}" data-path="${p}" data-type="bool"${v ? " checked" : ""} ${desc} /> <span>${esc(label)}</span></label>${help}</div>`;
+    if (type === "select" || type === "role") {
+      const opts = type === "role" ? o.roles : o.options;
+      return `<div class="field"><label for="${id}">${esc(label)}</label><select id="${id}" data-path="${p}" data-type="text" ${desc}><option value=""${v == null || v === "" ? " selected" : ""}>(default)</option>${opts.map((x) => `<option${x === v ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>${help}</div>`;
+    }
+    if (type === "num") return `<div class="field"><label for="${id}">${esc(label)}</label><input type="number" id="${id}" data-path="${p}" data-type="num" value="${esc(v ?? "")}" min="${o.min}" max="${o.max}" step="${o.step}" placeholder="default" ${desc} />${help}</div>`;
+    if (type === "lines") return `<div class="field wide"><label for="${id}">${esc(label)}</label><textarea id="${id}" data-path="${p}" data-type="lines" rows="3" ${desc}>${esc((Array.isArray(v) ? v : []).join("\n"))}</textarea>${help}</div>`;
+    if (type === "json") return `<div class="field wide"><label for="${id}">${esc(label)}</label><textarea id="${id}" data-path="${p}" data-type="json" rows="3" spellcheck="false" class="mono" ${desc}>${esc(JSON.stringify(v ?? {}, null, 2))}</textarea>${help}</div>`;
+    if (type === "color") {
+      const hex = colourOf(v) || "#000000";
+      return `<div class="field"><label for="${id}">${esc(label)}</label><div class="color-row"><input type="color" id="${id}_sw" value="${hex}" aria-label="${esc(label)}: pick a colour" tabindex="-1" /><input type="text" id="${id}" data-path="${p}" data-type="text" data-colour="1" value="${esc(v ?? "")}" placeholder="${o.empty ? "none" : "#RRGGBB or a colour name"}" autocomplete="off" spellcheck="false" ${desc} /></div>${help}</div>`;
+    }
+    if (type === "file" || type === "font") {
+      const accept = type === "file" ? ".png,.svg,.webp" : ".ttf,.otf,.txt,.md";
+      return `<div class="field wide"><label for="${id}">${esc(label)}</label><div class="file-row"><input type="text" id="${id}" data-path="${p}" data-type="text" value="${esc(v ?? "")}" placeholder="${type === "file" ? "none" : "brand/fonts/<family>/<file>.ttf"}" autocomplete="off" spellcheck="false" ${desc} />
+        <input type="file" id="${id}_up" accept="${accept}" ${type === "font" ? "multiple" : ""} hidden /><button type="button" class="btn" data-upload="${type === "file" ? "logo" : "font"}" data-for="${id}" data-role="${o.role || ""}">${type === "file" ? "Upload logo" : "Upload font + licence"}</button>${type === "file" ? `<button type="button" class="btn ghost" data-clear="${id}">Remove</button>` : ""}</div>
+        ${type === "font" ? `<small>Choose the .ttf or .otf together with its licence file (OFL.txt or LICENSE): fonts need a licence that allows embedding in videos.</small>` : ""}${help}</div>`;
+    }
+    return `<div class="field"><div class="lab-row"><label for="${id}">${esc(label)}${o.required ? ' <span class="opt-tag">(required)</span>' : ""}</label>${o.max ? `<span class="count" id="${id}_c">${chars(v ?? "")} / ${o.max}</span>` : ""}</div><input type="text" id="${id}" data-path="${p}" data-type="text" value="${esc(v ?? "")}"${o.max ? ` maxlength="${o.max}"` : ""}${o.ph ? ` placeholder="${esc(o.ph)}"` : ""}${o.required ? " required" : ""} autocomplete="off" ${desc} />${help}</div>`;
+  };
+  main.innerHTML = `
+    <section class="page brand-page" aria-labelledby="bkH">
+      <h1 id="bkH">Brand kit</h1>
+      <p class="lead">Your name, colours, fonts, logo and calls to action, set once for every edit: captions, titles, the end card and lower-third templates use them, and Claude gets a short brand note. Every field except the name is optional (empty = the default). Saved in <code>brand/brand.json</code> on this computer.</p>
+      <div id="bkBanner"></div>
+      <div class="form-error bk-errors" id="bkErrors" role="alert" tabindex="-1"></div>
+      <div class="bk-grid">
+        <form class="bk-form" id="bkForm" novalidate>
+          ${sections.map((s) => `<section class="panel bk-sec" aria-labelledby="bks_${s.id}"><h2 id="bks_${s.id}">${esc(s.title)}</h2>${s.hint ? `<p class="hint">${esc(s.hint)}</p>` : ""}<div class="bk-fields">${s.fields.map(fieldHTML).join("")}</div></section>`).join("")}
+          <div class="bk-actions">
+            <button type="submit" class="btn primary" id="bkSave">Save brand kit</button>
+            <button type="button" class="btn" id="bkUndo">Undo changes</button>
+            <p class="hint" id="bkMsg" aria-live="polite"></p>
+          </div>
+        </form>
+        <aside class="bk-prev" aria-label="Preview"><div class="panel"><h2>Preview</h2><div id="bkPreview"></div>
+          <p class="hint">A sketch of the kit; the end card and lower-third templates lay it out inside each platform's safe zone.</p></div></aside>
+      </div>
+    </section>`;
+  const form = $("#bkForm");
+  const banner = () => {
+    const ph = raw.placeholder === true;
+    $("#bkBanner").innerHTML = noFile ? `<div class="panel bk-banner"><h2>No brand kit yet</h2><p>There is no <code>brand/brand.json</code>: tools use their own defaults. Fill in at least your name and Save to create it.</p></div>`
+      : ph ? `<div class="panel bk-banner"><h2>Placeholder kit</h2><p>These are StyleForge's sample name, colours and fonts. While the kit is the placeholder, edits use only its fonts and colours as neutral defaults: no brand name, logo, end card or call to action. Put in your own brand and press <b>Save brand kit</b> - saving makes it yours.</p></div>` : "";
+  };
+  banner();
+  const showErrors = (errors = [], warnings = []) => {
+    form.querySelectorAll(".field-error").forEach((e) => (e.textContent = ""));
+    form.querySelectorAll('[aria-invalid="true"]').forEach((e) => e.removeAttribute("aria-invalid"));
+    const paths = [...form.querySelectorAll("[data-path]")].map((el) => el.dataset.path).sort((a, b) => b.length - a.length);
+    let first = null;
+    const loose = [];
+    for (const msg of errors) {
+      const tok = (String(msg).match(/^([\w.]+)/) || [])[1] || "";
+      const p = paths.find((x) => tok === x || tok.startsWith(`${x}.`) || tok.startsWith(`${x}[`));
+      const el = p && form.querySelector(`[data-path="${p}"]`);
+      if (!el) { loose.push(msg); continue; }
+      const box = $(`#${el.id}_err`);
+      box.textContent = box.textContent ? `${box.textContent} ${msg}` : msg;
+      el.setAttribute("aria-invalid", "true");
+      first ||= el;
+    }
+    const top = $("#bkErrors");
+    top.innerHTML = errors.length ? `<p><b>Not saved: ${plural(errors.length, "problem")} to fix.</b> Each is shown next to its field.</p><ul>${errors.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>`
+      : warnings.length ? `<ul class="warn">${warnings.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : "";
+    top.className = `bk-errors ${errors.length ? "form-error" : warnings.length ? "warnings" : ""}`;
+    return first || (loose.length ? top : null);
+  };
+  if (!got.ok && got.errors?.length) showErrors(got.errors, got.warnings);
+  else if (!got.ok && got.error && !noFile) showErrors([got.error]);
+
+  // the kit as it stands on the form
+  function collect() {
+    const b = JSON.parse(JSON.stringify(raw));
+    if ("placeholder" in b) b.placeholder = false; // a kit saved from this page is the user's own (orchestrator/brand.mjs writes placeholder: false)
+    const bad = [];
+    form.querySelectorAll("[data-path]").forEach((el) => {
+      const p = el.dataset.path, t = el.dataset.type;
+      if (t === "bool") setPath(b, p, el.checked);
+      else if (t === "num") setPath(b, p, el.value === "" ? undefined : Number(el.value));
+      else if (t === "lines") setPath(b, p, el.value.split("\n").map((l) => l.trim()).filter(Boolean));
+      else if (t === "json") {
+        try { const v = JSON.parse(el.value.trim() || "{}"); if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(); setPath(b, p, v); }
+        catch { bad.push(`${p} must be a JSON object like {"tiktok": {...}}`); }
+      } else {
+        const v = el.value.trim();
+        if (p === "end_card.cta" && /^\d+$/.test(v)) setPath(b, p, Number(v));
+        else if (el.tagName === "SELECT" && v === "") setPath(b, p, undefined);
+        else setPath(b, p, v);
+      }
+    });
+    return { brand: b, bad };
+  }
+
+  // preview (debounced)
+  let pv = 0;
+  async function preview() {
+    const my = ++pv;
+    const { brand: b } = collect();
+    const col = (v, d) => colourOf(v, form) || d;
+    const C = { bg: col(getPath(b, "end_card.background") || "background", "#0a1234"), primary: col("primary", "#13235a"), accent: col("accent", "#e8b85a"), text: col("text", "#f6e7c6") };
+    const capC = col(b.caption_style?.color || "#ffffff", "#ffffff"), capH = col(b.caption_style?.highlight || "caption_highlight", C.accent), capO = col(b.caption_style?.outline_color || "#000000", "#000000");
+    const role = (r) => b.fonts?.[r]?.file;
+    const [fh, fb, fc] = await Promise.all([brandFont(role("heading")), brandFont(role("body")), brandFont(role(b.caption_style?.font || "caption"))]);
+    if (my !== pv || !form.isConnected) return;
+    const ctaLines = b.cta?.lines || [];
+    const ec = b.end_card?.cta;
+    const cta = typeof ec === "number" ? ctaLines[ec] || "" : ec && ec !== "default" ? ec : b.cta?.default || ctaLines[0] || b.end_line || "";
+    const logo = b.logo?.file && b.end_card?.show_logo !== false ? `<img src="${brandFileUrl(b.logo.file)}" alt="" />` : `<span style="color:${C.accent};font-family:${fh ? `'${fh}',` : ""}serif">${esc((b.name || "?").trim().charAt(0).toUpperCase())}</span>`;
+    const ff = (f, fallback) => `${f ? `'${f}', ` : ""}${fallback}`;
+    $("#bkPreview").innerHTML = `
+      <div class="bk-card" style="background:radial-gradient(circle at 50% 35%, ${C.primary} 0%, ${C.bg} 70%)">
+        <div class="bk-ring" style="border-color:${C.accent}">${logo}</div>
+        <div class="bk-name" style="color:${C.text};font-family:${ff(fh, "serif")};font-weight:${b.fonts?.heading?.weight || 600}">${esc(b.name || "Your name")}</div>
+        <div class="bk-rule" style="background:${C.accent}"></div>
+        ${b.tagline && b.end_card?.show_tagline !== false ? `<div class="bk-tag" style="color:${C.text};font-family:${ff(fb, "sans-serif")}">${esc(b.tagline)}</div>` : ""}
+        ${cta ? `<div class="bk-cta" style="background:${C.accent};color:${onColour(C.accent)};font-family:${ff(fb, "sans-serif")}">${esc(cta)}</div>` : ""}
+        ${b.handle ? `<div class="bk-handle" style="color:${C.accent};font-family:${ff(fb, "sans-serif")}">${esc(b.handle)}</div>` : ""}
+      </div>
+      <div class="bk-capbox"><span class="bk-cap" style="font-family:${ff(fc, "sans-serif")};color:${capC};-webkit-text-stroke:${Math.min(3, (b.caption_style?.outline_px ?? 5) / 2.5)}px ${capO};paint-order:stroke fill;${b.caption_style?.uppercase ? "text-transform:uppercase;" : ""}">Every rep <span style="color:${capH}">counts</span></span></div>
+      <ul class="bk-swatches">${Object.keys(b.colors || {}).map((k) => { const h = col(k, null); return `<li><i style="background:${h || "transparent"}"></i><span>${esc(k)}</span><code>${esc(h ? h.toUpperCase() : String(b.colors[k]))}</code></li>`; }).join("")}</ul>`;
+  }
+  let pvTimer = null;
+  const later = () => { clearTimeout(pvTimer); pvTimer = setTimeout(preview, 150); };
+  form.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.type === "color" && el.id.endsWith("_sw")) {
+      const txt = $(`#${el.id.slice(0, -3)}`);
+      txt.value = el.value.toUpperCase();
+    }
+    if (el.dataset.colour) { const sw = $(`#${el.id}_sw`), h = colourOf(el.value, form); if (sw && h) sw.value = h; }
+    if (el.maxLength > 0) { const c = $(`#${el.id}_c`); if (c) { c.textContent = `${chars(el.value)} / ${el.maxLength}`; c.classList.toggle("full", chars(el.value) >= el.maxLength); } }
+    $("#bkMsg").textContent = "Not saved yet.";
+    later();
+  });
+  form.addEventListener("change", later);
+  // the swatch opens from a click on it (it is not in the tab order: the text field next to it is the control)
+  form.querySelectorAll('input[type="color"]').forEach((sw) => sw.removeAttribute("tabindex"));
+
+  // uploads: logo -> brand/logo/, font (+ licence) -> brand/fonts/uploads/; the paths go into the form, Save writes them
+  form.addEventListener("click", async (e) => {
+    const clr = e.target.closest("[data-clear]");
+    if (clr) { $(`#${clr.dataset.clear}`).value = ""; $("#bkMsg").textContent = "Not saved yet."; later(); return; }
+    const b = e.target.closest("[data-upload]");
+    if (!b) return;
+    const input = $(`#${b.dataset.for}_up`);
+    input.onchange = async () => {
+      const files = [...input.files];
+      input.value = "";
+      if (!files.length) return;
+      const err = $(`#${b.dataset.for}_err`);
+      err.textContent = "";
+      const fd = new FormData();
+      files.forEach((f) => fd.append("files", f, f.name));
+      b.disabled = true;
+      const label = b.textContent;
+      b.textContent = "Uploading…";
+      try {
+        const r = await api(`/api/brand/${b.dataset.upload}`, { method: "POST", body: fd });
+        if (b.dataset.upload === "logo") $(`#${b.dataset.for}`).value = r.files[0] || "";
+        else {
+          const font = r.files.find((f) => /\.(ttf|otf)$/i.test(f)), lic = r.files.find((f) => /\.(txt|md)$/i.test(f));
+          if (font) $(`#${b.dataset.for}`).value = font;
+          const role = b.dataset.role;
+          if (lic) $(`#${fid(`fonts.${role}.licence`)}`).value = lic;
+          const fam = $(`#${fid(`fonts.${role}.family`)}`);
+          if (font && fam && !fam.value.trim()) fam.value = font.split("/").pop().replace(/\.(ttf|otf)$/i, "").replace(/[-_](Regular|Bold|VariableFont.*)$/i, "");
+          if (!lic) err.textContent = "Uploaded. Add the font's licence file too (choose both files together), or type its path in Licence file.";
+        }
+        $("#bkMsg").textContent = "Uploaded - press Save brand kit to use it.";
+        later();
+      } catch (ex) { err.textContent = `Upload failed: ${ex.message}`; }
+      b.disabled = false;
+      b.textContent = label;
+    };
+    input.click();
+  });
+
+  $("#bkUndo").addEventListener("click", () => showBrand());
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const { brand: b, bad } = collect();
+    if (!String(b.name || "").trim()) bad.push("name is required");
+    if (bad.length) { showErrors(bad)?.focus(); return; }
+    const btn = $("#bkSave");
+    btn.disabled = true;
+    btn.classList.add("busy");
+    btn.textContent = "Checking and saving…";
+    try {
+      const r = await fetch("/api/brand", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brand: b }) });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) { (showErrors(body.errors?.length ? body.errors : [body.error || `${r.status} ${r.statusText}`]) || $("#bkErrors")).focus(); $("#bkMsg").textContent = ""; }
+      else {
+        raw = { ...b, placeholder: false }; // brand.mjs saved it as the user's own kit
+        showErrors([], body.warnings || []);
+        banner();
+        $("#bkMsg").textContent = "Saved. New edits use this kit.";
+        brandStatus = null;
+      }
+    } catch (ex) { showErrors([ex.message]); }
+    btn.disabled = false;
+    btn.classList.remove("busy");
+    btn.textContent = "Save brand kit";
+  });
+  preview();
+}
+
+// The home page's brand line: placeholder kit -> an invitation to fill it in; a real kit -> its name and an edit link.
+let brandStatus = null;
+async function renderBrandStrip(alive) {
+  const el = $("#brandStrip");
+  if (!el) return;
+  try { brandStatus ||= await fetch("/api/brand").then((r) => r.json()); } catch { return; }
+  if (!alive()) return;
+  const raw = brandStatus.raw;
+  const ph = !raw || raw.placeholder === true;
+  el.innerHTML = `${svgIcon('<circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/><circle cx="15.5" cy="10" r="1.3"/>', "ico")}<div class="setup-text"><p>${ph
+    ? "<b>Your brand kit is still the placeholder.</b> Set your name, colours, fonts and logo once and every edit, caption and end card uses them."
+    : `<b>Brand kit: ${esc(raw.name || "")}</b> - used by captions, titles, the end card and Claude's plans.`}</p></div><a class="btn" href="#/brand">${ph ? "Set up your brand" : "Edit brand kit"}</a>`;
+  el.hidden = false;
 }
 
 // ---------- doctor, lightbox, routing ----------
@@ -1394,6 +1806,7 @@ async function route() {
   const n = h.match(/^#\/new(?:\?(.*))?$/);
   window.scrollTo(0, 0); // a new page starts at its top
   if (m) { view = "job"; showJob(m[1]); }
+  else if (/^#\/brand\/?$/.test(h)) { view = "brand"; showBrand(); }
   else if (n) { view = "new"; showNew(Object.fromEntries(new URLSearchParams(n[1] || ""))); }
   else if (/^#\/home\/?$/.test(h) || homeIsDefault()) { view = "home"; showHome(); }
   else { view = "new"; showNew(); }

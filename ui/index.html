@@ -20,6 +20,7 @@
       <span>StyleForge</span>
     </div>
     <a class="side-link" id="homeLink" href="#/home"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 11.5L12 4l8 7.5" /><path d="M6.5 10v10h11V10" /><path d="M10 20v-5h4v5" /></svg><span>Home</span></a>
+    <a class="side-link" id="brandLink" href="#/brand"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4z" /><circle cx="7.5" cy="11" r="1.2" /><circle cx="10.5" cy="7" r="1.2" /><circle cx="15" cy="7.5" r="1.2" /></svg><span>Brand kit</span></a>
     <button class="btn primary wide" id="newBtn">New edit</button>
     <nav id="jobList" class="job-list" aria-label="Edits"></nav>
     <button class="btn ghost wide" id="doctorBtn">Check setup</button>
@@ -32,11 +33,12 @@
       <header class="home-head">
         <div class="home-intro">
           <h1 id="homeH">Welcome to StyleForge</h1>
-          <p class="lead">Make short videos from your own clips: follow the style of a reel you like, fill in a ready-made template, or arrange everything yourself in the studio.</p>
+          <p class="lead">Make short videos from your own clips: follow the style of a reel you like, add a ready-made intro or outro, or arrange everything yourself in the studio.</p>
         </div>
         <div class="welcome-opt" id="welcomeOpt"></div>
       </header>
       <div class="setup-strip" id="setupStrip" aria-live="polite"><p class="setup-text"><span class="muted">Checking your setup…</span></p></div>
+      <div class="setup-strip brand-strip" id="brandStrip" hidden></div>
       <section class="how" aria-labelledby="howH">
         <h2 id="howH" class="sr-only">How it works</h2>
         <ol class="how-steps">
@@ -48,7 +50,7 @@
       <section class="starts" aria-labelledby="startsH">
         <div class="sec-head">
           <h2 id="startsH">Pick a start</h2>
-          <p class="hint">Templates render on this computer with your text, with no Claude usage.</p>
+          <p class="hint">Templates are intros and outros around your own footage. They render on this computer with your text, with no Claude usage.</p>
         </div>
         <ul class="start-grid" id="startGrid">
           <li class="tpl-card start-card">
@@ -140,7 +142,7 @@
             <fieldset class="choice" id="refChoice" role="radiogroup" aria-labelledby="st2H" aria-describedby="refErr">
               <label><input type="radio" name="ref" value="reel" /><span class="o"><b>Remake a reel</b><small>Paste a link or upload it</small></span></label>
               <label><input type="radio" name="ref" value="saved" /><span class="o"><b>Use a saved style</b><small>From an earlier edit</small></span></label>
-              <label><input type="radio" name="ref" value="template" /><span class="o"><b>Use a template</b><small>Ready-made design</small></span></label>
+              <label><input type="radio" name="ref" value="template" /><span class="o"><b>Use a template</b><small>An intro or outro</small></span></label>
               <label><input type="radio" name="ref" value="none" /><span class="o"><b>No reference</b><small>Plan from your brief</small></span></label>
             </fieldset>
             <p class="field-error" id="refErr" role="alert"></p>
@@ -173,7 +175,7 @@
               <div class="note">
                 <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 4v5M16 4v5" /></svg>
                 <div>
-                  <p>A template is a finished design rendered on this computer with your text. It brings its own footage and music, so the media above isn't needed; you can add clips later in the studio.</p>
+                  <p>A template is a ready-made intro or outro for your own footage, rendered on this computer with your text. It brings its own design and sound, so the media above isn't needed now; add your clips around it in the studio.</p>
                   <button type="button" class="btn" id="browseTpl">Browse templates</button>
                 </div>
               </div>
@@ -212,6 +214,17 @@
                 <label><input type="radio" name="aspect" value="16:9" /><span><i class="ar r169" aria-hidden="true"></i>16:9</span></label>
                 <label><input type="radio" name="aspect" value="match" checked /><span><i class="ar rm" aria-hidden="true"></i>Match reference</span></label>
               </div>
+            </fieldset>
+            <fieldset class="field video-only" id="platField">
+              <legend id="platL">Platform</legend>
+              <div class="seg" role="radiogroup" aria-labelledby="platL" aria-describedby="platHint">
+                <label><input type="radio" name="platform" value="reels" checked /><span>Reels</span></label>
+                <label><input type="radio" name="platform" value="shorts" /><span>Shorts</span></label>
+                <label><input type="radio" name="platform" value="tiktok" /><span>TikTok</span></label>
+                <label><input type="radio" name="platform" value="generic" /><span>Any</span></label>
+              </div>
+              <label class="check"><input type="checkbox" name="ad" aria-describedby="platHint" /> <span>This is a paid ad <small>(stricter text zone, ad limits and music rights)</small></span></label>
+              <small id="platHint">Sets the safe zone for text, the file and bitrate caps and the length notes.</small>
             </fieldset>
             <fieldset class="field video-only">
               <legend id="lenL">Length</legend>

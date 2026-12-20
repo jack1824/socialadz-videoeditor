@@ -30,16 +30,18 @@ sys.path.insert(0, str(Path(__file__).parent))
 from common import AUDIO_EXT, IMAGE_EXT, VIDEO_EXT, media_info  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-try:  # the renderer's own list, so a transition it learns is accepted here too
-    from render_edl import XFADES  # noqa: E402
+try:  # the renderer's own list and speed-ramp maths, so what it learns is accepted here too
+    from render_edl import XFADES, ramp_steps  # noqa: E402
 except Exception:  # pragma: no cover - render_edl unavailable
+    ramp_steps = None
     XFADES = {"fade", "fadeblack", "fadewhite", "dissolve", "wipeleft", "wiperight", "wipeup", "wipedown", "slideleft",
               "slideright", "slideup", "slidedown", "smoothleft", "smoothright", "smoothup", "smoothdown", "circleopen",
               "circleclose", "radial", "zoomin", "hblur", "pixelize", "distance", "squeezeh", "squeezev", "hlslice",
               "hrslice", "diagtl", "diagbr", "rectcrop", "circlecrop", "fadegrays", "coverleft", "coverright",
               "revealleft", "revealright"}
 
-KNOWN_KEYS = {"output", "clips", "grade", "look", "audio", "captions", "texts", "overlays", "sfx"}
+KNOWN_KEYS = {"output", "clips", "grade", "look", "audio", "captions", "texts", "overlays", "sfx",
+              "versions", "cover", "logo", "brand"}  # T22 export (versions, cover), T10 brand kit (logo, brand)
 ASPECT_SIZE = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "4:5": (1080, 1350)}
 # Vertical safe zone for text centres when no platform profile says otherwise (9:16: platform UI covers the top ~12%
 # and the bottom ~20%). data/platforms.json, when present, wins.
@@ -48,6 +50,7 @@ UPSCALE_SOFT = 1.5     # above this, grain/sharpen make soft footage worse
 REUSE_MAX_USES = 2     # the same source moment used more than this -> warning
 REUSE_SHARE = 0.30     # more than this share of the output reused -> warning
 EPS = 0.05             # seconds of slack for in/out against the probed duration
+JL_MAX = 1.5           # audio_lead / audio_tail (J/L cuts) longer than this sound like a mistake
 
 
 # ---------------------------------------------------------------- job helpers (shared with tools/preflight.py)
@@ -71,6 +74,18 @@ def target_seconds(job: dict | None) -> float | None:
     if m and 3 <= float(m.group(1)) <= 600:
         return float(m.group(1))
     return None
+
+
+def brief_seconds(job_dir: Path) -> float | None:
+    """The approved creative brief's honest length (plan/creative_brief.json, approved and not skipped), if any."""
+    b = read_json(Path(job_dir) / "plan" / "creative_brief.json") or {}
+    if not isinstance(b, dict) or not b.get("approved") or b.get("skipped"):
+        return None
+    try:
+        t = float((b.get("length") or {}).get("recommended_seconds") or 0)
+    except (TypeError, ValueError):
+        return None
+    return t if t > 0 else None
 
 
 def output_size(job: dict | None, plan: dict | None = None) -> tuple[int, int]:
@@ -229,12 +244,20 @@ def check_clips(job: Path, plan: dict, W: int, H: int, r: Report, probe) -> dict
                 if sd and not is_img and b > sd + EPS:
                     r.err(f"{lab}: out {b} is past the end of the source ({sd:.2f} s)")
                 d = (b - a) / speed
+                if c.get("speed_ramp") is not None:
+                    d = check_ramp(c, lab, a, b, r, d)
         if d is not None:
             if d <= 0.04:
                 r.err(f"{lab}: plays for {d:.3f} s; a clip must last more than 0.04 s")
             elif d < 0.2:
                 r.warn(f"{lab}: plays for only {d:.2f} s (under 0.2 s reads as a glitch unless it is a deliberate flash)")
         durs.append(d)
+        if c.get("input_lut"):
+            lut = job_path(job, c.get("input_lut"))
+            if lut is None or lut.suffix.lower() != ".cube":
+                r.err(f"{lab}: input_lut must be a .cube file (the camera maker's conversion LUT), got {c.get('input_lut')!r}")
+            elif not lut.exists():
+                r.err(f"{lab}: input_lut not found: {c.get('input_lut')}")
         z = c.get("zoom") or {}
         if not isinstance(z, dict):
             r.err(f"{lab}: zoom must be an object {{from, to}}")
@@ -281,7 +304,73 @@ def check_clips(job: Path, plan: dict, W: int, H: int, r: Report, probe) -> dict
                 starts.append(L - T)
                 L = L + durs[i] - T
         tl = [{"i": i, "src": c.get("src"), "start": round(starts[i], 3), "dur": round(durs[i], 3)} for i, c in enumerate(clips)]
+    check_jl(job, clips, durs, r, probe)
     return {"duration": round(L, 3), "clips": tl, "upscale": upscale}
+
+
+def check_ramp(c: dict, lab: str, a: float, b: float, r: Report, d: float) -> float:
+    """clips[].speed_ramp [{t, speed}]: shape and limits; returns the clip's output length as render_edl lays it out
+    (the integral of 1/speed over the source range), or the constant-speed length when the ramp is unusable."""
+    pts = c.get("speed_ramp")
+    if not isinstance(pts, list) or len(pts) < 2:
+        r.err(f"{lab}: speed_ramp must be a list of at least 2 points {{t, speed}}")
+        return d
+    span = b - a
+    for k, p in enumerate(pts):
+        if not isinstance(p, dict) or num(p.get("t")) is None or num(p.get("speed")) is None:
+            r.err(f"{lab}: speed_ramp[{k}] needs numeric t (seconds into the clip's source range) and speed")
+            return d
+        if not 0.05 <= num(p["speed"]) <= 16:
+            r.err(f"{lab}: speed_ramp[{k}].speed must be 0.05-16, got {p['speed']!r}")
+        if not -EPS <= num(p["t"]) <= span + EPS:
+            r.warn(f"{lab}: speed_ramp[{k}].t {num(p['t']):.2f} is outside the clip's source range (0-{span:.2f} s); it is clamped")
+    if c.get("speed") not in (None, 1, 1.0):
+        r.warn(f"{lab}: speed_ramp replaces speed ({c.get('speed')}); speed is ignored")
+    steps = ramp_steps(c) if ramp_steps else None
+    return sum((y - x) / v for x, y, v in steps) if steps else d
+
+
+def check_jl(job: Path, clips: list, durs: list, r: Report, probe):
+    """J/L cuts (audio_lead / audio_tail): limits, room in the neighbouring shot, and source sound to borrow."""
+    n = len(clips)
+    for i, c in enumerate(clips):
+        if not isinstance(c, dict):
+            continue
+        lab = clip_label(i, c)
+        for key in ("audio_lead", "audio_tail"):
+            if c.get(key) is None:
+                continue
+            v = num(c.get(key))
+            if v is None or v < 0:
+                r.err(f"{lab}: {key} must be seconds >= 0, got {c.get(key)!r}")
+                continue
+            if not v:
+                continue
+            if v > JL_MAX:
+                r.warn(f"{lab}: {key} {v:.2f} s is long (J/L cuts usually run 0.2-{JL_MAX} s)")
+            if c.get("speed_ramp"):
+                r.warn(f"{lab}: {key} is ignored on a speed-ramped clip")
+                continue
+            if key == "audio_lead" and i == 0:
+                r.warn(f"{lab}: audio_lead on the first clip has no cut before it; it is ignored")
+                continue
+            if key == "audio_tail" and i == n - 1:
+                r.warn(f"{lab}: audio_tail on the last clip has no cut after it; it is ignored")
+                continue
+            nb = durs[i - 1] if key == "audio_lead" else durs[i + 1]
+            if nb is not None and v > nb:
+                r.warn(f"{lab}: {key} {v:.2f} s is longer than the {'previous' if key == 'audio_lead' else 'next'} shot ({nb:.2f} s); the audio edit is clamped")
+            src = job_path(job, c.get("src"))
+            info = probe(src) if src is not None and src.exists() else {}
+            if info and info.get("has_audio") is False:
+                r.warn(f"{lab}: {key} borrows sound from a source with no sound track (silence fills it)")
+                continue
+            speed = num(c.get("speed", 1.0), 1.0) or 1.0
+            a, b, sd = num(c.get("in")), num(c.get("out")), info.get("duration")
+            if key == "audio_lead" and a is not None and v * speed > a + EPS:
+                r.warn(f"{lab}: audio_lead {v:.2f} s needs source sound before in {a:.2f} s; the first {v - a / speed:.2f} s are silent")
+            if key == "audio_tail" and b is not None and sd and v * speed > sd - b + EPS:
+                r.warn(f"{lab}: audio_tail {v:.2f} s needs source sound after out {b:.2f} s (the source ends at {sd:.2f} s); the rest is silent")
 
 
 def check_reuse(clips: list, r: Report, out_len: float) -> dict:
@@ -374,6 +463,23 @@ def check_tracks(job: Path, plan: dict, L: float, W: int, H: int, jobj: dict | N
                 r.err(f"audio.music_start {ms} is past the end of the track ({md:.1f} s)")
             elif md and L and md - ms < L - 0.5:
                 r.warn(f"the music runs out {L - (md - ms):.1f} s before the edit ends (track {md:.1f} s from {ms:.1f} s)")
+    vo = au.get("voiceover")
+    if vo is not None:
+        if not isinstance(vo, dict):
+            r.err("audio.voiceover must be an object {src, start, gain_db, draft}")
+        else:
+            f = job_path(job, vo.get("src"))
+            if f is None or not f.exists():
+                r.err(f"audio.voiceover.src not found: {vo.get('src')} (the final render fails without it)")
+            elif L:
+                vd = probe(f).get("duration") or 0
+                st = num(vo.get("start", 0), 0)
+                if st < 0:
+                    r.err(f"audio.voiceover.start must be >= 0, got {vo.get('start')!r}")
+                elif vd and st + vd > L + 0.5:
+                    r.warn(f"the voice-over runs {st + vd - L:.1f} s past the end of the edit ({L:.1f} s): it is cut there")
+            if vo.get("draft"):
+                r.warn("audio.voiceover is the DRAFT voice (tools/draft_vo.py): replace it with a real recording before publishing (ad exports are blocked)")
     cap = plan.get("captions") or {}
     if isinstance(cap, dict) and cap.get("enabled"):
         if cap.get("file"):
@@ -420,6 +526,30 @@ def check_look(job: Path, plan: dict, upscale: list, r: Report):
         r.warn(f"look.grain/look.sharpen on footage upscaled {worst:.2f}x: grain and sharpening make soft upscaled footage look worse; set both to 0")
 
 
+def check_extras(plan: dict, r: Report):
+    """Top-level keys read by the export step (versions, cover) and the brand kit (brand, logo): shapes only."""
+    v = plan.get("versions")
+    if v is not None:
+        if not isinstance(v, list):
+            r.err("`versions` must be a list of {name, platform, aspect, overrides}")
+        else:
+            names = [x.get("name") for x in v if isinstance(x, dict)]
+            if len(names) != len(v) or not all(isinstance(n, str) and n.strip() for n in names):
+                r.err("every entry of `versions` needs a name")
+            elif len(set(names)) != len(names):
+                r.err("`versions` names must be unique (each becomes output/versions/<name>.mp4)")
+            for x in v:
+                if isinstance(x, dict) and x.get("aspect") and x["aspect"] not in ASPECT_SIZE:
+                    r.err(f"versions '{x.get('name')}': aspect must be one of {', '.join(ASPECT_SIZE)}, got {x['aspect']!r}")
+    cov = plan.get("cover")
+    if cov is not None and not (isinstance(cov, dict) and (cov.get("t") is None or (num(cov.get("t")) is not None and num(cov["t"]) >= 0))):
+        r.err("`cover` must be an object {t: seconds into the edit}")
+    if "brand" in plan and not isinstance(plan["brand"], bool):
+        r.err("`brand` must be true or false (false ignores the brand kit for this plan)")
+    if "logo" in plan and not (plan["logo"] is False or isinstance(plan["logo"], dict)):
+        r.err("`logo` must be false (no logo) or an object {placement, start, end, max_width}")
+
+
 def validate(job: Path, plan_path: Path | None = None, target: float | None = None) -> dict:
     r = Report()
     jobj = read_json(job / "job.json") or {}
@@ -434,6 +564,7 @@ def validate(job: Path, plan_path: Path | None = None, target: float | None = No
                 near = difflib.get_close_matches(k, sorted(KNOWN_KEYS), 1, 0.75)
                 if near:
                     r.warn(f"unknown key '{k}' (did you mean '{near[0]}'? the renderer ignores '{k}')")
+        check_extras(plan, r)
         cache: dict = {}
 
         def probe(p: Path) -> dict:
@@ -449,7 +580,7 @@ def validate(job: Path, plan_path: Path | None = None, target: float | None = No
         zone = check_tracks(job, plan, L, W, H, jobj, r, probe)
         check_look(job, plan, res["upscale"], r)
         stats = check_reuse(plan.get("clips") or [], r, L)
-        want = target or target_seconds(jobj)
+        want = target or brief_seconds(job) or target_seconds(jobj)
         if want and L and abs(L - want) > max(1.0, 0.1 * want):
             r.warn(f"the edit is {L:.1f} s; the target is {want:.0f} s")
         stats.update(output_seconds=L, target_seconds=want, shots=len(plan.get("clips") or []),

@@ -21,7 +21,7 @@ The approved file has `"approved": true` and the user's choices; the edit-planne
 | `hooks[3]` | `{id: h1-h3, line, visual, why, footage_refs[]}`; `chosen_hook` = the pick |
 | `beats[]` | `{id, purpose, seconds, footage_refs[], gap, gap_note}` in order; seconds sum to the recommended length |
 | `on_screen_text[]` | planned text lines (none when the brief forbids text) |
-| `vo_script` | sized at about 2.5 words per second, or `""` |
+| `vo_script` | sized at about 150 words per minute (2.5 words per second, pauses included: 60 words is about 24 s), one line per beat, or `""`. Each line becomes a timed segment of the optional draft voice (`tools/draft_vo.py --brief <job>`, run by the orchestrator after gate 1 when the user ticks "Make a draft voice-over", never by Claude) |
 | `cta` | `{line, at_seconds, how}`: exactly one |
 | `music_need` | the user's own licensed track, clip sound or library SFX; never a download |
 | `coverage` | `covered[]`, `gaps[{beat, missing}]` |

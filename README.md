@@ -54,18 +54,38 @@ powershell -File scripts\start.ps1
 ```
 `Check setup` in the UI (or `cd orchestrator && npm run doctor`) shows anything missing.
 
+## Draft voice-over (optional)
+
+The draft voice runs in its own Python environment so the main `.venv` stays small (wheels only, nothing compiles):
+```bash
+<the same python3.12 as .venv>/bin/python3.12 -m venv .venv-tts      # see .venv/pyvenv.cfg for the interpreter
+.venv-tts/bin/python -m pip install --only-binary=:all: -r requirements-tts.txt
+.venv-tts/bin/python tools/draft_vo.py --setup                        # downloads the model once (~92 + 28 MB)
+```
+StyleForge never downloads the model itself: until `--setup` has run, the brief gate tells you to run it, and
+**Check setup** lists the draft voice as optional. Licences: Kokoro-82M weights Apache-2.0; phonemizer and eSpeak NG
+are GPL-3.0 (installed locally, not redistributed); the output is a draft for timing, never a final voice.
+
 ## Using it
 
 1. **New edit** → Video or Photos → add your clips/photos (and music for video).
 2. Reference: paste a link, upload the reference file(s), or pick a saved style.
 3. Write what the edit should do (length, what to open/close on, keep voice-over…), pick format/length, captions.
+   **Platform**: Reels (default), Shorts, TikTok or Any, and tick **This is a paid ad** for ads. That picks the
+   profile in `data/platforms.json`: the safe zone for text, file and bitrate caps, length notes, and for ads the
+   stricter text zone and the music / draft-voice rights checks.
    **Creative brief first** is on by default (switch it off on the form, or "Skip the brief for new edits" later).
 4. **Footage check**: the clips are measured against your brief (resolution, length, HDR, sound). Problems show on
    the job page before any Claude usage; without the brief the job waits there (Continue / Add more footage).
 5. **Gate 1, the brief**: three hook options to pick from, the outline, one call to action, what your footage can't
    show and a list of shots to film, and an honest length (shorter than asked when the footage is short). Approve
-   (edit the text first if you like), add footage, write what to change, or skip it.
-6. When the strip reaches **Your OK** you see the plan table, stills and an animatic of the rough cut.
+   (edit the text first if you like), add footage, write what to change, or skip it. When the brief has a
+   voice-over script you can tick **Make a draft voice-over** and pick a voice: after you approve, it is spoken on
+   this computer (Kokoro, no Claude usage) into `work/vo_draft.wav`, the planner cuts to it, and it is mixed in
+   marked DRAFT. It is for timing only: replace it with your own recording before publishing (an ad cannot be
+   exported with it). See "Draft voice-over" below to set it up.
+6. When the strip reaches **Your OK** you see the plan table, stills and an animatic of the rough cut (a small
+   video with each shot's number and note burned in; plus the draft voice-over if you made one).
    Approve, or type changes ("start on the pour shot, fewer zooms") and Claude re-plans.
 7. The output appears with a player and download link, the QC checks and the critic's rubric. The critic's fixes
    are **notes**: accept or dismiss each, add your own at a time, then **Re-plan with accepted notes**.
@@ -98,6 +118,10 @@ reel yourself and upload the file.
   StyleForge never downloads music. Add-ons like HyperFrames render richer graphics onto the GRAPHICS track.
 
 ## Templates
+
+**Pick a start** on Home (or **Use a template** in New edit) offers ready-made intros and outros to put around your
+own footage. The form shows each field's limit and a fit estimate, plus the platform picker; for the brand templates
+(end card, lower third) an empty field shows your brand kit's value in grey and uses it at render time.
 
 A template is an original, ready-made motion design in `templates/<id>/` (a HyperFrames composition) with a few
 editable fields: title, tagline, end line, accent colour, plus a choice of 9:16, 16:9 or 1:1. You type your text and get
@@ -230,6 +254,7 @@ Third-party skills run code on your machine - read their SKILL.md/scripts before
 | `SF_BRIEF` | on | `off` skips the creative brief and gate 1 for every job (job option `brief: false` does it per job) |
 | `SF_PREFLIGHT_GATE` | on | `off` shows footage warnings without stopping (job option `preflight_gate: false`); the gate only stops jobs without the brief |
 | `SF_PY` | `.venv` python | Python command |
+| `SF_TTS_PY` | `.venv-tts/bin/python` | Python of the optional draft voice-over (`SF_KOKORO_DIR` points at another `models/kokoro/`) |
 | `SF_WHISPER_MODEL` | small | `base` (fast) … `large-v3` (accurate, best for Hindi/Hinglish) |
 | `SF_YTDLP_COOKIES_BROWSER` | – | e.g. `chrome`, for links that need a login |
 | `SF_TEMPLATES_DIR` | `templates/` | folder of ready-made templates (point it elsewhere for tests) |
@@ -288,14 +313,23 @@ Music comes only from your own tracks with a licence sidecar (`library/music/REA
 
 ## Brand kit
 
+**Brand kit** in the sidebar (`#/brand`; Home shows a reminder while the kit is the placeholder) edits every field
+below in a form with a live preview: upload a logo (PNG/WebP/SVG) and fonts (the `.ttf`/`.otf` together with its
+licence file), pick colours (a hex value or the name of another colour in the kit), and press **Save brand kit**.
+Problems come back next to their field and nothing is written until the kit is valid. While the shipped
+**placeholder kit** is in place, edits use only its fonts and colours as neutral defaults; saving from the page makes
+the kit yours (`placeholder: false`).
+
 One file, `brand/brand.json` (every field in `brand/README.md`; the brand-kit skill): name, tagline, colours, fonts
 (with their licence files in `brand/fonts/`), logo and placement, tone do/don't, CTA lines, intro cap, end card, caption
 style, loudness, per-platform overrides. `tools/brand.py` checks and resolves it (`--check`, `--summary --platform <id>`,
 `--template-props <template>`) and every tool, template and prompt reads it from there. The brief, plan, motion, studio
 and critic stages get a short brand note in their prompt and follow it over the reference's habits. A placeholder kit
 ships with the repo; with no file (or `SF_BRAND=none`, or job option `brand: false`) nothing changes.
-API: `GET /api/brand` (the resolved kit), `PUT /api/brand {brand}` (saved only if `brand.py --check` passes),
-`POST /api/brand/logo` / `POST /api/brand/font` (uploads into `brand/`, git-ignored).
+API: `GET /api/brand` (the resolved kit, and `raw` = the file as written), `PUT /api/brand {brand}` (saved only if
+`brand.py --check` passes), `POST /api/brand/logo` / `POST /api/brand/font` (uploads into `brand/`, git-ignored),
+`GET /api/brand/file?path=brand/...` (kit files for the preview). Other UI endpoints: `GET /api/platforms`
+(`data/platforms.json`), `GET /api/draft-voice` (is the draft voice set up, its voices).
 
 Two brand templates render with the kit: `templates/end-card` (CTA end card, appended as a clip with
 `render_template.py --clip`) and `templates/lower-third` (name strap, placed as an overlay with `--overlay`).

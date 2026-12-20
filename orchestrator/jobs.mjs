@@ -75,6 +75,7 @@ const ARTIFACTS = [
   ["photo_preview", "work/preview/before_after.jpg"],
   ["stills", "work/stills/stills_sheet.jpg"],
   ["animatic", "work/animatic.mp4"], // low-res rough cut with shot labels (orchestrator, after planning)
+  ["draft_vo", "work/vo_draft.wav"], // DRAFT voice-over (tools/draft_vo.py after gate 1; for timing only)
   ["qc_review", "qc/review.json"],
   ["qc_sheet", "qc/output_contact_sheet.jpg"],
   ["before_after", "output/before_after.jpg"],
@@ -176,6 +177,7 @@ export function readTemplate(id) {
     aspects: aspects.length ? aspects : TEMPLATE_ASPECTS.slice(),
     default_aspect: aspects.includes(t.default_aspect) ? t.default_aspect : (aspects[0] || TEMPLATE_ASPECTS[0]),
     tags: Array.isArray(t.tags) ? t.tags.filter((x) => typeof x === "string") : [],
+    brand: t.brand === true, // empty fields are filled from the brand kit (brand/brand.json) at render time
     fields,
     preview_url: templateFileUrl(id, t.preview),
     poster_url: templateFileUrl(id, t.poster),

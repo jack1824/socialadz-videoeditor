@@ -8,7 +8,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { ROOT, TOOLS, PY, PY_ABS, STYLES_DIR, MAX_FIX_ROUNDS, CRITIC_ENABLED, PREFLIGHT_GATE, BRIEF_ENABLED } from "./config.mjs";
+import { ROOT, TOOLS, PY, PY_ABS, PY_TTS, STYLES_DIR, MAX_FIX_ROUNDS, CRITIC_ENABLED, PREFLIGHT_GATE, BRIEF_ENABLED } from "./config.mjs";
+import { voiceProblem, cleanVoice } from "./voice.mjs";
 import { jobDir, readJob, updateJob, emit, readTemplate } from "./jobs.mjs";
 import { runClaudeStage } from "./claude.mjs";
 import { prompts } from "./prompts.mjs";
@@ -165,14 +166,16 @@ function toolCommand(script, args) {
   return [PY, path.isAbsolute(script) ? rel(script) : `tools/${script}`, ...args.map(rel)].join(" ");
 }
 
-function runTool(id, ctl, script, args) {
+// opts.python: another interpreter (the draft voice runs in .venv-tts)
+function runTool(id, ctl, script, args, opts = {}) {
   return new Promise((resolve, reject) => {
     const file = path.isAbsolute(script) ? script : path.join(TOOLS, script);
     const name = path.basename(script);
     if (!fs.existsSync(file)) return reject(new Error(`${name} is missing (${path.relative(ROOT, file) || file}) - this step's tool is not installed.`));
     args = args.map(String);
     emit(id, { type: "tool", who: "orchestrator", name, detail: args.map((a) => (a.startsWith(ROOT) ? path.relative(ROOT, a) : a)).join(" ") });
-    const child = spawn(PY_ABS, [file, ...args], { cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+    const py = opts.python || PY_ABS;
+    const child = spawn(py, [file, ...args], { cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
     ctl.child = child;
     // Progress: exact repeats dropped; within one step at most one event per PROGRESS_EVERY_MS (a per-frame
     // reporter would otherwise flood events.jsonl). The newest held-back line goes out when the wait is over.
@@ -201,7 +204,7 @@ function runTool(id, ctl, script, args) {
       const line = String(d).trim();
       if (line && !/Warning|warn\(/i.test(line)) emit(id, { type: "tool_log", text: line.slice(-300) });
     });
-    child.on("error", (e) => reject(new Error(`could not start ${PY}: ${e.message}`)));
+    child.on("error", (e) => reject(new Error(`could not start ${opts.python || PY}: ${e.message}`)));
     child.on("close", (code) => {
       ctl.child = null;
       const out = reader.end();
@@ -456,6 +459,7 @@ async function claudeStage(id, ctl, stage, ctx) {
     notesFromReview(dir, out, { render: fs.existsSync(outFile) ? fs.statSync(outFile).mtime.toISOString() : null });
   }
   if (stage === "brief" && out) writeBrief(dir, { ...out, approved: false, skipped: false, at: new Date().toISOString() });
+  if (stage === "plan") applyDraftVoice(id); // T26: the draft voice-over the user asked for at gate 1
   const resolved = stage === "plan" && out?.notes_addressed?.length ? resolveNotes(dir, out.notes_addressed) : [];
   if (resolved.length) emit(id, { type: "info", text: `Notes addressed by the plan: ${resolved.join(", ")}` });
   updateJob(id, (j) => {
@@ -936,7 +940,63 @@ function continueFromBrief(id, choices = {}) {
     emit(id, { type: "info", text: choices.skip ? "Brief skipped - planning from your text." : `Brief approved (hook ${next.chosen_hook}, ${next.length?.recommended_seconds ?? "?"} s) - planning.` });
   }
   updateJob(id, (j) => { if (j.preflight) j.preflight.ack = j.preflight.sig; });
-  enqueue(id, (ctl) => runPre(id, ctl, "plan"));
+  const voice = !choices.skip && choices.draft_vo && String(brief?.vo_script || "").trim() ? cleanVoice(choices.draft_vo.voice) : null;
+  enqueue(id, async (ctl) => {
+    if (voice) await draftVoiceStep(id, ctl, voice);
+    await runPre(id, ctl, "plan");
+  });
+}
+
+// ---------- draft voice-over (T26; local, no Claude) ----------
+// After gate 1, when the user ticked "Make a draft voice-over": .venv-tts/bin/python tools/draft_vo.py --brief <job>
+// writes work/vo_draft.wav (+ .json with the line times). Failing never stops the edit: the log says why and how to
+// set it up. The planner is told about the file, and the orchestrator adds plan.audio.voiceover once if it did not.
+async function draftVoiceStep(id, ctl, voice) {
+  updateJob(id, (j) => {
+    j.status = "running";
+    j.stage = "draft_vo";
+    j.history = [...(j.history || []), { stage: "draft_vo", startedAt: new Date().toISOString() }];
+  });
+  emit(id, { type: "stage", stage: "draft_vo" });
+  const dir = jobDir(id);
+  try {
+    if (!PY_TTS) throw Object.assign(new Error("draft voice not set up"), { result: { error: "" } });
+    const r = await runTool(id, ctl, "draft_vo.py", ["--brief", dir, "--voice", voice], { python: PY_TTS });
+    const src = r.plan_patch?.audio?.voiceover?.src || "work/vo_draft.wav";
+    updateJob(id, (j) => {
+      j.draft_vo = { src, voice, duration: r.duration ?? null, words_per_minute: r.words_per_minute ?? null, lines: (r.lines || []).length,
+        plan_patch: r.plan_patch || { audio: { voiceover: { src, draft: true, start: 0, gain_db: 0, voice, engine: "kokoro" } } }, applied: false, at: new Date().toISOString() };
+    });
+    emit(id, { type: "info", text: `Draft voice-over made on this computer: ${src} (${r.duration ?? "?"} s, voice ${voice}). It is for timing only - replace it with your own recording before publishing.` });
+  } catch (e) {
+    if (ctl.abort.signal.aborted) throw e;
+    const why = voiceProblem(e.result?.error || e.message);
+    updateJob(id, (j) => { j.draft_vo = { error: why, voice, at: new Date().toISOString() }; });
+    emit(id, { type: "error", text: `No draft voice-over: ${why} Planning goes on without it.` });
+  }
+  updateJob(id, (j) => {
+    const h = j.history[j.history.length - 1];
+    if (h && !h.endedAt) h.endedAt = new Date().toISOString();
+  });
+}
+
+// Once per draft: when the plan has no voice-over yet, add the draft's plan_patch (audio.voiceover, draft: true).
+export function applyDraftVoice(id) {
+  const job = readJob(id);
+  const d = job.draft_vo;
+  if (!d?.src || d.applied) return false;
+  const file = path.join(jobDir(id), "plan", "edit_plan.json");
+  const plan = readJson(file);
+  if (!plan) return false;
+  let added = false;
+  if (!plan.audio?.voiceover?.src && fs.existsSync(path.join(jobDir(id), d.src))) {
+    plan.audio = { ...(plan.audio || {}), voiceover: { ...(d.plan_patch?.audio?.voiceover || { src: d.src, draft: true, start: 0, gain_db: 0, voice: d.voice, engine: "kokoro" }) } };
+    fs.writeFileSync(file, JSON.stringify(plan, null, 2));
+    added = true;
+    emit(id, { type: "info", text: `Added the draft voice-over (${d.src}) to the plan as audio.voiceover (draft).` });
+  }
+  updateJob(id, (j) => { if (j.draft_vo) j.draft_vo.applied = true; });
+  return added;
 }
 
 function continueFromPreflight(id) {
@@ -951,7 +1011,7 @@ export function approve(id, body = {}) {
   const job = readJob(id);
   const type = job.type;
   if (atPreflightGate(job)) return continueFromPreflight(id);
-  if (atBriefGate(job)) return continueFromBrief(id, body?.brief ? { ...body.brief, skip: !!body.skip_brief } : { skip: !!body?.skip_brief });
+  if (atBriefGate(job)) return continueFromBrief(id, { ...(body?.brief || {}), skip: !!body?.skip_brief, draft_vo: body?.draft_vo || null });
   // Starter timelines ("Open studio now") finish the way the studio does: approve runs the studio's Render final
   // (render_edl.py assemble + captions + finish, local, no Claude), and the job is done once output/final.mp4
   // exists. The Claude render/review stages never run for them.

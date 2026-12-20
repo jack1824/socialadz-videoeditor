@@ -68,3 +68,13 @@ export const PY = (() => {
 
 // Absolute form for spawning processes from any working directory.
 export const PY_ABS = PY.includes("/") || PY.includes("\\") ? path.resolve(ROOT, PY) : PY;
+
+// Draft voice-over (T26, optional): tools/draft_vo.py runs in its own venv (.venv-tts, requirements-tts.txt) with the
+// Kokoro model in models/kokoro/. SF_TTS_PY points at another interpreter (tests, a shared checkout). null = not set
+// up. The server never downloads the model: the user runs TTS_SETUP_COMMAND once in a terminal.
+export const PY_TTS = (() => {
+  if (process.env.SF_TTS_PY) return path.resolve(ROOT, process.env.SF_TTS_PY);
+  const p = path.join(ROOT, ".venv-tts", "bin", "python");
+  return fs.existsSync(p) ? p : null;
+})();
+export const TTS_SETUP_COMMAND = ".venv-tts/bin/python tools/draft_vo.py --setup";

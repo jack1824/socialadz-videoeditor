@@ -27,6 +27,12 @@ coordinator), load only their stage's skills (`orchestrator/stages.mjs`; don't l
 structured result (`orchestrator/schemas/`). Of the third-party add-ons, job sessions reach only HyperFrames,
 lower-thirds and animation-principles (motion pass); the rest are for interactive sessions (`addon-router`).
 
+The UI's main pages: Home, New edit (platform picker Reels / Shorts / TikTok / Any + "paid ad" ->
+`options.platform` / `options.ad`), the job page (gate 1 with an optional draft voice-over, the approval panel with
+stills, animatic and plan) and **Brand kit** (`#/brand`, a form over `brand/brand.json`). A draft voice-over the user
+asked for is `work/vo_draft.wav` (`job.draft_vo`, made by the orchestrator with `.venv-tts` after gate 1, never by
+Claude): keep it in the plan as `audio.voiceover` with `draft: true` and never present it as a final voice.
+
 The UI's **Studio** (`#/studio/<id>`) is a multi-track timeline over `plan/edit_plan.json`: VIDEO, EFFECTS, TEXT,
 GRAPHICS, SFX, MUSIC, CLIP AUDIO. The user edits the plan there by hand and can ask Claude for changes; requests
 arrive as a `studio` stage (see the timeline-edit skill) - change only what was asked and keep their manual edits.

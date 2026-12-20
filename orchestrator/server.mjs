@@ -10,7 +10,8 @@ import { startJob, approve, revise, cancel, resume, markInterrupted, isStarterJo
 import { runDoctor } from "./doctor.mjs";
 import { mountStudio } from "./studio.mjs";
 import { readNotes, addNote, setNoteStatus } from "./notes.mjs";
-import { brandTool, saveBrand } from "./brand.mjs";
+import { brandTool, saveBrand, BRAND_FILE } from "./brand.mjs";
+import { draftVoiceStatus } from "./voice.mjs";
 
 // Platform profiles (data/platforms.json, platform-profiles skill): the New edit choice is one of the organic ids;
 // `ad: true` picks its *_ad twin. Unknown ids fall back to the file's default (render-qc follow-up 5).
@@ -162,7 +163,9 @@ app.post("/api/jobs/:id/approve", (req, res) => {
   if (j.status !== "awaiting_approval") return res.status(409).json({ error: `job is ${j.status}` });
   // at gate 1 the body carries the user's brief choices: {brief: {chosen_hook, hooks: {h1..h3}, cta_line, recommended_seconds}, skip_brief}
   const b = req.body && typeof req.body === "object" ? req.body : {};
-  approve(j.id, { brief: b.brief && typeof b.brief === "object" ? b.brief : undefined, skip_brief: b.skip_brief === true });
+  // draft_vo: {voice} = "Make a draft voice-over" was ticked (T26; runs locally after the brief is approved)
+  const draftVo = b.draft_vo && typeof b.draft_vo === "object" && !Array.isArray(b.draft_vo) ? { voice: String(b.draft_vo.voice || "").slice(0, 40) } : undefined;
+  approve(j.id, { brief: b.brief && typeof b.brief === "object" ? b.brief : undefined, skip_brief: b.skip_brief === true, draft_vo: draftVo });
   res.json({ ok: true });
 });
 
@@ -254,7 +257,13 @@ app.get("/api/templates", (req, res) => res.json(listTemplates()));
 app.get("/api/templates/:id", (req, res) => {
   const t = readTemplate(req.params.id);
   if (!t) return res.status(404).json({ error: "no such template" });
-  res.json({ ...t, defaults: templateDefaults(t.id) });
+  // brand-aware templates ("brand": true): what each empty field becomes from the brand kit, for the form's placeholders
+  let brandProps = null;
+  if (t.brand === true) {
+    const r = brandTool(["--template-props", t.id]);
+    if (r.status === 0 && r.json?.props) brandProps = Object.fromEntries(Object.entries(r.json.props).filter(([k]) => !k.startsWith("_")));
+  }
+  res.json({ ...t, defaults: templateDefaults(t.id), brand_props: brandProps });
 });
 
 // Any file inside one template folder (previews, posters, fonts for text measuring). Range works via sendFile.
@@ -296,6 +305,10 @@ app.get("/api/jobs/:id/events", (req, res) => {
 
 app.get("/api/doctor", async (req, res) => res.json(await runDoctor()));
 
+// Draft voice-over (T26): is the local Kokoro voice set up, and which voices does it have. Never downloads: when the
+// model is missing, `message` tells the user the one command to run in a terminal.
+app.get("/api/draft-voice", async (req, res) => res.json(await draftVoiceStatus({ fresh: req.query.fresh === "1" })));
+
 // Platform profiles for the New edit picker and the studio's safe-zone guide (data/platforms.json as it is).
 app.get("/api/platforms", (req, res) => res.json(platformCatalogue()));
 
@@ -303,9 +316,21 @@ app.get("/api/platforms", (req, res) => res.json(platformCatalogue()));
 // GET -> the resolved brand ({brand: null} without one); PUT {brand} -> brand.py --check on a temp copy, saved only when
 // valid (400 with its errors otherwise); POST /api/brand/logo|font -> uploads into brand/logo or brand/fonts/uploads
 // (git-ignored); the page then sets logo.file / fonts.<role>.file + licence and PUTs the brand.
+// `raw` is brand/brand.json as written (the Brand page edits it; `brand` is the resolved kit with absolute paths and
+// *_hex values), also when the file has problems (400 with brand.py's errors), so the page can show and fix them.
 app.get("/api/brand", (req, res) => {
   const r = brandTool([]);
-  res.status(r.status === 0 ? 200 : 400).json(r.json);
+  let raw = null;
+  try { raw = JSON.parse(fs.readFileSync(BRAND_FILE, "utf8")); } catch {}
+  res.status(r.status === 0 ? 200 : 400).json({ ...r.json, raw });
+});
+// Files of the kit (logo, fonts) for the Brand page's preview: inside brand/ only.
+app.get("/api/brand/file", (req, res) => {
+  const base = path.join(ROOT, "brand");
+  const p = path.resolve(ROOT, String(req.query.path || ""));
+  if (!p.startsWith(base + path.sep) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) return res.sendStatus(404);
+  if (!fs.realpathSync(p).startsWith(fs.realpathSync(base) + path.sep)) return res.sendStatus(404);
+  res.sendFile(p, { headers: { "Cache-Control": "no-cache" } });
 });
 app.put("/api/brand", (req, res) => {
   const r = saveBrand(req.body?.brand);
@@ -333,7 +358,8 @@ app.post("/api/brand/:kind(logo|font)", brandUpload.array("files", 4), (req, res
 
 mountStudio(app, getJobOr404);
 
-app.use(express.static(UI_DIR));
+// no-cache: the browser revalidates (ETag) so an updated UI is never run from a stale cached copy
+app.use(express.static(UI_DIR, { setHeaders: (res) => res.setHeader("Cache-Control", "no-cache") }));
 
 // Mark jobs that were running when the server last stopped.
 listJobs().forEach(markInterrupted());
