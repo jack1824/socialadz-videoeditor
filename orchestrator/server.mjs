@@ -333,7 +333,8 @@ app.post("/api/brand/:kind(logo|font)", brandUpload.array("files", 4), (req, res
 
 mountStudio(app, getJobOr404);
 
-app.use(express.static(UI_DIR));
+// no-cache: the browser revalidates (ETag) so an updated UI is never run from a stale cached copy
+app.use(express.static(UI_DIR, { setHeaders: (res) => res.setHeader("Cache-Control", "no-cache") }));
 
 // Mark jobs that were running when the server last stopped.
 listJobs().forEach(markInterrupted());

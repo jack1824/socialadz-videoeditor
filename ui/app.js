@@ -980,7 +980,7 @@ const pfWarn = (job) => (job.preflight?.warnings || []).filter((w) => w.severity
 function preflightList(job) {
   const ws = [...(job.preflight?.warnings || [])].sort((a, b) => (a.severity === "warn" ? 0 : 1) - (b.severity === "warn" ? 0 : 1));
   if (!ws.length) return `<p class="hint">No problems found in your footage.</p>`;
-  return `<ul class="preflight">${ws.map((w) => `<li>${w.severity === "warn" ? "<strong>Check:</strong> " : ""}${esc(w.text)}</li>`).join("")}</ul>`;
+  return `<ul class="preflight">${ws.map((w) => `<li class="${w.severity === "warn" ? "warn" : "info"}">${w.severity === "warn" ? "<strong>Check:</strong> " : ""}${esc(w.text)}</li>`).join("")}</ul>`;
 }
 function preflightPanel(job) {
   if (!job.preflight) return "";
@@ -1044,6 +1044,7 @@ async function renderJob(job) {
       <h2 id="apH">Check the plan before rendering</h2>
       <p class="hint">${job.type === "photo" ? "One photo has been styled as a preview." : "Stills below show the look at key moments of a rough cut."} Approve to render, or describe what to change.</p>
       ${img(job, job.type === "photo" ? "photo_preview" : "stills", job.type === "photo" ? "Preview: before and after" : "Stills from the rough cut")}
+      ${job.type !== "photo" && job.artifacts.animatic ? `<figure class="animatic"><video class="out" controls muted playsinline preload="metadata" src="${fileUrl(job.id, job.artifacts.animatic.path)}&v=${job.artifacts.animatic.mtime}"></video><figcaption>Animatic: the rough cut with shot numbers and notes (small and fast to load; the final render is full quality)</figcaption></figure>` : ""}
       ${planMd ? `<div class="md">${md(planMd)}</div>` : ""}
       <div class="approve-row">
         <textarea id="fbText" rows="3" aria-label="What to change" placeholder="e.g. Start on the latte-art shot, fewer zooms, captions a bit higher"></textarea>

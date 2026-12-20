@@ -521,7 +521,12 @@ ul.notes { list-style: none; padding: 0; margin: 6px 0 10px; display: grid; gap:
 ul.notes li { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--panel2); font-size: .9rem; }
 ul.notes li .btn { margin-left: 8px; padding: 2px 10px; font-size: .8rem; }
 form.note-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: .88rem; }
+ul.preflight { list-style: none; padding: 0; margin: 6px 0 10px; display: grid; gap: 6px; }
+ul.preflight li { padding: 6px 10px; border-left: 3px solid var(--line-strong); font-size: .92rem; }
+ul.preflight li.warn { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); border-radius: 0 var(--radius-s) var(--radius-s) 0; }
 ul.preflight li strong { color: var(--warn); }
+.approval figure.animatic { margin-top: 12px; }
+.approval figure.animatic video.out { max-height: 60vh; width: auto; max-width: 100%; }
 
 /* T11: gate 1 (creative brief) */
 .brief-gate h3 { margin: 14px 0 6px; font-size: .95rem; }
