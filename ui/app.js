@@ -1059,7 +1059,7 @@ async function renderJob(job) {
       <h2 id="apH">Check the plan before rendering</h2>
       <p class="hint">${job.type === "photo" ? "One photo has been styled as a preview." : "Stills below show the look at key moments of a rough cut."} Approve to render, or describe what to change.</p>
       ${img(job, job.type === "photo" ? "photo_preview" : "stills", job.type === "photo" ? "Preview: before and after" : "Stills from the rough cut")}
-      ${job.type !== "photo" && job.artifacts.animatic ? `<figure class="animatic"><video class="out" controls muted playsinline preload="metadata" src="${fileUrl(job.id, job.artifacts.animatic.path)}&v=${job.artifacts.animatic.mtime}"></video><figcaption>Animatic: the rough cut with shot numbers and notes (small and fast to load; the final render is full quality)</figcaption></figure>` : ""}
+      ${job.type !== "photo" && job.artifacts.animatic ? `<figure class="animatic"><video class="out" controls muted playsinline preload="metadata" src="${fileUrl(job.id, job.artifacts.animatic.path)}&v=${job.artifacts.animatic.mtime}#t=0.8"></video><figcaption>Animatic: the rough cut with shot numbers and notes (small and fast to load; the final render is full quality)</figcaption></figure>` : ""}
       ${job.type !== "photo" && job.artifacts.draft_vo ? `<figure class="draft-audio"><audio controls preload="none" src="${fileUrl(job.id, job.artifacts.draft_vo.path)}&v=${job.artifacts.draft_vo.mtime}"></audio><figcaption><b class="draft-tag">DRAFT</b> voice-over made on this computer for timing; it is mixed in at the final render. Replace it with your own recording before publishing.</figcaption></figure>` : ""}
       ${planMd ? `<div class="md">${md(planMd)}</div>` : ""}
       <div class="approve-row">
