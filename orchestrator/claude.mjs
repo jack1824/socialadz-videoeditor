@@ -177,6 +177,12 @@ export function usageRecord({ stage, model, effort, budget, result, denials, ini
  * @param {number} [p.maxBudgetUsd]  explicit cap (tests); still limited by the job budget
  * @param {Function} [p.queryFn]  stand-in for the SDK's query() (tests)
  */
+/** Milliseconds without any SDK message before a stage counts as stalled (SF_STAGE_STALL_S, default 600). */
+export function stallMs() {
+  const n = Number(process.env.SF_STAGE_STALL_S);
+  return (Number.isFinite(n) && n > 0 ? n : 600) * 1000;
+}
+
 export async function runClaudeStage({ jobDir, stage, prompt, emit, abort, spentUsd = 0, maxBudgetUsd: forced, queryFn }) {
   const budget = stageBudget(stage, spentUsd); // throws BudgetError before anything starts
   if (forced != null) budget.maxBudgetUsd = Math.min(forced, budget.maxBudgetUsd);
@@ -189,7 +195,21 @@ export async function runClaudeStage({ jobDir, stage, prompt, emit, abort, spent
     emit({ type: "denied", stage, tool: d.tool, reason: d.reason, via: d.via });
   }, { denyScripts: stageInfo(stage).denyScripts || [] });
   emit({ type: "budget", stage, model, effort, max_budget_usd: budget.maxBudgetUsd, job_left_usd: budget.jobLeftUsd, limited_by: budget.limitedBy });
-  const q = query({ prompt, options: stageQueryOptions({ jobDir, stage, policy, abort, maxBudgetUsd: budget.maxBudgetUsd }) });
+  // Stall watchdog: a session that sends nothing for STALL_MS (default 10 min, SF_STAGE_STALL_S) is stopped. On
+  // 2026-12-21 a critic session went silent for 4 hours mid-run and the job waited the whole time.
+  const ac = new AbortController();
+  if (abort) {
+    if (abort.signal.aborted) ac.abort();
+    else abort.signal.addEventListener("abort", () => ac.abort(), { once: true });
+  }
+  let stalled = false;
+  let stallTimer = null;
+  const armStall = () => {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => { stalled = true; ac.abort(); }, stallMs());
+  };
+  const q = query({ prompt, options: stageQueryOptions({ jobDir, stage, policy, abort: ac, maxBudgetUsd: budget.maxBudgetUsd }) });
+  armStall();
 
   let result = null;
   let init = null;
@@ -197,6 +217,7 @@ export async function runClaudeStage({ jobDir, stage, prompt, emit, abort, spent
   const finish = () => usageRecord({ stage, model, effort, budget, result, denials, init });
   try {
     for await (const m of q) {
+      armStall();
       if (m.type === "system" && m.subtype === "init") {
         init ||= m;
         emit({ type: "session", stage, effort, ...sessionInfo(m) });
@@ -226,12 +247,17 @@ export async function runClaudeStage({ jobDir, stage, prompt, emit, abort, spent
       }
     }
   } catch (e) {
+    clearTimeout(stallTimer);
+    if (stalled) {
+      throw Object.assign(new Error(`Claude stopped responding in the '${stage}' stage (nothing for ${Math.round(stallMs() / 60000)} min), so it was stopped. Press Resume to run it again.`), { usage: finish(), subtype: "stalled" });
+    }
     // The SDK also throws after an error result ("Reached maximum budget ..."): report our own message for it.
     if (!(result && result.subtype !== "success")) {
       e.usage = finish(); // aborted or crashed: keep whatever was reported
       throw e;
     }
   }
+  clearTimeout(stallTimer);
   const usage = finish();
   if (!result) throw Object.assign(new Error("Claude session ended without a result"), { usage });
   if (result.subtype !== "success") {

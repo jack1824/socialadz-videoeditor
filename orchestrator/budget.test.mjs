@@ -125,3 +125,26 @@ test("a successful stage returns its usage; a stage with no budget left never ca
   );
   assert.equal(called, false);
 });
+
+test("stall watchdog: a session that goes silent is stopped with a clear message (no hours-long hang)", async () => {
+  const job = path.join(ROOT, "workspace", "jobs", "zz-test-stall");
+  const prev = process.env.SF_STAGE_STALL_S;
+  process.env.SF_STAGE_STALL_S = "0.3";
+  // yields init, then waits forever unless the abort controller fires (like a stalled API stream)
+  const silentQuery = ({ options }) => (async function* () {
+    yield init;
+    await new Promise((resolve, reject) => {
+      options.abortController.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    });
+  })();
+  const t0 = Date.now();
+  try {
+    await assert.rejects(
+      runClaudeStage({ jobDir: job, stage: "review", prompt: "x", emit: () => {}, abort: new AbortController(), queryFn: silentQuery }),
+      (e) => /stopped responding in the 'review' stage/.test(e.message) && e.subtype === "stalled" && e.usage?.stage === "review",
+    );
+    assert.ok(Date.now() - t0 < 5000, "stopped quickly");
+  } finally {
+    if (prev === undefined) delete process.env.SF_STAGE_STALL_S; else process.env.SF_STAGE_STALL_S = prev;
+  }
+});
