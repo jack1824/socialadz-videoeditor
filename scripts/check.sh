@@ -32,7 +32,8 @@ for f in orchestrator/*.mjs ui/*.js; do node --check "$f" || { echo "FAIL syntax
 echo "== node tests"
 for f in orchestrator/*.test.mjs orchestrator/tests/*.test.mjs; do
   [ -e "$f" ] || continue
-  node --test "$f" >/tmp/sf_node_test.log 2>&1 && echo "ok $f" || { echo "FAIL $f"; tail -30 /tmp/sf_node_test.log; fail=1; }
+  log="${TMPDIR:-/tmp}/sf_check_$(basename "$f" .mjs).log"
+  node --test "$f" >"$log" 2>&1 && echo "ok $f" || { echo "FAIL $f (full log: $log)"; grep -A25 "^not ok" "$log" | head -60; fail=1; }
 done
 echo "== python tests"
 "$PY" -m unittest discover -s tests -p 'test_*.py' -q || fail=1

@@ -57,6 +57,8 @@ Field notes
 - `flash: true` = white flash into the clip (0.12 s). Use where the reference has `flash_frames_at`.
 - `zoom` = smooth punch-in/out across the clip (1.0 = no zoom). Fast "punch" on an emphasis word: a short clip with from 1.0 → to 1.15.
 - `focus_x/focus_y` (0..1) choose the crop window when aspect changes (0 = left/top). Aim at the subject you saw.
+- `zoom.x/zoom.y` (0..1, default 0.5) anchor a zoom/punch-in: `x` 0.2 keeps the left of the frame and crops more from the
+  right (use it to push an edge distraction out of a punch-in; `focus_x` does not move a zoom).
 - Subject finding (Apple Vision, local, about 1.3 s per 10 s of 1080p): `<python> tools/find_subject.py --job <job>
   --write-plan` checks every clip whose shape differs from the output and writes `focus_x/focus_y` for a still subject
   or `focus_path` for a moving one (`focus_from: "find_subject"`; the old plan is kept as

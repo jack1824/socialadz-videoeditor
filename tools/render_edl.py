@@ -395,8 +395,14 @@ def segment_filters(c: dict, is_img: bool, W: int, H: int, F: int, D: float,
     ]
     if abs(z0 - 1) > 1e-3 or abs(z1 - 1) > 1e-3:
         Z = f"({z0:.4f}+({z1 - z0:.4f})*min(t/{D:.4f},1))"
+        # zoom.x / zoom.y (0..1, default 0.5 = centre) anchor the zoom: x 0.2 keeps the left side and crops more
+        # from the right (e.g. to push a bystander at the right edge out of frame)
+        zx = min(1.0, max(0.0, float(z.get("x", 0.5))))
+        zy = min(1.0, max(0.0, float(z.get("y", 0.5))))
+        cx = f"'(iw-{W})/2'" if abs(zx - 0.5) < 1e-6 else f"'(iw-{W})*{zx:.4f}'"
+        cy = f"'(ih-{H})/2'" if abs(zy - 0.5) < 1e-6 else f"'(ih-{H})*{zy:.4f}'"
         vf += [f"scale=w='trunc({W}*{Z}/2)*2':h='trunc({H}*{Z}/2)*2':eval=frame",
-               f"crop={W}:{H}:'(iw-{W})/2':'(ih-{H})/2'"]
+               f"crop={W}:{H}:{cx}:{cy}"]
     if c.get("flash"):
         vf.append("fade=t=in:st=0:d=0.12:color=white")
     if c.get("fade_in_black"):

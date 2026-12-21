@@ -138,6 +138,7 @@ test("stall watchdog: a session that goes silent is stopped with a clear message
     });
   })();
   const t0 = Date.now();
+  const keepAlive = setInterval(() => {}, 50); // the server's HTTP listener does this in real runs (the stall timer is unref'd)
   try {
     await assert.rejects(
       runClaudeStage({ jobDir: job, stage: "review", prompt: "x", emit: () => {}, abort: new AbortController(), queryFn: silentQuery }),
@@ -145,6 +146,7 @@ test("stall watchdog: a session that goes silent is stopped with a clear message
     );
     assert.ok(Date.now() - t0 < 5000, "stopped quickly");
   } finally {
+    clearInterval(keepAlive);
     if (prev === undefined) delete process.env.SF_STAGE_STALL_S; else process.env.SF_STAGE_STALL_S = prev;
   }
 });

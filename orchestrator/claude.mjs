@@ -207,6 +207,7 @@ export async function runClaudeStage({ jobDir, stage, prompt, emit, abort, spent
   const armStall = () => {
     clearTimeout(stallTimer);
     stallTimer = setTimeout(() => { stalled = true; ac.abort(); }, stallMs());
+    stallTimer.unref?.(); // never keeps the process alive on its own (tests, a finished server)
   };
   const q = query({ prompt, options: stageQueryOptions({ jobDir, stage, policy, abort: ac, maxBudgetUsd: budget.maxBudgetUsd }) });
   armStall();
